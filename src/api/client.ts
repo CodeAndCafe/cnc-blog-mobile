@@ -55,7 +55,7 @@ export const API_ENDPOINTS = {
   PROFILE: '/api/users/profile',
   UPLOAD_IMAGE: '/api/upload/images',
   AUTH_LOGOUT: '/auth/logout',
-  AUTH_AUTHENTIK: '/auth/authentik',
+  AUTH_RAUTHY: '/auth/rauthy',
 } as const;
 
 export class ApiError extends Error {
@@ -381,9 +381,9 @@ export async function logoutAuth(): Promise<ILogoutResponse> {
   });
 }
 
-export function getAuthentikUrl(): string {
+export function getRauthySsoUrl(): string {
   const base = getApiBaseUrl();
-  return `${base}${API_ENDPOINTS.AUTH_AUTHENTIK}`;
+  return `${base}${API_ENDPOINTS.AUTH_RAUTHY}`;
 }
 
 export function normalizeComment(raw: Partial<ICommentItem> | null | undefined): ICommentItem {

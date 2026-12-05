@@ -166,10 +166,10 @@
       "no_account": "まだ会員ではありませんか？",
       "sign_up": "サインアップ",
       "or_continue_with": "または",
-      "sso_login": "Authentikでサインイン",
+      "sso_login": "Rauthy SSOでサインイン",
       "sso_error": "SSO認証に失敗しました",
-      "sso_hint": "Authentik SSO エンドポイント",
-      "sso_unavailable": "Authentik SSOは外部ブラウザまたはサーバー設定時に利用できます。",
+      "sso_hint": "Rauthy SSO エンドポイント",
+      "sso_unavailable": "Rauthy SSOは外部ブラウザまたはサーバー設定時に利用できます。",
       "validation_required": "ユーザー名とパスワードを入力してください。",
       "login_failed": "ユーザー名またはパスワードが正しくありません。",
       "success_message": "サインインしました。"
@@ -207,7 +207,7 @@
       "email": "メールアドレス",
       "emailPlaceholder": "you@example.com",
       "submitBtn": "リセットをリクエスト",
-      "infoNote": "パスワードのリセットはCNC Blog管理者またはAuthentik SSOポータルで処理されます。",
+      "infoNote": "パスワードのリセットはCNC Blog管理者またはRauthy SSOポータルで処理されます。",
       "sentMessage": "{{email}} に一致するアカウントがある場合、復旧手順が案内されます。",
       "backToLogin": "サインインに戻る",
       "validation_email": "有効なメールアドレスを入力してください。"

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
 
 import {
   ApiError,
-  getAuthentikUrl,
+  getRauthySsoUrl,
   getProfile,
   loginUser,
   logoutAuth,
@@ -243,9 +243,9 @@ export function LoginScreen() {
     }
   }, [submitting, username, password, t, auth, navigateAuth]);
 
-  const handleAuthentikSso = useCallback(() => {
+  const handleRauthySso = useCallback(() => {
     setErrorBanner('');
-    const ssoUrl = getAuthentikUrl();
+    const ssoUrl = getRauthySsoUrl();
 
     try {
       if (
@@ -342,7 +342,7 @@ export function LoginScreen() {
             <view className="auth-divider-line" />
           </view>
 
-          <view className="btn-outline auth-sso-btn" bindtap={handleAuthentikSso}>
+          <view className="btn-outline auth-sso-btn" bindtap={handleRauthySso}>
             <view className="auth-sso-badge">
               <text className="auth-sso-badge-text">ID</text>
             </view>

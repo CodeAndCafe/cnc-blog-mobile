@@ -166,10 +166,10 @@
       "no_account": "Chưa có tài khoản?",
       "sign_up": "Đăng ký",
       "or_continue_with": "Hoặc tiếp tục với",
-      "sso_login": "Đăng nhập bằng Authentik",
+      "sso_login": "Đăng nhập bằng Rauthy SSO",
       "sso_error": "Đăng nhập SSO thất bại",
-      "sso_hint": "Đường dẫn Authentik SSO",
-      "sso_unavailable": "Authentik SSO mở qua trình duyệt ngoài hoặc khi máy chủ đã cấu hình SSO.",
+      "sso_hint": "Đường dẫn Rauthy SSO",
+      "sso_unavailable": "Rauthy SSO mở qua trình duyệt ngoài hoặc khi máy chủ đã cấu hình SSO.",
       "validation_required": "Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu.",
       "login_failed": "Tên đăng nhập hoặc mật khẩu không đúng.",
       "success_message": "Đăng nhập thành công."
@@ -207,7 +207,7 @@
       "email": "Địa chỉ email",
       "emailPlaceholder": "ban@example.com",
       "submitBtn": "Gửi yêu cầu đặt lại",
-      "infoNote": "Yêu cầu đặt lại mật khẩu được xử lý qua quản trị viên CNC Blog hoặc cổng Authentik SSO.",
+      "infoNote": "Yêu cầu đặt lại mật khẩu được xử lý qua quản trị viên CNC Blog hoặc cổng Rauthy SSO.",
       "sentMessage": "Nếu tài khoản với email {{email}} tồn tại, hướng dẫn khôi phục sẽ được gửi tới bạn.",
       "backToLogin": "Quay lại đăng nhập",
       "validation_email": "Vui lòng nhập địa chỉ email hợp lệ."

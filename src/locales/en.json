@@ -166,10 +166,10 @@
       "no_account": "Not a member yet?",
       "sign_up": "Sign Up",
       "or_continue_with": "Or continue with",
-      "sso_login": "Sign in with Authentik",
+      "sso_login": "Sign in with Rauthy SSO",
       "sso_error": "SSO authentication failed",
-      "sso_hint": "Authentik SSO endpoint",
-      "sso_unavailable": "Authentik SSO opens in an external browser or when configured on the backend.",
+      "sso_hint": "Rauthy SSO endpoint",
+      "sso_unavailable": "Rauthy SSO opens in an external browser or when configured on the backend.",
       "validation_required": "Please enter both username and password.",
       "login_failed": "Invalid username or password.",
       "success_message": "Signed in successfully."
@@ -207,7 +207,7 @@
       "email": "Email address",
       "emailPlaceholder": "you@example.com",
       "submitBtn": "Send Reset Request",
-      "infoNote": "Password reset emails are handled by your CNC Blog administrator or Authentik SSO portal.",
+      "infoNote": "Password reset emails are handled by your CNC Blog administrator or Rauthy SSO portal.",
       "sentMessage": "If an account matches {{email}}, recovery instructions will be provided.",
       "backToLogin": "Back to Sign In",
       "validation_email": "Please enter a valid email address."
