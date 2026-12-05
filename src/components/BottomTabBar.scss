@@ -1,0 +1,91 @@
+.bottom-tab-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  justify-content: space-around;
+  width: 100%;
+  height: 62px;
+  padding: 0 6px 6px 6px;
+  background-color: var(--color-11);
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.bottom-tab-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  gap: 2px;
+  position: relative;
+}
+
+.bottom-tab-indicator {
+  width: 28px;
+  height: 3px;
+  border-radius: 999px;
+  background-color: transparent;
+  margin-bottom: 3px;
+}
+
+.bottom-tab-indicator--active {
+  background-color: var(--color-02);
+}
+
+.bottom-tab-icon-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 22px;
+}
+
+.bottom-tab-icon {
+  font-size: 17px;
+  line-height: 20px;
+  color: var(--color-05);
+}
+
+.bottom-tab-icon--active {
+  color: var(--color-02);
+}
+
+.bottom-tab-badge {
+  position: absolute;
+  top: -4px;
+  right: -10px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background-color: var(--color-09);
+  border: 1px solid var(--color-11);
+}
+
+.bottom-tab-badge-text {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 12px;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.bottom-tab-label {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  color: var(--color-05);
+  white-space: nowrap;
+}
+
+.bottom-tab-label--active {
+  font-weight: 700;
+  color: var(--color-02);
+}

@@ -1,0 +1,47 @@
+{
+  "name": "cnc-blog-mobile",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "CNC Blog mobile application built with Lynx (ReactLynx + Rspeedy + TypeScript + SCSS)",
+  "scripts": {
+    "dev": "rspeedy dev",
+    "build": "rspeedy build",
+    "build:all": "npm run build",
+    "build:web-preview": "rsbuild build --config rsbuild.web-preview.config.ts",
+    "preview": "rspeedy preview",
+    "preview:web": "rsbuild dev --config rsbuild.web-preview.config.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@lynx-js/react": "^0.129.5",
+    "dayjs": "^1.11.23"
+  },
+  "devDependencies": {
+    "@lynx-js/lynx-core": "^0.1.4",
+    "@lynx-js/qrcode-rsbuild-plugin": "^0.7.4",
+    "@lynx-js/react-rsbuild-plugin": "^0.22.5",
+    "@lynx-js/rspeedy": "^0.19.1",
+    "@lynx-js/types": "^4.4.2",
+    "@lynx-js/web-core": "^0.27.0",
+    "@lynx-js/web-elements": "^0.12.20",
+    "@rsbuild/core": "^2.3.7",
+    "@rsbuild/plugin-react": "^2.1.1",
+    "@rsbuild/plugin-sass": "^2.1.0",
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^31.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sass": "^1.108.2",
+    "tslib": "^2.9.1",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

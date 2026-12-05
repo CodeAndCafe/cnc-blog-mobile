@@ -1,0 +1,62 @@
+/* CNC Blog Design Tokens — exact parity with cnc-blog-frontend/src/styles/_variable.scss */
+
+:root,
+.theme-light {
+  --color-01: #1a1a1a;
+  --color-02: #6941c6;
+  --color-03: #3538cd;
+  --color-04: #c11574;
+  --color-05: #667085;
+  --color-06: #026aa2;
+  --color-07: #c4320a;
+  --color-08: #027a48;
+  --color-09: #c01048;
+  --color-10: #363f72;
+  --color-11: #ffffff;
+  --color-12: #090d1f;
+  --color-13: #ecf0f1;
+  --color-14: #121212;
+  --color-11-opacity: rgba(255, 255, 255, 0.92);
+  --border-color-01: rgba(0, 0, 0, 0.34);
+
+  /* Mobile semantic surfaces */
+  --surface-card: #f8f9fc;
+  --surface-elevated: #ffffff;
+  --surface-input: #f3f4f8;
+  --surface-pill: rgba(105, 65, 198, 0.1);
+  --border-subtle: rgba(26, 26, 26, 0.12);
+  --border-strong: rgba(26, 26, 26, 0.24);
+  --danger-bg: rgba(192, 16, 72, 0.1);
+  --success-bg: rgba(2, 122, 72, 0.1);
+  --code-bg: #eef0f6;
+}
+
+.theme-dark {
+  --color-01: #ffffff;
+  --color-02: #6941c6;
+  --color-03: #3538cd;
+  --color-04: #c11574;
+  --color-05: #c0c5d0;
+  --color-06: #026aa2;
+  --color-07: #c4320a;
+  --color-08: #027a48;
+  --color-09: #c01048;
+  --color-10: #363f72;
+  --color-11: #090d1f;
+  --color-12: #ffffff;
+  --color-13: #ecf0f1;
+  --color-14: #121212;
+  --color-11-opacity: rgba(9, 13, 31, 0.92);
+  --border-color-01: #ffffff;
+
+  /* Mobile semantic surfaces */
+  --surface-card: #111730;
+  --surface-elevated: #172042;
+  --surface-input: #141b36;
+  --surface-pill: rgba(105, 65, 198, 0.24);
+  --border-subtle: rgba(255, 255, 255, 0.14);
+  --border-strong: rgba(255, 255, 255, 0.28);
+  --danger-bg: rgba(192, 16, 72, 0.22);
+  --success-bg: rgba(2, 122, 72, 0.22);
+  --code-bg: #182040;
+}

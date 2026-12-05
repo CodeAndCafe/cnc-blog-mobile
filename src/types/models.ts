@@ -1,0 +1,375 @@
+export type LanguageCode = 'en' | 'vi' | 'ja';
+
+export type ThemeMode = 'dark' | 'light';
+
+export type TabKey = 'home' | 'chat' | 'write' | 'account';
+
+export type AuthScreenName = 'login' | 'register' | 'forgot-password' | 'profile';
+
+export interface IPostAuthorProfile {
+  id: string;
+  username: string;
+  fullName: string;
+  avatarUrl: string;
+}
+
+export interface RawPostItem {
+  id?: string | number;
+  post_id?: string | number;
+  _id?: string;
+  user_id?: string;
+  author?: string;
+  authorProfile?: Partial<IPostAuthorProfile>;
+  title?: string;
+  description?: string;
+  content?: string;
+  image?: string;
+  categories?: string[];
+  slug?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  deleted?: boolean;
+}
+
+export interface IPostItem {
+  id: string;
+  _id: string;
+  title: string;
+  description: string;
+  content: string;
+  image: string;
+  categories: string[];
+  slug: string;
+  createdAt: string;
+  updatedAt?: string;
+  user_id?: string;
+  author?: string;
+  authorProfile?: IPostAuthorProfile;
+}
+
+export interface IPostList {
+  currentPage: number;
+  posts: IPostItem[];
+  totalPage: number;
+  totalPosts: number;
+}
+
+export interface ICreatePostPayload {
+  title: string;
+  description: string;
+  image: string;
+  categories: string[];
+  content: string;
+  user_id?: string;
+  status?: number;
+}
+
+export interface ICreatePostResponse {
+  message: string;
+  post: IPostItem;
+}
+
+export interface ILoginPayload {
+  username: string;
+  password: string;
+}
+
+export interface ILoginResponse {
+  token: string;
+  userId: string;
+  userRole?: string;
+}
+
+export interface ICreateAccountPayload {
+  username: string;
+  password: string;
+  confirmPassword: string;
+  fullName: string;
+  email: string;
+  dateOfBirth: string;
+  avatarImageUrl: string;
+}
+
+export interface IRegisterResponse {
+  message: string;
+}
+
+export interface ILogoutResponse {
+  message: string;
+}
+
+export interface IUserProfile {
+  id: string;
+  username: string;
+  email: string;
+  fullName?: string;
+  avatarImageUrl?: string;
+  dateOfBirth?: string;
+  userRole?: string;
+}
+
+export interface IHealthResponse {
+  status: string;
+  uptime: number;
+}
+
+export interface IAboutResponse {
+  status: string;
+  name: string;
+  timestamp: string;
+}
+
+export interface ICommentAuthor {
+  id: string;
+  username: string;
+  fullName: string;
+  avatarUrl: string;
+}
+
+export interface IReplyToUser {
+  id: string;
+  username: string;
+  fullName: string;
+}
+
+export interface ICommentItem {
+  id: string;
+  postId: string;
+  postSlug: string;
+  parentId: string | null;
+  replyToCommentId: string | null;
+  replyToUser: IReplyToUser | null;
+  author: ICommentAuthor;
+  content: string;
+  mentionedUsernames: string[];
+  likeCount: number;
+  hasLiked: boolean;
+  isOwner: boolean;
+  createdAt: string;
+  updatedAt: string;
+  replies: ICommentItem[];
+}
+
+export interface ICommentListResponse {
+  postId: string;
+  postSlug: string;
+  totalCount: number;
+  comments: ICommentItem[];
+}
+
+export interface ICreateCommentPayload {
+  content: string;
+  parentId?: string | null;
+  replyToCommentId?: string | null;
+}
+
+export interface ICommentMutationResponse {
+  message: string;
+  comment: ICommentItem;
+}
+
+export interface ICommentDeleteResponse {
+  message: string;
+  deletedIds: string[];
+}
+
+export interface ICommentLikeResponse {
+  commentId: string;
+  likeCount: number;
+  hasLiked: boolean;
+}
+
+export type NotificationKind = 'reply' | 'mention' | 'post_comment' | 'comment_like';
+
+export interface INotificationActor {
+  id: string;
+  username: string;
+  fullName: string;
+  avatarUrl: string;
+}
+
+export interface INotificationItem {
+  id: string;
+  kind: NotificationKind;
+  actor: INotificationActor;
+  postId: string;
+  postSlug: string;
+  postTitle: string;
+  commentId: string;
+  preview: string;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface INotificationListResponse {
+  unreadCount: number;
+  notifications: INotificationItem[];
+}
+
+export interface INotificationReadResponse {
+  id: string;
+  isRead: boolean;
+  unreadCount: number;
+}
+
+export interface INotificationsReadAllResponse {
+  unreadCount: number;
+}
+
+export type CommentStreamEventKind =
+  | 'comment_created'
+  | 'comment_updated'
+  | 'comment_deleted'
+  | 'comment_liked';
+
+export interface CommentStreamPayload {
+  kind: CommentStreamEventKind;
+  postId: string;
+  postSlug: string;
+  commentId: string;
+  parentId?: string | null;
+  comment?: ICommentItem | null;
+  deletedIds?: string[];
+  likeCount?: number | null;
+  actorUserId: string;
+}
+
+export type NotificationStreamEventKind =
+  | 'notification_created'
+  | 'notification_read'
+  | 'notifications_read_all';
+
+export interface NotificationStreamPayload {
+  kind: NotificationStreamEventKind;
+  unreadCount: number;
+  notification?: INotificationItem | null;
+  notificationId?: string | null;
+}
+
+export interface IChatUserDirectory {
+  id: string;
+  username: string;
+  fullName: string;
+  avatarUrl: string;
+}
+
+export interface IChatParticipant extends IChatUserDirectory {
+  role: string;
+}
+
+export interface ISharedPostPreview {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  image: string;
+  categories: string[];
+  authorUsername: string;
+  authorFullName: string;
+}
+
+export interface IChatMessage {
+  id: string;
+  conversationId: string;
+  sender: IChatUserDirectory;
+  content: string;
+  sharedPost?: ISharedPostPreview | null;
+  createdAt: string;
+}
+
+export type ChatConversationKind = 'direct' | 'group';
+
+export interface IChatConversation {
+  id: string;
+  kind: ChatConversationKind;
+  title: string;
+  peerUser?: IChatUserDirectory | null;
+  members: IChatParticipant[];
+  memberCount: number;
+  unreadCount: number;
+  lastMessagePreview: string;
+  lastMessageSenderId?: string | null;
+  lastMessageAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ChatStreamEventKind =
+  | 'message_created'
+  | 'conversation_created'
+  | 'conversation_updated'
+  | 'conversation_read';
+
+export interface ChatStreamPayload {
+  kind: ChatStreamEventKind;
+  totalUnread: number;
+  conversation?: IChatConversation | null;
+  message?: IChatMessage | null;
+  conversationId?: string | null;
+  readerUserId?: string | null;
+  lastReadAt?: string | null;
+}
+
+export interface IChatUsersResponse {
+  users: IChatUserDirectory[];
+}
+
+export interface IChatConversationsResponse {
+  totalUnread: number;
+  conversations: IChatConversation[];
+}
+
+export interface IChatConversationResponse {
+  conversation: IChatConversation;
+}
+
+export interface IChatMessagesResponse {
+  conversation: IChatConversation;
+  messages: IChatMessage[];
+}
+
+export interface ISendChatMessagePayload {
+  content?: string;
+  sharedPostRef?: string;
+}
+
+export interface ISendChatMessageResponse {
+  message: IChatMessage;
+  conversation: IChatConversation;
+}
+
+export interface ForwardPostPayload {
+  postRef: string;
+  conversationIds?: string[];
+  dmAuthor?: boolean;
+  recipientUserIds?: string[];
+  content?: string;
+}
+
+export interface ForwardPostResponse {
+  forwardedCount: number;
+  conversations: IChatConversation[];
+  messages: IChatMessage[];
+}
+
+export interface IChatReadResponse {
+  conversationId: string;
+  unreadCount: number;
+  totalUnread: number;
+}
+
+export type ScreenRoute =
+  | { name: 'home' }
+  | {
+      name: 'post-detail';
+      slugOrTitle: string;
+      initialPost?: IPostItem;
+      highlightCommentId?: string;
+    }
+  | { name: 'chat'; conversationId?: string }
+  | { name: 'write' }
+  | { name: 'about' }
+  | { name: 'login' }
+  | { name: 'register' }
+  | { name: 'forgot-password' }
+  | { name: 'profile' };

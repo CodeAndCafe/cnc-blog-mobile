@@ -1,0 +1,1175 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from '@lynx-js/react';
+
+import {
+  ApiError,
+  createPostComment,
+  deleteComment,
+  getPostComments,
+  getPostDetail,
+  getPosts,
+  subscribePostComments,
+  toggleCommentLike,
+} from '../api/client';
+import { CategoryTag } from '../components/CategoryTag';
+import { HtmlRichContent } from '../components/HtmlRichContent';
+import { LynxInput } from '../components/LynxInput';
+import { PostCard, formatPostDate } from '../components/PostCard';
+import { useApp } from '../store/AppContext';
+import type {
+  CommentStreamPayload,
+  ICommentItem,
+  IPostItem,
+  IReplyToUser,
+} from '../types/models';
+import { formatRelativeTime, getAuthorInitials, isValidAvatarUrl } from '../utils/time';
+import './PostDetailScreen.scss';
+
+export interface PostDetailScreenProps {
+  slugOrTitle: string;
+  initialPost?: IPostItem;
+  highlightCommentId?: string;
+}
+
+type DetailErrorKind = 'not_found' | 'load_error' | null;
+
+interface ReplyTargetState {
+  rootParentId: string;
+  replyToCommentId: string;
+  replyToUser: IReplyToUser;
+}
+
+function countCommentTree(comments: ICommentItem[]): number {
+  return comments.reduce((sum, item) => sum + 1 + (item.replies?.length ?? 0), 0);
+}
+
+function mergeCommentCreated(
+  list: ICommentItem[],
+  incoming: ICommentItem,
+  viewerUserId: string | null,
+  fromSelfHttp: boolean,
+): ICommentItem[] {
+  if (!incoming.id) {
+    return list;
+  }
+  const resolvedIsOwner = fromSelfHttp
+    ? true
+    : Boolean(viewerUserId && incoming.author.id === viewerUserId);
+  const resolvedHasLiked = fromSelfHttp ? incoming.hasLiked : false;
+
+  if (!incoming.parentId) {
+    const existingIndex = list.findIndex((c) => c.id === incoming.id);
+    if (existingIndex >= 0) {
+      return list.map((c) =>
+        c.id === incoming.id
+          ? {
+              ...incoming,
+              hasLiked: c.hasLiked,
+              isOwner: c.isOwner || resolvedIsOwner,
+              replies: c.replies,
+            }
+          : c,
+      );
+    }
+    return [
+      ...list,
+      {
+        ...incoming,
+        hasLiked: resolvedHasLiked,
+        isOwner: resolvedIsOwner,
+        replies: incoming.replies ?? [],
+      },
+    ];
+  }
+
+  return list.map((parent) => {
+    if (parent.id !== incoming.parentId) {
+      return parent;
+    }
+    const existingReplies = parent.replies ?? [];
+    const exists = existingReplies.some((r) => r.id === incoming.id);
+    if (exists) {
+      return {
+        ...parent,
+        replies: existingReplies.map((r) =>
+          r.id === incoming.id
+            ? {
+                ...incoming,
+                hasLiked: r.hasLiked,
+                isOwner: r.isOwner || resolvedIsOwner,
+                replies: [],
+              }
+            : r,
+        ),
+      };
+    }
+    return {
+      ...parent,
+      replies: [
+        ...existingReplies,
+        {
+          ...incoming,
+          hasLiked: resolvedHasLiked,
+          isOwner: resolvedIsOwner,
+          replies: [],
+        },
+      ],
+    };
+  });
+}
+
+function mergeCommentUpdated(list: ICommentItem[], incoming: ICommentItem): ICommentItem[] {
+  if (!incoming.id) {
+    return list;
+  }
+  return list.map((item) => {
+    if (item.id === incoming.id) {
+      return {
+        ...item,
+        content: incoming.content,
+        mentionedUsernames: incoming.mentionedUsernames,
+        updatedAt: incoming.updatedAt || item.updatedAt,
+      };
+    }
+    if (item.replies.length > 0) {
+      return {
+        ...item,
+        replies: item.replies.map((reply) =>
+          reply.id === incoming.id
+            ? {
+                ...reply,
+                content: incoming.content,
+                mentionedUsernames: incoming.mentionedUsernames,
+                updatedAt: incoming.updatedAt || reply.updatedAt,
+              }
+            : reply,
+        ),
+      };
+    }
+    return item;
+  });
+}
+
+function mergeCommentDeleted(list: ICommentItem[], deletedIds: string[]): ICommentItem[] {
+  if (deletedIds.length === 0) {
+    return list;
+  }
+  const idSet = new Set(deletedIds);
+  return list
+    .filter((item) => !idSet.has(item.id))
+    .map((item) => ({
+      ...item,
+      replies: item.replies.filter((reply) => !idSet.has(reply.id)),
+    }));
+}
+
+function mergeCommentLiked(
+  list: ICommentItem[],
+  commentId: string,
+  likeCount: number,
+  hasLikedOverride?: boolean,
+): ICommentItem[] {
+  return list.map((item) => {
+    if (item.id === commentId) {
+      return {
+        ...item,
+        likeCount,
+        hasLiked: hasLikedOverride !== undefined ? hasLikedOverride : item.hasLiked,
+      };
+    }
+    if (item.replies.length > 0) {
+      return {
+        ...item,
+        replies: item.replies.map((reply) =>
+          reply.id === commentId
+            ? {
+                ...reply,
+                likeCount,
+                hasLiked: hasLikedOverride !== undefined ? hasLikedOverride : reply.hasLiked,
+              }
+            : reply,
+        ),
+      };
+    }
+    return item;
+  });
+}
+
+interface CommentTextSegment {
+  text: string;
+  isMention: boolean;
+}
+
+export function parseCommentMentionSegments(content: string): CommentTextSegment[] {
+  const segments: CommentTextSegment[] = [];
+  const pushPlain = (text: string) => {
+    if (!text) {
+      return;
+    }
+    const prev = segments[segments.length - 1];
+    if (prev && !prev.isMention) {
+      prev.text += text;
+    } else {
+      segments.push({ text, isMention: false });
+    }
+  };
+
+  const mentionRegex = /(^|[^\w])@([A-Za-z0-9_.-]{1,40})/g;
+  let cursor = 0;
+  let match: RegExpExecArray | null = mentionRegex.exec(content);
+
+  while (match !== null) {
+    const prefix = match[1] ?? '';
+    const rawHandle = match[2] ?? '';
+    const trimmedHandle = rawHandle.replace(/\.+$/, '');
+    const matchStart = match.index;
+    const matchEnd = matchStart + match[0].length;
+
+    if (!trimmedHandle) {
+      pushPlain(content.slice(cursor, matchEnd));
+      cursor = matchEnd;
+    } else {
+      const trailingDotCount = rawHandle.length - trimmedHandle.length;
+      const mentionEnd = matchEnd - trailingDotCount;
+
+      pushPlain(content.slice(cursor, matchStart) + prefix);
+      segments.push({ text: `@${trimmedHandle}`, isMention: true });
+      cursor = mentionEnd;
+      if (trailingDotCount > 0) {
+        mentionRegex.lastIndex = mentionEnd;
+      }
+    }
+
+    match = mentionRegex.exec(content);
+  }
+
+  if (cursor < content.length) {
+    pushPlain(content.slice(cursor));
+  }
+
+  return segments;
+}
+
+function renderCommentContent(content: string) {
+  const segments = parseCommentMentionSegments(content);
+  return (
+    <text className="comment-bubble-text">
+      {segments.map((segment, idx) =>
+        segment.isMention ? (
+          <text key={`mention-${idx}`} className="comment-mention-text">
+            {segment.text}
+          </text>
+        ) : (
+          segment.text
+        ),
+      )}
+    </text>
+  );
+}
+
+function hasCommentInTree(comments: ICommentItem[], targetId: string): boolean {
+  for (const item of comments) {
+    if (item.id === targetId) {
+      return true;
+    }
+    if (item.replies.some((reply) => reply.id === targetId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function PostDetailScreen({
+  slugOrTitle,
+  initialPost,
+  highlightCommentId,
+}: PostDetailScreenProps) {
+  const { t, auth, openPost, navigateAuth, postsVersion, openForwardPost, dmPostAuthor } =
+    useApp();
+  const [dmSubmitting, setDmSubmitting] = useState<boolean>(false);
+
+  const [trackedSlug, setTrackedSlug] = useState<string>(slugOrTitle);
+  const [post, setPost] = useState<IPostItem | null>(initialPost ?? null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [errorKind, setErrorKind] = useState<DetailErrorKind>(null);
+  const [errorDetail, setErrorDetail] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState<number>(0);
+
+  const [comments, setComments] = useState<ICommentItem[]>([]);
+  const [commentsLoading, setCommentsLoading] = useState<boolean>(true);
+  const [commentsLoadFailed, setCommentsLoadFailed] = useState<boolean>(false);
+  const [commentsError, setCommentsError] = useState<string | null>(null);
+  const [commentsReloadTick, setCommentsReloadTick] = useState<number>(0);
+  const [commentsLive, setCommentsLive] = useState<boolean>(false);
+  const [commentDraft, setCommentDraft] = useState<string>('');
+  const [replyTarget, setReplyTarget] = useState<ReplyTargetState | null>(null);
+  const [commentSubmitting, setCommentSubmitting] = useState<boolean>(false);
+  const [commentSubmitError, setCommentSubmitError] = useState<string | null>(null);
+  const [likingIds, setLikingIds] = useState<Record<string, boolean>>({});
+  const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
+  const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
+    highlightCommentId ?? null,
+  );
+
+  const [recentPosts, setRecentPosts] = useState<IPostItem[]>([]);
+  const [recentLoading, setRecentLoading] = useState<boolean>(true);
+  const [recentError, setRecentError] = useState<boolean>(false);
+  const [recentReloadTick, setRecentReloadTick] = useState<number>(0);
+
+  const initialPostRef = useRef<IPostItem | undefined>(initialPost);
+  initialPostRef.current = initialPost;
+  const authUserIdRef = useRef<string | null>(auth.userId);
+  authUserIdRef.current = auth.userId;
+
+  if (trackedSlug !== slugOrTitle) {
+    setTrackedSlug(slugOrTitle);
+    setPost(initialPost ?? null);
+    setLoading(true);
+    setErrorKind(null);
+    setErrorDetail(null);
+    setComments([]);
+    setCommentsLoading(true);
+    setCommentsLoadFailed(false);
+    setCommentsError(null);
+    setCommentsLive(false);
+    setCommentDraft('');
+    setReplyTarget(null);
+    setCommentSubmitError(null);
+    setActiveHighlightId(highlightCommentId ?? null);
+  }
+
+  useEffect(() => {
+    setActiveHighlightId(highlightCommentId ?? null);
+  }, [highlightCommentId]);
+
+  useEffect(() => {
+    if (!activeHighlightId || !hasCommentInTree(comments, activeHighlightId)) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setActiveHighlightId((current) => (current === activeHighlightId ? null : current));
+    }, 5000);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [activeHighlightId, comments]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const seedPost = initialPostRef.current;
+
+    setLoading(true);
+    setErrorKind(null);
+    setErrorDetail(null);
+
+    getPostDetail(slugOrTitle)
+      .then((fresh) => {
+        if (cancelled) {
+          return;
+        }
+        setPost({
+          ...fresh,
+          title: fresh.title || seedPost?.title || slugOrTitle,
+          description: fresh.description || seedPost?.description || '',
+          content: fresh.content || seedPost?.content || '',
+          image: fresh.image || seedPost?.image || '',
+          categories:
+            fresh.categories.length > 0 ? fresh.categories : (seedPost?.categories ?? []),
+          createdAt: fresh.createdAt || seedPost?.createdAt || '',
+          user_id: fresh.user_id || seedPost?.user_id,
+          author: fresh.author || seedPost?.author,
+          authorProfile: fresh.authorProfile ?? seedPost?.authorProfile,
+        });
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        if (err instanceof ApiError && err.status === 404) {
+          setErrorKind('not_found');
+          setErrorDetail(null);
+        } else {
+          setErrorKind('load_error');
+          setErrorDetail(err instanceof Error && err.message ? err.message : null);
+        }
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [slugOrTitle, reloadTick]);
+
+  const activePostRef = post?.slug || post?.id || slugOrTitle;
+
+  useEffect(() => {
+    if (!activePostRef) {
+      return;
+    }
+    let cancelled = false;
+    setCommentsLoading(true);
+    setCommentsLoadFailed(false);
+    setCommentsError(null);
+
+    getPostComments(activePostRef, auth.token ?? undefined)
+      .then((res) => {
+        if (cancelled) {
+          return;
+        }
+        setComments(res.comments);
+        setCommentsLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        setCommentsLoadFailed(true);
+        setCommentsError(err instanceof Error && err.message ? err.message : null);
+        setCommentsLoading(false);
+      });
+
+    const handleStreamEvent = (event: CommentStreamPayload) => {
+      if (cancelled) {
+        return;
+      }
+      if (event.kind === 'comment_created' && event.comment) {
+        setComments((prev) =>
+          mergeCommentCreated(prev, event.comment!, authUserIdRef.current, false),
+        );
+      } else if (event.kind === 'comment_updated' && event.comment) {
+        setComments((prev) => mergeCommentUpdated(prev, event.comment!));
+      } else if (event.kind === 'comment_deleted') {
+        const ids =
+          event.deletedIds && event.deletedIds.length > 0
+            ? event.deletedIds
+            : event.commentId
+              ? [event.commentId]
+              : [];
+        setComments((prev) => mergeCommentDeleted(prev, ids));
+      } else if (
+        event.kind === 'comment_liked' &&
+        event.commentId &&
+        typeof event.likeCount === 'number'
+      ) {
+        setComments((prev) => mergeCommentLiked(prev, event.commentId, event.likeCount!));
+      }
+    };
+
+    const unsubscribe = subscribePostComments(activePostRef, handleStreamEvent, (connected) => {
+      if (!cancelled) {
+        setCommentsLive(connected);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [activePostRef, auth.token, commentsReloadTick]);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    setRecentLoading(true);
+    setRecentError(false);
+
+    getPosts(1, 3)
+      .then((res) => {
+        if (cancelled) {
+          return;
+        }
+        setRecentPosts(res.posts);
+        setRecentLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) {
+          return;
+        }
+        setRecentError(true);
+        setRecentLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [postsVersion, recentReloadTick]);
+
+  const displayedRecentPosts = useMemo(() => {
+    if (recentPosts.length === 0) {
+      return [];
+    }
+    const filtered = recentPosts.filter((item) => {
+      if (post) {
+        if (post.id && item.id && post.id === item.id) {
+          return false;
+        }
+        if (post._id && item._id && post._id === item._id) {
+          return false;
+        }
+        if (post.slug && item.slug && post.slug === item.slug) {
+          return false;
+        }
+        if (post.title && item.title && post.title === item.title) {
+          return false;
+        }
+      }
+      if (item.slug && item.slug === slugOrTitle) {
+        return false;
+      }
+      if (item.title && item.title === slugOrTitle) {
+        return false;
+      }
+      return true;
+    });
+
+    return filtered.length > 0 ? filtered : recentPosts;
+  }, [recentPosts, post, slugOrTitle]);
+
+  const totalComments = useMemo(() => countCommentTree(comments), [comments]);
+
+  const handleRetryDetail = useCallback(() => {
+    setReloadTick((prev) => prev + 1);
+  }, []);
+
+  const handleRetryComments = useCallback(() => {
+    setCommentsReloadTick((prev) => prev + 1);
+  }, []);
+
+  const handleRetryRecent = useCallback(() => {
+    setRecentReloadTick((prev) => prev + 1);
+  }, []);
+
+  const handleOpenRecentPost = useCallback(
+    (item: IPostItem) => {
+      openPost(item.slug || item.title, item);
+    },
+    [openPost],
+  );
+
+  const handleStartReply = useCallback(
+    (targetComment: ICommentItem) => {
+      if (!auth.isLoggedIn) {
+        navigateAuth('login');
+        return;
+      }
+      const rootParentId = targetComment.parentId || targetComment.id;
+      const username = targetComment.author.username;
+      setReplyTarget({
+        rootParentId,
+        replyToCommentId: targetComment.id,
+        replyToUser: {
+          id: targetComment.author.id,
+          username,
+          fullName: targetComment.author.fullName || username,
+        },
+      });
+      const mentionPrefix = `@${username} `;
+      setCommentDraft((prev) => {
+        const stripped = prev.replace(/^@[A-Za-z0-9_.-]+\s*/, '').trimStart();
+        return stripped ? `${mentionPrefix}${stripped}` : mentionPrefix;
+      });
+      setCommentSubmitError(null);
+    },
+    [auth.isLoggedIn, navigateAuth],
+  );
+
+  const handleCancelReply = useCallback(() => {
+    setReplyTarget(null);
+    setCommentDraft((prev) => {
+      if (/^@[A-Za-z0-9_.-]+\s*$/.test(prev.trim())) {
+        return '';
+      }
+      return prev;
+    });
+  }, []);
+
+  const handleSubmitComment = useCallback(async () => {
+    if (!auth.isLoggedIn) {
+      navigateAuth('login');
+      return;
+    }
+    const trimmed = commentDraft.trim();
+    if (!trimmed || commentSubmitting || !activePostRef) {
+      return;
+    }
+
+    setCommentSubmitting(true);
+    setCommentSubmitError(null);
+
+    try {
+      const res = await createPostComment(
+        activePostRef,
+        {
+          content: trimmed,
+          parentId: replyTarget?.rootParentId,
+          replyToCommentId: replyTarget?.replyToCommentId,
+        },
+        auth.token ?? undefined,
+      );
+      setComments((prev) => mergeCommentCreated(prev, res.comment, auth.userId, true));
+      setCommentDraft('');
+      setReplyTarget(null);
+    } catch (err: unknown) {
+      setCommentSubmitError(
+        err instanceof Error && err.message ? err.message : t('comments.submitError'),
+      );
+    } finally {
+      setCommentSubmitting(false);
+    }
+  }, [
+    auth.isLoggedIn,
+    auth.token,
+    auth.userId,
+    navigateAuth,
+    commentDraft,
+    commentSubmitting,
+    activePostRef,
+    replyTarget,
+    t,
+  ]);
+
+  const handleToggleLike = useCallback(
+    async (targetComment: ICommentItem) => {
+      if (!auth.isLoggedIn) {
+        navigateAuth('login');
+        return;
+      }
+      if (likingIds[targetComment.id]) {
+        return;
+      }
+
+      const prevLiked = targetComment.hasLiked;
+      const prevCount = targetComment.likeCount;
+      const nextLiked = !prevLiked;
+      const nextCount = Math.max(0, prevCount + (nextLiked ? 1 : -1));
+
+      setLikingIds((prev) => ({ ...prev, [targetComment.id]: true }));
+      setComments((prev) => mergeCommentLiked(prev, targetComment.id, nextCount, nextLiked));
+
+      try {
+        const res = await toggleCommentLike(targetComment.id, auth.token ?? undefined);
+        setComments((prev) =>
+          mergeCommentLiked(prev, res.commentId || targetComment.id, res.likeCount, res.hasLiked),
+        );
+      } catch {
+        setComments((prev) => mergeCommentLiked(prev, targetComment.id, prevCount, prevLiked));
+      } finally {
+        setLikingIds((prev) => {
+          const copy = { ...prev };
+          delete copy[targetComment.id];
+          return copy;
+        });
+      }
+    },
+    [auth.isLoggedIn, auth.token, likingIds, navigateAuth],
+  );
+
+  const handleDeleteComment = useCallback(
+    async (commentId: string) => {
+      if (!auth.isLoggedIn || deletingIds[commentId]) {
+        return;
+      }
+      setDeletingIds((prev) => ({ ...prev, [commentId]: true }));
+      try {
+        const res = await deleteComment(commentId, auth.token ?? undefined);
+        const ids = res.deletedIds.length > 0 ? res.deletedIds : [commentId];
+        setComments((prev) => mergeCommentDeleted(prev, ids));
+        if (
+          replyTarget &&
+          (ids.includes(replyTarget.replyToCommentId) || ids.includes(replyTarget.rootParentId))
+        ) {
+          setReplyTarget(null);
+        }
+      } catch (err: unknown) {
+        setCommentSubmitError(
+          err instanceof Error && err.message ? err.message : t('comments.submitError'),
+        );
+      } finally {
+        setDeletingIds((prev) => {
+          const copy = { ...prev };
+          delete copy[commentId];
+          return copy;
+        });
+      }
+    },
+    [auth.isLoggedIn, auth.token, deletingIds, replyTarget, t],
+  );
+
+  const renderCommentNode = (item: ICommentItem, isReply: boolean) => {
+    const hasAvatar = isValidAvatarUrl(item.author.avatarUrl);
+    const initials = getAuthorInitials(item.author.fullName, item.author.username);
+    const authorDisplayName = item.author.fullName || item.author.username;
+    const isPostAuthor = Boolean(post?.user_id && item.author.id === post.user_id);
+    const canDelete = Boolean(
+      auth.isLoggedIn &&
+        (item.isOwner ||
+          (auth.userId && item.author.id === auth.userId) ||
+          (auth.userId && post?.user_id && post.user_id === auth.userId)),
+    );
+    const relativeTime = formatRelativeTime(item.createdAt, t);
+    const isLiking = Boolean(likingIds[item.id]);
+    const isDeleting = Boolean(deletingIds[item.id]);
+    const isHighlighted = Boolean(activeHighlightId && item.id === activeHighlightId);
+
+    return (
+      <view
+        key={item.id}
+        className={isReply ? 'comment-item comment-item--reply' : 'comment-item'}
+      >
+        {hasAvatar ? (
+          <image
+            className={isReply ? 'comment-avatar comment-avatar--reply' : 'comment-avatar'}
+            src={item.author.avatarUrl}
+            mode="aspectFill"
+          />
+        ) : (
+          <view
+            className={
+              isReply
+                ? 'comment-avatar comment-avatar--reply comment-avatar--fallback'
+                : 'comment-avatar comment-avatar--fallback'
+            }
+          >
+            <text className="comment-avatar-text">{initials}</text>
+          </view>
+        )}
+
+        <view className="comment-main">
+          <view
+            className={
+              isHighlighted ? 'comment-bubble comment-card--highlighted' : 'comment-bubble'
+            }
+          >
+            <view className="comment-author-row">
+              <text className="comment-author-name">{authorDisplayName}</text>
+              <text className="comment-author-handle">{`@${item.author.username}`}</text>
+              {isPostAuthor && (
+                <view className="comment-author-badge">
+                  <text className="comment-author-badge-text">{t('comments.authorBadge')}</text>
+                </view>
+              )}
+            </view>
+
+            {isReply && item.replyToUser && (
+              <text className="comment-reply-ref">{`↳ @${item.replyToUser.username}`}</text>
+            )}
+
+            {renderCommentContent(item.content)}
+          </view>
+
+          <view className="comment-actions-row">
+            {!!relativeTime && <text className="comment-time-text">{relativeTime}</text>}
+
+            <view
+              className={
+                item.hasLiked
+                  ? 'comment-action-pill comment-action-pill--liked'
+                  : 'comment-action-pill'
+              }
+              bindtap={() => {
+                if (!isLiking) {
+                  void handleToggleLike(item);
+                }
+              }}
+            >
+              <text
+                className={
+                  item.hasLiked
+                    ? 'comment-action-text comment-action-text--liked'
+                    : 'comment-action-text'
+                }
+              >
+                {`${item.hasLiked ? '♥' : '♡'} ${item.likeCount}`}
+              </text>
+            </view>
+
+            <view className="comment-action-pill" bindtap={() => handleStartReply(item)}>
+              <text className="comment-action-text">{t('comments.reply')}</text>
+            </view>
+
+            {canDelete && (
+              <view
+                className="comment-action-pill comment-action-pill--danger"
+                bindtap={() => {
+                  if (!isDeleting) {
+                    void handleDeleteComment(item.id);
+                  }
+                }}
+              >
+                <text className="comment-action-text comment-action-text--danger">
+                  {t('comments.delete')}
+                </text>
+              </view>
+            )}
+          </view>
+        </view>
+      </view>
+    );
+  };
+
+  const formattedDate = post ? formatPostDate(post.createdAt) : '';
+  const postAuthorDisplay =
+    post?.authorProfile?.fullName || post?.authorProfile?.username || post?.author || '';
+  const postAuthorHandle = post?.authorProfile?.username ? `@${post.authorProfile.username}` : '';
+  const hasCoverImage = Boolean(post?.image && post.image.trim().length > 0);
+  const errorHeading =
+    errorKind === 'not_found' ? t('pages.detail.not_found') : t('pages.detail.load_error');
+  const composerPlaceholder = replyTarget
+    ? t('comments.replyPlaceholder', { username: replyTarget.replyToUser.username })
+    : t('comments.placeholder');
+
+  const handleForwardPost = useCallback(() => {
+    if (!post) {
+      return;
+    }
+    openForwardPost(post);
+  }, [post, openForwardPost]);
+
+  const handleDmAuthor = useCallback(async () => {
+    if (!post || dmSubmitting) {
+      return;
+    }
+    setDmSubmitting(true);
+    try {
+      await dmPostAuthor(post);
+    } finally {
+      setDmSubmitting(false);
+    }
+  }, [post, dmSubmitting, dmPostAuthor]);
+
+  return (
+    <scroll-view key={slugOrTitle} className="screen-scroll" scroll-orientation="vertical">
+      <view className="screen-container post-detail-screen">
+        {!post && loading && (
+          <view className="post-detail-skeleton">
+            <view className="skeleton-block post-detail-skel post-detail-skeleton-date" />
+            <view className="skeleton-block post-detail-skel post-detail-skeleton-title" />
+            <view className="skeleton-block post-detail-skel post-detail-skeleton-title-short" />
+            <view className="skeleton-block post-detail-skel post-detail-skeleton-desc" />
+            <view className="skeleton-block post-detail-skel post-detail-skeleton-desc-short" />
+            <view className="post-detail-skeleton-tags">
+              <view className="skeleton-block post-detail-skel post-detail-skeleton-pill" />
+              <view className="skeleton-block post-detail-skel post-detail-skeleton-pill" />
+              <view className="skeleton-block post-detail-skel post-detail-skeleton-pill-sm" />
+            </view>
+            <view className="skeleton-block post-detail-skel post-detail-skeleton-cover" />
+            <view className="card-surface post-detail-skeleton-body">
+              <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
+              <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
+              <view className="skeleton-block post-detail-skel post-detail-skeleton-line-md" />
+              <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
+              <view className="skeleton-block post-detail-skel post-detail-skeleton-line-sm" />
+            </view>
+            <text className="muted-text post-detail-loading-label">
+              {t('pages.detail.loading')}
+            </text>
+          </view>
+        )}
+
+        {!post && !loading && errorKind && (
+          <view className="status-banner status-banner--error post-detail-error-card">
+            <text className="post-detail-error-title">{errorHeading}</text>
+            {!!errorDetail && errorKind !== 'not_found' && (
+              <text className="status-banner-text status-banner-text--error">{errorDetail}</text>
+            )}
+            <view className="post-detail-error-actions">
+              <view className="btn-primary post-detail-retry-btn" bindtap={handleRetryDetail}>
+                <text className="btn-primary-text">{t('common.retry')}</text>
+              </view>
+            </view>
+          </view>
+        )}
+
+        {post && (
+          <view className="post-detail-article">
+            {!loading && errorKind && (
+              <view className="status-banner status-banner--error post-detail-inline-error">
+                <view className="post-detail-inline-error-body">
+                  <text className="status-banner-text status-banner-text--error">
+                    {errorHeading}
+                  </text>
+                </view>
+                <view className="post-detail-inline-retry" bindtap={handleRetryDetail}>
+                  <text className="post-detail-inline-retry-text">{t('common.retry')}</text>
+                </view>
+              </view>
+            )}
+
+            <view className="post-detail-header">
+              {(!!formattedDate || !!postAuthorDisplay) && (
+                <view className="post-detail-meta">
+                  {!!formattedDate && (
+                    <text className="post-detail-date">{formattedDate}</text>
+                  )}
+                  {!!postAuthorDisplay && (
+                    <text className="post-detail-author">
+                      {`${t('pages.detail.author_label')} ${postAuthorDisplay}`}
+                    </text>
+                  )}
+                </view>
+              )}
+
+              <text className="post-detail-title">{post.title || slugOrTitle}</text>
+
+              {!!post.description && (
+                <text className="post-detail-description">{post.description}</text>
+              )}
+
+              {post.categories.length > 0 && (
+                <view className="post-detail-tags">
+                  {post.categories.map((category, idx) => (
+                    <CategoryTag key={`${category}-${idx}`} name={category} />
+                  ))}
+                </view>
+              )}
+
+              <view className="post-detail-share-bar">
+                <view
+                  className="post-detail-share-btn post-detail-share-btn--primary"
+                  bindtap={handleForwardPost}
+                >
+                  <text className="post-detail-share-icon">↗</text>
+                  <text className="post-detail-share-text post-detail-share-text--primary">
+                    {t('chat.forwardGroup')}
+                  </text>
+                </view>
+
+                <view
+                  className={
+                    dmSubmitting
+                      ? 'post-detail-share-btn post-detail-share-btn--disabled'
+                      : 'post-detail-share-btn'
+                  }
+                  bindtap={() => {
+                    void handleDmAuthor();
+                  }}
+                >
+                  <text className="post-detail-share-icon">💬</text>
+                  <text className="post-detail-share-text">{t('chat.dmAuthor')}</text>
+                  {!!postAuthorHandle && (
+                    <text className="post-detail-share-handle">{postAuthorHandle}</text>
+                  )}
+                </view>
+              </view>
+            </view>
+
+            {hasCoverImage && (
+              <view className="post-detail-cover-wrap">
+                <image className="post-detail-cover" src={post.image} mode="aspectFill" />
+              </view>
+            )}
+
+            <view className="post-detail-body-card">
+              {loading && !post.content.trim() ? (
+                <view className="post-detail-body-skeleton">
+                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
+                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
+                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line-md" />
+                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
+                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line-sm" />
+                </view>
+              ) : (
+                <HtmlRichContent
+                  html={post.content}
+                  emptyText={t('pages.detail.empty_content')}
+                />
+              )}
+            </view>
+          </view>
+        )}
+
+        {post && (
+          <view className="post-comments-section">
+            <view className="post-comments-header">
+              <view className="post-comments-title-group">
+                <text className="section-heading">{t('comments.title')}</text>
+                <view className="post-comments-count-pill">
+                  <text className="post-comments-count-text">{String(totalComments)}</text>
+                </view>
+              </view>
+
+              <view
+                className={
+                  commentsLive
+                    ? 'post-comments-live-pill post-comments-live-pill--active'
+                    : 'post-comments-live-pill'
+                }
+              >
+                <view
+                  className={
+                    commentsLive
+                      ? 'post-comments-live-dot post-comments-live-dot--active'
+                      : 'post-comments-live-dot'
+                  }
+                />
+                <text
+                  className={
+                    commentsLive
+                      ? 'post-comments-live-text post-comments-live-text--active'
+                      : 'post-comments-live-text'
+                  }
+                >
+                  {t('comments.live')}
+                </text>
+              </view>
+            </view>
+
+            {auth.isLoggedIn ? (
+              <view className="post-comments-composer">
+                {replyTarget && (
+                  <view className="post-comments-reply-banner">
+                    <text className="post-comments-reply-banner-text" text-maxline="1">
+                      {t('comments.replyingTo', {
+                        name: replyTarget.replyToUser.fullName || replyTarget.replyToUser.username,
+                        username: replyTarget.replyToUser.username,
+                      })}
+                    </text>
+                    <view className="post-comments-reply-cancel" bindtap={handleCancelReply}>
+                      <text className="post-comments-reply-cancel-text">
+                        {t('comments.cancelReply')}
+                      </text>
+                    </view>
+                  </view>
+                )}
+
+                <LynxInput
+                  value={commentDraft}
+                  onChange={setCommentDraft}
+                  placeholder={composerPlaceholder}
+                  multiline
+                  rows={2}
+                  maxLength={4000}
+                  confirmType="send"
+                  disabled={commentSubmitting}
+                  onConfirm={() => {
+                    void handleSubmitComment();
+                  }}
+                />
+
+                {!!commentSubmitError && (
+                  <view className="status-banner status-banner--error">
+                    <text className="status-banner-text status-banner-text--error">
+                      {commentSubmitError}
+                    </text>
+                  </view>
+                )}
+
+                <view className="post-comments-composer-actions">
+                  <view
+                    className={
+                      !commentDraft.trim() || commentSubmitting
+                        ? 'btn-primary post-comments-send-btn btn-primary--disabled'
+                        : 'btn-primary post-comments-send-btn'
+                    }
+                    bindtap={() => {
+                      void handleSubmitComment();
+                    }}
+                  >
+                    <text className="btn-primary-text">
+                      {commentSubmitting ? t('comments.sending') : t('comments.send')}
+                    </text>
+                  </view>
+                </view>
+              </view>
+            ) : (
+              <view className="post-comments-signin-card">
+                <text className="muted-text">{t('comments.signInPrompt')}</text>
+                <view
+                  className="btn-primary post-comments-signin-btn"
+                  bindtap={() => navigateAuth('login')}
+                >
+                  <text className="btn-primary-text">{t('comments.signInAction')}</text>
+                </view>
+              </view>
+            )}
+
+            {commentsLoading && comments.length === 0 ? (
+              <view className="post-comments-empty">
+                <text className="muted-text">{t('comments.loading')}</text>
+              </view>
+            ) : commentsLoadFailed && comments.length === 0 ? (
+              <view className="status-banner status-banner--error post-detail-recent-error">
+                <text className="status-banner-text status-banner-text--error">
+                  {commentsError || t('comments.loadError')}
+                </text>
+                <view
+                  className="btn-outline post-detail-recent-retry"
+                  bindtap={handleRetryComments}
+                >
+                  <text className="btn-outline-text">{t('common.retry')}</text>
+                </view>
+              </view>
+            ) : comments.length === 0 ? (
+              <view className="post-comments-empty">
+                <text className="muted-text">{t('comments.empty')}</text>
+              </view>
+            ) : (
+              <view className="post-comments-list">
+                {comments.map((rootComment) => (
+                  <view key={rootComment.id} className="comment-thread">
+                    {renderCommentNode(rootComment, false)}
+
+                    {rootComment.replies.length > 0 && (
+                      <view className="comment-replies-list">
+                        {rootComment.replies.map((reply) => renderCommentNode(reply, true))}
+                      </view>
+                    )}
+                  </view>
+                ))}
+              </view>
+            )}
+          </view>
+        )}
+
+        <view className="post-detail-recent">
+          <view className="post-detail-recent-header">
+            <text className="section-heading">{t('pages.detail.recent_posts')}</text>
+          </view>
+
+          {recentLoading && displayedRecentPosts.length === 0 ? (
+            <view className="post-detail-recent-list">
+              <view className="post-detail-recent-skeleton-card">
+                <view className="skeleton-block post-detail-skel post-detail-recent-skeleton-thumb" />
+                <view className="post-detail-recent-skeleton-lines">
+                  <view className="skeleton-block post-detail-skel post-detail-skeleton-date" />
+                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
+                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line-md" />
+                </view>
+              </view>
+              <view className="post-detail-recent-skeleton-card">
+                <view className="skeleton-block post-detail-skel post-detail-recent-skeleton-thumb" />
+                <view className="post-detail-recent-skeleton-lines">
+                  <view className="skeleton-block post-detail-skel post-detail-skeleton-date" />
+                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
+                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line-md" />
+                </view>
+              </view>
+            </view>
+          ) : displayedRecentPosts.length > 0 ? (
+            <view className="post-detail-recent-list">
+              {displayedRecentPosts.map((item) => (
+                <PostCard
+                  key={item._id || `${item.id}-${item.slug || item.title}`}
+                  post={item}
+                  variant="compact"
+                  onTap={handleOpenRecentPost}
+                />
+              ))}
+            </view>
+          ) : recentError ? (
+            <view className="status-banner status-banner--error post-detail-recent-error">
+              <text className="status-banner-text status-banner-text--error">
+                {t('pages.posts.load_error')}
+              </text>
+              <view className="btn-outline post-detail-recent-retry" bindtap={handleRetryRecent}>
+                <text className="btn-outline-text">{t('common.retry')}</text>
+              </view>
+            </view>
+          ) : (
+            <text className="muted-text">{t('pages.posts.no_posts')}</text>
+          )}
+        </view>
+      </view>
+    </scroll-view>
+  );
+}

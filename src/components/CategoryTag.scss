@@ -1,0 +1,30 @@
+.category-tag {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.category-tag-text {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.category-tag-remove {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding-left: 2px;
+}
+
+.category-tag-remove-text {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 16px;
+}

@@ -1,0 +1,227 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background-color: #050814;
+  color: #f4f6fb;
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+}
+
+.preview-root {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
+  background: radial-gradient(circle at top center, #141c3d 0%, #050814 65%);
+}
+
+.preview-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 54px;
+  padding: 8px 18px;
+  background-color: rgba(9, 13, 31, 0.92);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(8px);
+  flex-shrink: 0;
+}
+
+.preview-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.preview-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background-color: #6941c6;
+  box-shadow: 0 0 12px rgba(105, 65, 198, 0.9);
+}
+
+.preview-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.preview-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  color: #d6c8ff;
+  background-color: rgba(105, 65, 198, 0.25);
+  border: 1px solid rgba(105, 65, 198, 0.55);
+}
+
+.preview-status-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.preview-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.04);
+  color: #c0c5d0;
+}
+
+.preview-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: #9ca3af;
+}
+
+.preview-status--ready .preview-status-dot {
+  background-color: #12b76a;
+}
+
+.preview-status--loading .preview-status-dot {
+  background-color: #f79009;
+}
+
+.preview-status--error {
+  border-color: rgba(192, 16, 72, 0.65);
+  color: #fda29b;
+}
+
+.preview-status--error .preview-status-dot {
+  background-color: #f04438;
+}
+
+.preview-proxy-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 999px;
+  color: #93c5fd;
+  background-color: rgba(2, 106, 162, 0.2);
+  border: 1px solid rgba(2, 106, 162, 0.45);
+}
+
+.preview-btn {
+  appearance: none;
+  cursor: pointer;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #f4f6fb;
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.preview-btn:hover {
+  background-color: rgba(255, 255, 255, 0.14);
+}
+
+.preview-btn--primary {
+  background-color: #6941c6;
+  border-color: #7f56d9;
+}
+
+.preview-btn--primary:hover {
+  background-color: #7f56d9;
+}
+
+.preview-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  overflow: auto;
+}
+
+.preview-stage--mobile {
+  padding: 20px;
+}
+
+.preview-stage--fullscreen {
+  padding: 0;
+}
+
+.phone-bezel {
+  display: flex;
+  flex-direction: column;
+  width: 390px;
+  height: 844px;
+  max-width: 100%;
+  max-height: calc(100vh - 94px);
+  border-radius: 40px;
+  padding: 12px;
+  background: linear-gradient(160deg, #1f2747 0%, #0d1226 100%);
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 32px 80px rgba(0, 0, 0, 0.65),
+    0 0 0 1px rgba(105, 65, 198, 0.28);
+  overflow: hidden;
+}
+
+.phone-notch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+.phone-notch-pill {
+  width: 96px;
+  height: 12px;
+  border-radius: 999px;
+  background-color: #050814;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.fullscreen-frame {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+}
+
+.lynx-viewport {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background-color: #090d1f;
+}
+
+.phone-bezel .lynx-viewport {
+  border-radius: 28px;
+}

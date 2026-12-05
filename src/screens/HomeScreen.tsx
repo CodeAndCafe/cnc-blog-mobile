@@ -1,0 +1,504 @@
+import { useCallback, useEffect, useMemo, useState } from '@lynx-js/react';
+
+import { ApiError, getCategories, getPosts } from '../api/client';
+import { CategoryTag } from '../components/CategoryTag';
+import { LynxInput } from '../components/LynxInput';
+import { PostCard } from '../components/PostCard';
+import { useApp } from '../store/AppContext';
+import type { IPostItem } from '../types/models';
+import './HomeScreen.scss';
+
+const POSTS_PAGE_SIZE = 6;
+const CATEGORY_DEBOUNCE_MS = 250;
+
+function getPostKey(post: IPostItem, fallbackIndex: number): string {
+  return post._id || (post.id ? String(post.id) : '') || post.slug || `${post.title}-${fallbackIndex}`;
+}
+
+function isSameCategory(a: string | null, b: string): boolean {
+  if (!a) {
+    return false;
+  }
+  return a.trim().toLowerCase() === b.trim().toLowerCase();
+}
+
+function FeaturedSkeletonCard() {
+  return (
+    <view className="home-skeleton-card">
+      <view className="skeleton-block home-skeleton-media" />
+      <view className="home-skeleton-body">
+        <view className="skeleton-block home-skeleton-date" />
+        <view className="skeleton-block home-skeleton-title" />
+        <view className="skeleton-block home-skeleton-line" />
+        <view className="skeleton-block home-skeleton-line home-skeleton-line--short" />
+        <view className="home-skeleton-tags">
+          <view className="skeleton-block home-skeleton-tag" />
+          <view className="skeleton-block home-skeleton-tag home-skeleton-tag--wide" />
+        </view>
+      </view>
+    </view>
+  );
+}
+
+function CompactSkeletonCard() {
+  return (
+    <view className="home-skeleton-card home-skeleton-card--compact">
+      <view className="skeleton-block home-skeleton-thumb" />
+      <view className="home-skeleton-body">
+        <view className="skeleton-block home-skeleton-date" />
+        <view className="skeleton-block home-skeleton-title" />
+        <view className="skeleton-block home-skeleton-line home-skeleton-line--short" />
+      </view>
+    </view>
+  );
+}
+
+export function HomeScreen() {
+  const { t, openPost, postsVersion } = useApp();
+
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [page, setPage] = useState(1);
+  const [posts, setPosts] = useState<IPostItem[]>([]);
+  const [totalPage, setTotalPage] = useState(1);
+  const [totalPosts, setTotalPosts] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+
+  // Category search & filter state
+  const [searchQuery, setSearchQuery] = useState('');
+  const [categorySuggestions, setCategorySuggestions] = useState<string[]>([]);
+  const [isSearchingCategories, setIsSearchingCategories] = useState(false);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+
+  // Single paginated posts request (page, 6)
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
+    getPosts(page, POSTS_PAGE_SIZE)
+      .then((res) => {
+        if (cancelled) {
+          return;
+        }
+        setPosts(res.posts);
+        setTotalPosts(res.totalPosts);
+        const safeTotalPage = Math.max(1, res.totalPage);
+        setTotalPage(safeTotalPage);
+        if (page > safeTotalPage) {
+          setPage(safeTotalPage);
+        }
+        setLoading(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        const detail = err instanceof ApiError ? err.message : '';
+        setError(detail);
+        setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [page, postsVersion, refreshTick, retryTick]);
+
+  // Debounced category search via getCategories(query)
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setCategorySuggestions([]);
+      setIsSearchingCategories(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsSearchingCategories(true);
+
+    const timer: ReturnType<typeof setTimeout> = setTimeout(() => {
+      getCategories(trimmed)
+        .then((results) => {
+          if (cancelled) {
+            return;
+          }
+          const seen = new Set<string>();
+          const unique: string[] = [];
+          for (const item of results) {
+            const clean = item.trim();
+            const key = clean.toLowerCase();
+            if (clean && !seen.has(key)) {
+              seen.add(key);
+              unique.push(clean);
+            }
+          }
+          setCategorySuggestions(unique);
+          setIsSearchingCategories(false);
+        })
+        .catch(() => {
+          if (cancelled) {
+            return;
+          }
+          setCategorySuggestions([]);
+          setIsSearchingCategories(false);
+        });
+    }, CATEGORY_DEBOUNCE_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  // Unique categories derived from loaded posts
+  const availableCategories = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const post of posts) {
+      for (const raw of post.categories) {
+        const clean = raw.trim();
+        const key = clean.toLowerCase();
+        if (clean && !map.has(key)) {
+          map.set(key, clean);
+        }
+      }
+    }
+    return Array.from(map.values());
+  }, [posts]);
+
+  // Merge API category suggestions with matching categories from loaded posts as fallback
+  const mergedSuggestions = useMemo(() => {
+    const trimmed = searchQuery.trim().toLowerCase();
+    if (!trimmed) {
+      return [];
+    }
+    const map = new Map<string, string>();
+    for (const item of categorySuggestions) {
+      const clean = item.trim();
+      const key = clean.toLowerCase();
+      if (clean && !map.has(key)) {
+        map.set(key, clean);
+      }
+    }
+    for (const item of availableCategories) {
+      const key = item.toLowerCase();
+      if (key.includes(trimmed) && !map.has(key)) {
+        map.set(key, item);
+      }
+    }
+    return Array.from(map.values());
+  }, [searchQuery, categorySuggestions, availableCategories]);
+
+  // Categories shown in the single horizontal strip (keep selectedCategory visible if external)
+  const stripCategories = useMemo(() => {
+    if (!selectedCategory) {
+      return availableCategories;
+    }
+    const exists = availableCategories.some((cat) => isSameCategory(selectedCategory, cat));
+    return exists ? availableCategories : [selectedCategory, ...availableCategories];
+  }, [availableCategories, selectedCategory]);
+
+  // Case-insensitive category filtering for displayed posts
+  const displayedPosts = useMemo(() => {
+    if (!selectedCategory) {
+      return posts;
+    }
+    const target = selectedCategory.trim().toLowerCase();
+    return posts.filter((post) =>
+      post.categories.some((cat) => cat.trim().toLowerCase() === target),
+    );
+  }, [posts, selectedCategory]);
+
+  const isFilterActive = selectedCategory !== null;
+  const isPrevDisabled = loading || page <= 1;
+  const isNextDisabled = loading || page >= totalPage;
+  const trimmedSearch = searchQuery.trim();
+  const isDefaultHeroMode = page === 1 && !isFilterActive;
+
+  const handleOpenPost = useCallback(
+    (post: IPostItem) => {
+      openPost(post.slug || post.title, post);
+    },
+    [openPost],
+  );
+
+  const handleRefresh = useCallback(() => {
+    if (loading) {
+      return;
+    }
+    setRefreshTick((prev) => prev + 1);
+  }, [loading]);
+
+  const handleRetry = useCallback(() => {
+    setRetryTick((prev) => prev + 1);
+  }, []);
+
+  const handleSelectCategory = useCallback((category: string) => {
+    const clean = category.trim();
+    if (!clean) {
+      return;
+    }
+    setSelectedCategory((prev) => (isSameCategory(prev, clean) ? null : clean));
+    setSearchQuery('');
+  }, []);
+
+  const handleSearchConfirm = useCallback(
+    (value: string) => {
+      const trimmed = value.trim();
+      if (!trimmed) {
+        setSelectedCategory(null);
+        return;
+      }
+      const nextCategory = mergedSuggestions[0] ?? trimmed;
+      setSelectedCategory(nextCategory);
+      setSearchQuery('');
+    },
+    [mergedSuggestions],
+  );
+
+  const handleClearSearchInput = useCallback(() => {
+    setSearchQuery('');
+  }, []);
+
+  const handleClearFilter = useCallback(() => {
+    setSelectedCategory(null);
+    setSearchQuery('');
+  }, []);
+
+  const handlePrevPage = useCallback(() => {
+    if (loading || page <= 1) {
+      return;
+    }
+    setPage((prev) => Math.max(1, prev - 1));
+  }, [loading, page]);
+
+  const handleNextPage = useCallback(() => {
+    if (loading || page >= totalPage) {
+      return;
+    }
+    setPage((prev) => Math.min(totalPage, prev + 1));
+  }, [loading, page, totalPage]);
+
+  const heroPost = isDefaultHeroMode ? displayedPosts[0] : undefined;
+  const secondaryPosts = isDefaultHeroMode ? displayedPosts.slice(1) : displayedPosts;
+
+  return (
+    <scroll-view className="screen-scroll" scroll-orientation="vertical">
+      <view className="screen-container home-screen">
+        {/* Compact search + refresh bar & single-row horizontal category strip */}
+        <view className="home-controls">
+          <view className="home-search-bar">
+            <view className="home-search-input-wrap">
+              <LynxInput
+                id="home-category-search"
+                value={searchQuery}
+                onChange={setSearchQuery}
+                placeholder={t('pages.posts.search_placeholder')}
+                confirmType="search"
+                onConfirm={handleSearchConfirm}
+              />
+            </view>
+
+            {searchQuery.length > 0 && (
+              <view className="home-icon-btn" bindtap={handleClearSearchInput}>
+                <text className="home-icon-btn-text">×</text>
+              </view>
+            )}
+
+            <view
+              className={
+                loading ? 'home-icon-btn home-icon-btn--loading' : 'home-icon-btn'
+              }
+              bindtap={handleRefresh}
+            >
+              <text className="home-refresh-icon">↻</text>
+            </view>
+          </view>
+
+          {/* Compact inline suggestions while searching */}
+          {trimmedSearch.length > 0 ? (
+            <scroll-view className="home-cat-scroll" scroll-orientation="horizontal">
+              <view className="home-cat-strip">
+                {isSearchingCategories ? (
+                  <text className="home-inline-note">{t('common.loading')}</text>
+                ) : mergedSuggestions.length > 0 ? (
+                  mergedSuggestions.map((cat) => (
+                    <view key={`suggest-${cat}`} className="home-cat-chip-item">
+                      <CategoryTag
+                        name={cat}
+                        active={isSameCategory(selectedCategory, cat)}
+                        onTap={() => handleSelectCategory(cat)}
+                      />
+                    </view>
+                  ))
+                ) : (
+                  <text className="home-inline-note">{t('pages.posts.no_matching_posts')}</text>
+                )}
+              </view>
+            </scroll-view>
+          ) : (
+            (stripCategories.length > 0 || isFilterActive) && (
+              <scroll-view className="home-cat-scroll" scroll-orientation="horizontal">
+                <view className="home-cat-strip">
+                  <view
+                    className={
+                      !isFilterActive
+                        ? 'home-all-pill home-all-pill--active'
+                        : 'home-all-pill'
+                    }
+                    bindtap={handleClearFilter}
+                  >
+                    <text
+                      className={
+                        !isFilterActive
+                          ? 'home-all-pill-text home-all-pill-text--active'
+                          : 'home-all-pill-text'
+                      }
+                    >
+                      {t('pages.posts.all_categories')}
+                    </text>
+                  </view>
+
+                  {stripCategories.map((cat) => (
+                    <view key={`cat-${cat}`} className="home-cat-chip-item">
+                      <CategoryTag
+                        name={cat}
+                        active={isSameCategory(selectedCategory, cat)}
+                        onTap={() => handleSelectCategory(cat)}
+                      />
+                    </view>
+                  ))}
+                </view>
+              </scroll-view>
+            )
+          )}
+
+          {/* Slim active filter strip (only shown while filtered) */}
+          {selectedCategory !== null && (
+            <view className="home-active-filter">
+              <view className="home-active-filter-info">
+                <CategoryTag name={selectedCategory} active />
+                <text className="home-active-filter-count">
+                  {t('pages.posts.total_posts', { count: displayedPosts.length })}
+                </text>
+              </view>
+
+              <view className="home-clear-filter-btn" bindtap={handleClearFilter}>
+                <text className="home-clear-filter-text">Clear</text>
+              </view>
+            </view>
+          )}
+        </view>
+
+        {/* Single unified feed — zero duplicate posts */}
+        {loading ? (
+          <view className="home-feed">
+            <FeaturedSkeletonCard />
+            <CompactSkeletonCard />
+            <CompactSkeletonCard />
+          </view>
+        ) : error !== null ? (
+          <view className="status-banner status-banner--error home-error-banner">
+            <text className="status-banner-text status-banner-text--error">
+              {t('pages.posts.load_error')}
+            </text>
+            {error.length > 0 && <text className="home-error-detail">{error}</text>}
+            <view className="home-error-actions">
+              <view className="btn-outline home-retry-btn" bindtap={handleRetry}>
+                <text className="btn-outline-text">{t('common.retry')}</text>
+              </view>
+            </view>
+          </view>
+        ) : displayedPosts.length === 0 ? (
+          <view className="empty-state">
+            <text className="muted-text home-empty-text">
+              {isFilterActive ? t('pages.posts.no_matching_posts') : t('pages.posts.no_posts')}
+            </text>
+
+            {isFilterActive ? (
+              <view className="btn-outline home-empty-action" bindtap={handleClearFilter}>
+                <text className="btn-outline-text">Clear</text>
+              </view>
+            ) : (
+              <view className="btn-outline home-empty-action" bindtap={handleRefresh}>
+                <text className="btn-outline-text">{t('pages.posts.refresh')}</text>
+              </view>
+            )}
+          </view>
+        ) : (
+          <view className="home-feed">
+            {heroPost && (
+              <PostCard
+                key={getPostKey(heroPost, 0)}
+                post={heroPost}
+                variant="featured"
+                showActions={true}
+                onTap={handleOpenPost}
+              />
+            )}
+
+            {secondaryPosts.length > 0 && (
+              <view className="home-section">
+                {!isFilterActive && (
+                  <view className="home-section-header">
+                    <text className="home-section-title">{t('pages.posts.latest_feed')}</text>
+                    <view className="home-section-badge">
+                      <text className="home-section-badge-text">
+                        {t('pages.posts.total_posts', { count: totalPosts })}
+                      </text>
+                    </view>
+                  </view>
+                )}
+
+                <view className="home-compact-list">
+                  {secondaryPosts.map((post, idx) => (
+                    <PostCard
+                      key={getPostKey(post, idx + (heroPost ? 1 : 0))}
+                      post={post}
+                      variant="compact"
+                      showActions={false}
+                      onTap={handleOpenPost}
+                    />
+                  ))}
+                </view>
+              </view>
+            )}
+          </view>
+        )}
+
+        {/* Pagination bar (only shown when multiple pages exist) */}
+        {!loading && error === null && totalPage > 1 && posts.length > 0 && (
+          <view className="home-pagination">
+            <view
+              className={
+                isPrevDisabled
+                  ? 'home-page-btn home-page-btn--disabled'
+                  : 'home-page-btn'
+              }
+              bindtap={handlePrevPage}
+            >
+              <text className="home-page-btn-text">{`← ${t('pages.posts.prev')}`}</text>
+            </view>
+
+            <view className="home-page-status">
+              <text className="home-page-indicator">
+                {t('pages.posts.page_of', { current: page, total: totalPage })}
+              </text>
+            </view>
+
+            <view
+              className={
+                isNextDisabled
+                  ? 'home-page-btn home-page-btn--disabled'
+                  : 'home-page-btn'
+              }
+              bindtap={handleNextPage}
+            >
+              <text className="home-page-btn-text">{`${t('pages.posts.next')} →`}</text>
+            </view>
+          </view>
+        )}
+      </view>
+    </scroll-view>
+  );
+}
