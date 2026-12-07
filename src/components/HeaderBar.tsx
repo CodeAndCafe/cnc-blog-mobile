@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useState } from '@lynx-js/react';
 
+import { resolveMediaUrl } from '../api/client';
 import { useApp } from '../store/AppContext';
 import type { INotificationItem, ScreenRoute } from '../types/models';
-import {
-  formatRelativeTime,
-  getAuthorInitials,
-  isValidAvatarUrl,
-  type TranslateFn,
-} from '../utils/time';
+import { formatRelativeTime, getAuthorInitials, type TranslateFn } from '../utils/time';
+import { BrandLogo } from './BrandLogo';
 import './HeaderBar.scss';
 
 function formatNotificationSummary(item: INotificationItem, t: TranslateFn): string {
@@ -50,6 +47,7 @@ export function HeaderBar() {
     navigateTab,
     navigateAuth,
     openPost,
+    registerBackHandler,
     notifications,
     unreadNotifications,
     notificationsLoading,
@@ -59,12 +57,23 @@ export function HeaderBar() {
   } = useApp();
 
   const [panelOpen, setPanelOpen] = useState(false);
+  const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!auth.isLoggedIn && panelOpen) {
       setPanelOpen(false);
     }
   }, [auth.isLoggedIn, panelOpen]);
+
+  useEffect(() => {
+    if (!auth.isLoggedIn || !panelOpen) {
+      return;
+    }
+    return registerBackHandler('header-notifications', 20, () => {
+      setPanelOpen(false);
+      return true;
+    });
+  }, [auth.isLoggedIn, panelOpen, registerBackHandler]);
 
   const handleTogglePanel = useCallback(() => {
     const next = !panelOpen;
@@ -119,6 +128,10 @@ export function HeaderBar() {
     navigateAuth('login');
   }, [navigateAuth]);
 
+  const handleAvatarError = useCallback((notifId: string) => {
+    setFailedAvatars((prev) => (prev[notifId] ? prev : { ...prev, [notifId]: true }));
+  }, []);
+
   const childTitle = getChildHeaderTitle(route.name, t);
   const unreadLabel = unreadNotifications > 99 ? '99+' : String(unreadNotifications);
   const showGuestSignIn =
@@ -141,10 +154,7 @@ export function HeaderBar() {
           </view>
         ) : (
           <view className="header-brand" bindtap={handleBrandTap}>
-            <view className="header-brand-dot" />
-            <text className="header-brand-text" text-maxline="1">
-              {t('header.brand')}
-            </text>
+            <BrandLogo variant="header" />
           </view>
         )}
 
@@ -215,7 +225,8 @@ export function HeaderBar() {
             <scroll-view className="header-notif-list" scroll-orientation="vertical">
               <view className="header-notif-items">
                 {notifications.map((item) => {
-                  const hasAvatar = isValidAvatarUrl(item.actor.avatarUrl);
+                  const resolvedAvatar = resolveMediaUrl(item.actor.avatarUrl);
+                  const showAvatar = Boolean(resolvedAvatar) && !failedAvatars[item.id];
                   const initials = getAuthorInitials(item.actor.fullName, item.actor.username);
                   const summary = formatNotificationSummary(item, t);
                   const relativeTime = formatRelativeTime(item.createdAt, t);
@@ -230,11 +241,12 @@ export function HeaderBar() {
                       }
                       bindtap={() => handleSelectNotification(item)}
                     >
-                      {hasAvatar ? (
+                      {showAvatar ? (
                         <image
                           className="header-notif-avatar"
-                          src={item.actor.avatarUrl}
+                          src={resolvedAvatar}
                           mode="aspectFill"
+                          binderror={() => handleAvatarError(item.id)}
                         />
                       ) : (
                         <view className="header-notif-avatar header-notif-avatar--fallback">

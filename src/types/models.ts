@@ -6,6 +6,49 @@ export type TabKey = 'home' | 'chat' | 'write' | 'account';
 
 export type AuthScreenName = 'login' | 'register' | 'forgot-password' | 'profile';
 
+export type HostPlatform = 'android' | 'web-preview' | 'lynx';
+
+export type PersistedStorageKey = 'token' | 'userId' | 'theme' | 'locale';
+
+export interface LynxGlobalProps {
+  apiBaseUrl?: string;
+  token?: string;
+  userId?: string;
+  theme?: ThemeMode;
+  locale?: LanguageCode;
+  platform?: HostPlatform;
+  ssoSupported?: boolean;
+  safeAreaTop?: number;
+  safeAreaBottom?: number;
+}
+
+export interface SsoSessionEventPayload {
+  token: string;
+  userId: string;
+}
+
+export interface RauthySsoLaunchResult {
+  launched: boolean;
+  fallbackUrl?: string;
+}
+
+export interface IMyCvUserSummary {
+  id: string;
+  username: string;
+  fullName: string;
+  avatarImageUrl: string;
+  createdAt?: string;
+}
+
+export interface IMyCvResponse {
+  user: IMyCvUserSummary;
+  cv?: Record<string, unknown>;
+  posts?: unknown[];
+  isCustomized?: boolean;
+  isOwner?: boolean;
+  updatedAt?: string;
+}
+
 export interface IPostAuthorProfile {
   id: string;
   username: string;
@@ -373,3 +416,9 @@ export type ScreenRoute =
   | { name: 'register' }
   | { name: 'forgot-password' }
   | { name: 'profile' };
+
+export type RouteState = ScreenRoute;
+
+export type SimpleRouteName = Exclude<ScreenRoute['name'], 'post-detail'>;
+
+export type ReplaceableRoute = ScreenRoute | SimpleRouteName;

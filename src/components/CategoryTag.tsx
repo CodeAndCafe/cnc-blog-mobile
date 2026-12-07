@@ -53,8 +53,7 @@ export function CategoryTag({
       {removable && (
         <view
           className="category-tag-remove"
-          bindtap={(e) => {
-            e?.stopPropagation?.();
+          catchtap={() => {
             onRemove?.();
           }}
         >

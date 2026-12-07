@@ -26,6 +26,7 @@ import type {
   ILoginPayload,
   ILoginResponse,
   ILogoutResponse,
+  IMyCvResponse,
   INotificationItem,
   INotificationListResponse,
   INotificationReadResponse,
@@ -42,6 +43,8 @@ import type {
   RawPostItem,
 } from '../types/models';
 
+export const DEFAULT_PRODUCTION_API_URL = 'https://api.codeandcafe.com';
+
 export const API_ENDPOINTS = {
   HEALTH: '/health',
   ABOUT: '/api/about',
@@ -53,10 +56,22 @@ export const API_ENDPOINTS = {
   CREATE_USER: '/api/users',
   LOGIN: '/api/users/login',
   PROFILE: '/api/users/profile',
+  ME_CV: '/api/me/cv',
   UPLOAD_IMAGE: '/api/upload/images',
   AUTH_LOGOUT: '/auth/logout',
   AUTH_RAUTHY: '/auth/rauthy',
 } as const;
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
+const SSE_ERROR_FALLBACK_THRESHOLD = 3;
+const COMMENT_POLL_INTERVAL_MS = 15_000;
+const NOTIFICATION_POLL_INTERVAL_MS = 30_000;
+const CHAT_POLL_INTERVAL_MS = 6_000;
+
+const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/g;
+const SAFE_HTTP_URL_REGEX = /^https?:\/\/[^/\s\\]+/i;
+const SAFE_RASTER_DATA_URI_REGEX =
+  /^data:image\/(?:png|jpeg|jpg|gif|webp|avif|bmp);base64,[a-z0-9+/=\s]+$/i;
 
 export class ApiError extends Error {
   status: number;
@@ -72,10 +87,13 @@ export class ApiError extends Error {
 
 let customBaseUrl: string | null = null;
 let currentAuthToken: string | null = null;
+let onUnauthorizedHandler: (() => void) | null = null;
 
 function readEnvApiUrl(): string | undefined {
   try {
-    const publicApiUrl = import.meta.env?.PUBLIC_API_URL;
+    // Access import.meta.env.PUBLIC_API_URL directly (no optional chaining) so
+    // Rspack DefinePlugin statically replaces it in both web and lynx bundles.
+    const publicApiUrl = import.meta.env.PUBLIC_API_URL;
     if (typeof publicApiUrl === 'string' && publicApiUrl.trim().length > 0) {
       return publicApiUrl.trim();
     }
@@ -83,8 +101,11 @@ function readEnvApiUrl(): string | undefined {
     // ignore in non-bundler environments
   }
   try {
-    if (typeof process !== 'undefined' && process.env?.PUBLIC_API_URL) {
-      return process.env.PUBLIC_API_URL.trim();
+    if (typeof process !== 'undefined' && process.env) {
+      const nodeUrl = process.env.PUBLIC_API_URL;
+      if (typeof nodeUrl === 'string' && nodeUrl.trim().length > 0) {
+        return nodeUrl.trim();
+      }
     }
   } catch {
     // ignore in Lynx runtime without process
@@ -92,12 +113,95 @@ function readEnvApiUrl(): string | undefined {
   return undefined;
 }
 
+export interface LynxRuntimeLike {
+  __globalProps?: Record<string, unknown>;
+  fetch?: (input: string, init?: RequestInit) => Promise<Response>;
+  EventSource?: unknown;
+  getJSModule?: (name: string) => unknown;
+  GlobalEventEmitter?: unknown;
+}
+
+export interface NativeModulesRuntimeLike {
+  bridge?: {
+    call?: (
+      name: string,
+      data: Record<string, unknown>,
+      callback?: (...args: unknown[]) => void,
+    ) => void;
+    on?: (name: string, callback: (...args: unknown[]) => void) => void;
+  };
+  [key: string]: unknown;
+}
+
+export interface SystemInfoRuntimeLike {
+  platform?: string;
+}
+
+export function getLynxRuntime(): LynxRuntimeLike | undefined {
+  try {
+    // @lynx-js/web-core injects `lynx` as a lexical closure parameter inside new Function(...),
+    // NOT on globalThis. Check the lexical binding first, then fall back to globalThis (Vitest/jsdom).
+    if (typeof lynx !== 'undefined' && lynx) {
+      return lynx as unknown as LynxRuntimeLike;
+    }
+  } catch {
+    // ignore in runtimes where accessing lexical lynx throws
+  }
+  try {
+    const gLynx = (globalThis as unknown as { lynx?: LynxRuntimeLike }).lynx;
+    if (gLynx) {
+      return gLynx;
+    }
+  } catch {
+    // ignore
+  }
+  return undefined;
+}
+
+export function getNativeModulesRuntime(): NativeModulesRuntimeLike | undefined {
+  try {
+    // @lynx-js/web-core injects `NativeModules` as a lexical closure parameter inside new Function(...),
+    // NOT on globalThis. Check the lexical binding first, then fall back to globalThis (Vitest/jsdom).
+    if (typeof NativeModules !== 'undefined' && NativeModules) {
+      return NativeModules as unknown as NativeModulesRuntimeLike;
+    }
+  } catch {
+    // ignore in runtimes where accessing lexical NativeModules throws
+  }
+  try {
+    const gNm = (globalThis as unknown as { NativeModules?: NativeModulesRuntimeLike })
+      .NativeModules;
+    if (gNm) {
+      return gNm;
+    }
+  } catch {
+    // ignore
+  }
+  return undefined;
+}
+
+export function getSystemInfoRuntime(): SystemInfoRuntimeLike | undefined {
+  try {
+    if (typeof SystemInfo !== 'undefined' && SystemInfo) {
+      return SystemInfo as unknown as SystemInfoRuntimeLike;
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    const gSys = (globalThis as unknown as { SystemInfo?: SystemInfoRuntimeLike }).SystemInfo;
+    if (gSys) {
+      return gSys;
+    }
+  } catch {
+    // ignore
+  }
+  return undefined;
+}
+
 function readGlobalPropsApiUrl(): string | undefined {
   try {
-    const g = globalThis as unknown as {
-      lynx?: { __globalProps?: { apiBaseUrl?: string } };
-    };
-    const propUrl = g.lynx?.__globalProps?.apiBaseUrl;
+    const propUrl = getLynxRuntime()?.__globalProps?.apiBaseUrl;
     if (typeof propUrl === 'string' && propUrl.trim().length > 0) {
       return propUrl.trim();
     }
@@ -109,11 +213,8 @@ function readGlobalPropsApiUrl(): string | undefined {
 
 function detectPlatform(): string {
   try {
-    const g = globalThis as unknown as {
-      SystemInfo?: { platform?: string };
-      lynx?: { __globalProps?: { platform?: string } };
-    };
-    const p = g.SystemInfo?.platform ?? g.lynx?.__globalProps?.platform ?? '';
+    const p =
+      getSystemInfoRuntime()?.platform ?? getLynxRuntime()?.__globalProps?.platform ?? '';
     return String(p).toLowerCase();
   } catch {
     return '';
@@ -122,18 +223,29 @@ function detectPlatform(): string {
 
 function isWebHttpRuntime(): boolean {
   try {
-    if (
-      typeof window !== 'undefined' &&
-      typeof window.location?.origin === 'string' &&
-      window.location.origin.startsWith('http')
-    ) {
-      return true;
+    const loc =
+      typeof window !== 'undefined' && window.location
+        ? window.location
+        : (
+            globalThis as unknown as {
+              location?: { protocol?: string; hostname?: string; origin?: string };
+            }
+          ).location;
+    if (!loc) {
+      return false;
     }
-    const gLoc = (globalThis as unknown as { location?: { origin?: string } }).location;
-    if (typeof gLoc?.origin === 'string' && gLoc.origin.startsWith('http')) {
-      return true;
+    const hostname = typeof loc.hostname === 'string' ? loc.hostname.toLowerCase() : '';
+    if (hostname !== 'localhost' && hostname !== '127.0.0.1') {
+      return false;
     }
-    return detectPlatform() === 'web';
+    const protocol = typeof loc.protocol === 'string' ? loc.protocol.toLowerCase() : '';
+    const origin = typeof loc.origin === 'string' ? loc.origin.toLowerCase() : '';
+    return (
+      protocol === 'http:' ||
+      protocol === 'https:' ||
+      origin.startsWith('http://') ||
+      origin.startsWith('https://')
+    );
   } catch {
     return false;
   }
@@ -147,9 +259,14 @@ export function getApiBaseUrl(): string {
   if (customBaseUrl !== null) {
     return customBaseUrl;
   }
-  const envUrl = readEnvApiUrl() ?? readGlobalPropsApiUrl();
-  if (envUrl) {
-    return envUrl.replace(/\/+$/, '');
+  const configuredUrl = readGlobalPropsApiUrl() ?? readEnvApiUrl();
+  if (configuredUrl) {
+    return configuredUrl.replace(/\/+$/, '');
+  }
+  // Check import.meta.env.PROD directly so Rspack statically eliminates dev localhost
+  // fallbacks from production release bundles.
+  if (import.meta.env.PROD) {
+    return DEFAULT_PRODUCTION_API_URL;
   }
   if (isWebHttpRuntime()) {
     return '';
@@ -160,12 +277,114 @@ export function getApiBaseUrl(): string {
   return 'http://localhost:3001';
 }
 
+export function getEffectiveApiBaseUrl(): string {
+  const base = getApiBaseUrl();
+  if (base) {
+    return base;
+  }
+  if (import.meta.env.PROD) {
+    return DEFAULT_PRODUCTION_API_URL;
+  }
+  try {
+    const loc =
+      typeof window !== 'undefined' && window.location
+        ? window.location
+        : (globalThis as unknown as { location?: { origin?: string } }).location;
+    if (typeof loc?.origin === 'string' && /^https?:\/\//i.test(loc.origin)) {
+      return loc.origin.replace(/\/+$/, '');
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_PRODUCTION_API_URL;
+}
+
 export function setAuthToken(token: string | null): void {
   currentAuthToken = token;
 }
 
 export function getAuthToken(): string | null {
   return currentAuthToken;
+}
+
+export function setOnUnauthorized(handler: (() => void) | null): void {
+  onUnauthorizedHandler = handler;
+}
+
+export function clearOnUnauthorized(handler: () => void): void {
+  if (onUnauthorizedHandler === handler) {
+    onUnauthorizedHandler = null;
+  }
+}
+
+export function resolveMediaUrl(raw?: string | null): string {
+  if (typeof raw !== 'string') {
+    return '';
+  }
+  const cleaned = raw.replace(CONTROL_CHAR_REGEX, '').trim();
+  if (!cleaned) {
+    return '';
+  }
+
+  // Reject protocol-relative and backslash-prefixed paths
+  if (cleaned.startsWith('//') || cleaned.startsWith('/\\') || cleaned.startsWith('\\')) {
+    return '';
+  }
+
+  // Explicitly reject dangerous schemes (even with embedded spaces/casing)
+  const lowerCompact = cleaned.replace(/\s+/g, '').toLowerCase();
+  if (
+    lowerCompact.startsWith('javascript:') ||
+    lowerCompact.startsWith('vbscript:') ||
+    lowerCompact.startsWith('file:') ||
+    lowerCompact.startsWith('blob:') ||
+    lowerCompact.startsWith('data:text/html') ||
+    lowerCompact.startsWith('data:image/svg+xml')
+  ) {
+    return '';
+  }
+
+  // Allow http:// and https:// URLs with a valid host segment
+  if (SAFE_HTTP_URL_REGEX.test(cleaned)) {
+    return cleaned;
+  }
+
+  // Allow safe raster data URIs (e.g., bundled base64 PNGs)
+  if (SAFE_RASTER_DATA_URI_REGEX.test(cleaned)) {
+    return cleaned;
+  }
+
+  // Allow single-leading-slash relative API media paths (e.g., /images/...)
+  if (cleaned.startsWith('/')) {
+    const base = getApiBaseUrl();
+    return base ? `${base}${cleaned}` : cleaned;
+  }
+
+  return '';
+}
+
+export function normalizeProfile(raw: Partial<IUserProfile> | null | undefined): IUserProfile {
+  const profile: IUserProfile = {
+    id: typeof raw?.id === 'string' ? raw.id : '',
+    username: typeof raw?.username === 'string' ? raw.username : '',
+    email: typeof raw?.email === 'string' ? raw.email : '',
+  };
+  if (typeof raw?.fullName === 'string' && raw.fullName.trim().length > 0) {
+    profile.fullName = raw.fullName.trim();
+  }
+  if (typeof raw?.avatarImageUrl === 'string') {
+    const resolvedAvatar = resolveMediaUrl(raw.avatarImageUrl);
+    if (resolvedAvatar) {
+      profile.avatarImageUrl = resolvedAvatar;
+    }
+  }
+  if (typeof raw?.dateOfBirth === 'string' && raw.dateOfBirth.trim().length > 0) {
+    profile.dateOfBirth = raw.dateOfBirth.trim();
+  }
+  if (typeof raw?.userRole === 'string' && raw.userRole.trim().length > 0) {
+    profile.userRole = raw.userRole.trim();
+  }
+  return profile;
 }
 
 export function normalizePost(raw: RawPostItem): IPostItem {
@@ -190,8 +409,7 @@ export function normalizePost(raw: RawPostItem): IPostItem {
           id: typeof rawAuthorProfile.id === 'string' ? rawAuthorProfile.id : '',
           username: typeof rawAuthorProfile.username === 'string' ? rawAuthorProfile.username : '',
           fullName: typeof rawAuthorProfile.fullName === 'string' ? rawAuthorProfile.fullName : '',
-          avatarUrl:
-            typeof rawAuthorProfile.avatarUrl === 'string' ? rawAuthorProfile.avatarUrl : '',
+          avatarUrl: resolveMediaUrl(rawAuthorProfile.avatarUrl),
         }
       : undefined;
 
@@ -201,7 +419,7 @@ export function normalizePost(raw: RawPostItem): IPostItem {
     title: typeof raw.title === 'string' ? raw.title : '',
     description: typeof raw.description === 'string' ? raw.description : '',
     content: typeof raw.content === 'string' ? raw.content : '',
-    image: typeof raw.image === 'string' ? raw.image : '',
+    image: resolveMediaUrl(raw.image),
     categories: Array.isArray(raw.categories)
       ? raw.categories.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
       : [],
@@ -217,15 +435,49 @@ export function normalizePost(raw: RawPostItem): IPostItem {
   };
 }
 
+type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
+
+function resolveFetch(): FetchFn {
+  if (typeof globalThis.fetch === 'function') {
+    return (input, init) => globalThis.fetch(input, init);
+  }
+  const lynxObj = getLynxRuntime();
+  const lynxFetch = lynxObj?.fetch;
+  if (lynxObj && typeof lynxFetch === 'function') {
+    return (input, init) => lynxFetch.call(lynxObj, input, init);
+  }
+  throw new ApiError(0, 'Network fetch API is unavailable in this runtime');
+}
+
+type EventSourceCtor = new (url: string) => EventSource;
+
+function resolveEventSource(): EventSourceCtor | null {
+  if (typeof globalThis.EventSource === 'function') {
+    return globalThis.EventSource as unknown as EventSourceCtor;
+  }
+  const lynxEs = getLynxRuntime()?.EventSource;
+  if (typeof lynxEs === 'function') {
+    return lynxEs as EventSourceCtor;
+  }
+  return null;
+}
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   token?: string | null;
   headers?: Record<string, string>;
+  timeoutMs?: number;
 }
 
 async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { method = 'GET', body, token, headers = {} } = options;
+  const {
+    method = 'GET',
+    body,
+    token,
+    headers = {},
+    timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+  } = options;
   const url = `${getApiBaseUrl()}${path}`;
   const effectiveToken = token !== undefined ? token : currentAuthToken;
 
@@ -242,16 +494,49 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
     finalHeaders.Authorization = `Bearer ${effectiveToken}`;
   }
 
+  const fetchFn = resolveFetch();
+  let controller: AbortController | null = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+  if (typeof AbortController !== 'undefined' && timeoutMs > 0) {
+    try {
+      controller = new AbortController();
+      timeoutId = setTimeout(() => {
+        try {
+          controller?.abort();
+        } catch {
+          // ignore abort errors
+        }
+      }, timeoutMs);
+    } catch {
+      controller = null;
+    }
+  }
+
   let response: Response;
   try {
-    response = await fetch(url, {
+    const init: RequestInit = {
       method,
       headers: finalHeaders,
       body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    };
+    if (controller) {
+      init.signal = controller.signal;
+    }
+    response = await fetchFn(url, init);
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Network request failed';
+    const isAbort =
+      (err instanceof Error && err.name === 'AbortError') || Boolean(controller?.signal?.aborted);
+    const msg = isAbort
+      ? 'Request timed out'
+      : err instanceof Error
+        ? err.message
+        : 'Network request failed';
     throw new ApiError(0, msg, err);
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
   }
 
   const rawText = await response.text();
@@ -265,6 +550,20 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
   }
 
   if (!response.ok) {
+    const normalizedPath = path.split('?')[0].toLowerCase();
+    const isAuthCredentialEndpoint =
+      normalizedPath === API_ENDPOINTS.LOGIN ||
+      normalizedPath === API_ENDPOINTS.CREATE_USER ||
+      normalizedPath === API_ENDPOINTS.AUTH_LOGOUT;
+
+    if (response.status === 401 && Boolean(effectiveToken) && !isAuthCredentialEndpoint) {
+      try {
+        onUnauthorizedHandler?.();
+      } catch {
+        // Never mask the ApiError if unauthorized handler throws
+      }
+    }
+
     const obj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
     const errMsg =
       (typeof obj?.message === 'string' && obj.message) ||
@@ -369,10 +668,33 @@ export async function loginUser(payload: ILoginPayload): Promise<ILoginResponse>
 }
 
 export async function getProfile(token?: string): Promise<IUserProfile> {
-  return apiRequest<IUserProfile>(API_ENDPOINTS.PROFILE, {
+  const raw = await apiRequest<Partial<IUserProfile>>(API_ENDPOINTS.PROFILE, {
     method: 'GET',
     token,
   });
+  return normalizeProfile(raw);
+}
+
+export async function getMyCv(token?: string): Promise<IMyCvResponse> {
+  const raw = await apiRequest<Partial<IMyCvResponse>>(API_ENDPOINTS.ME_CV, {
+    method: 'GET',
+    token,
+  });
+  const rawUser = raw?.user;
+  return {
+    user: {
+      id: typeof rawUser?.id === 'string' ? rawUser.id : '',
+      username: typeof rawUser?.username === 'string' ? rawUser.username : '',
+      fullName: typeof rawUser?.fullName === 'string' ? rawUser.fullName : '',
+      avatarImageUrl: resolveMediaUrl(rawUser?.avatarImageUrl),
+      ...(typeof rawUser?.createdAt === 'string' ? { createdAt: rawUser.createdAt } : {}),
+    },
+    ...(raw?.cv && typeof raw.cv === 'object' ? { cv: raw.cv } : {}),
+    ...(Array.isArray(raw?.posts) ? { posts: raw.posts } : {}),
+    ...(typeof raw?.isCustomized === 'boolean' ? { isCustomized: raw.isCustomized } : {}),
+    ...(typeof raw?.isOwner === 'boolean' ? { isOwner: raw.isOwner } : {}),
+    ...(typeof raw?.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+  };
 }
 
 export async function logoutAuth(): Promise<ILogoutResponse> {
@@ -382,7 +704,7 @@ export async function logoutAuth(): Promise<ILogoutResponse> {
 }
 
 export function getRauthySsoUrl(): string {
-  const base = getApiBaseUrl();
+  const base = getApiBaseUrl() || DEFAULT_PRODUCTION_API_URL;
   return `${base}${API_ENDPOINTS.AUTH_RAUTHY}`;
 }
 
@@ -409,7 +731,7 @@ export function normalizeComment(raw: Partial<ICommentItem> | null | undefined):
       id: typeof raw?.author?.id === 'string' ? raw.author.id : '',
       username: typeof raw?.author?.username === 'string' ? raw.author.username : 'unknown',
       fullName: typeof raw?.author?.fullName === 'string' ? raw.author.fullName : '',
-      avatarUrl: typeof raw?.author?.avatarUrl === 'string' ? raw.author.avatarUrl : '',
+      avatarUrl: resolveMediaUrl(raw?.author?.avatarUrl),
     },
     content: typeof raw?.content === 'string' ? raw.content : '',
     mentionedUsernames: Array.isArray(raw?.mentionedUsernames)
@@ -426,6 +748,17 @@ export function normalizeComment(raw: Partial<ICommentItem> | null | undefined):
 
 function countCommentTree(comments: ICommentItem[]): number {
   return comments.reduce((acc, item) => acc + 1 + countCommentTree(item.replies ?? []), 0);
+}
+
+function flattenComments(comments: ICommentItem[]): ICommentItem[] {
+  const flat: ICommentItem[] = [];
+  for (const item of comments) {
+    flat.push(item);
+    if (Array.isArray(item.replies) && item.replies.length > 0) {
+      flat.push(...flattenComments(item.replies));
+    }
+  }
+  return flat;
 }
 
 export async function getPostComments(
@@ -553,7 +886,7 @@ function normalizeNotification(
       id: typeof raw?.actor?.id === 'string' ? raw.actor.id : '',
       username: typeof raw?.actor?.username === 'string' ? raw.actor.username : 'unknown',
       fullName: typeof raw?.actor?.fullName === 'string' ? raw.actor.fullName : '',
-      avatarUrl: typeof raw?.actor?.avatarUrl === 'string' ? raw.actor.avatarUrl : '',
+      avatarUrl: resolveMediaUrl(raw?.actor?.avatarUrl),
     },
     postId: typeof raw?.postId === 'string' ? raw.postId : '',
     postSlug: typeof raw?.postSlug === 'string' ? raw.postSlug : '',
@@ -640,24 +973,165 @@ export function subscribePostComments(
   onStatusChange?: (connected: boolean) => void,
 ): () => void {
   const trimmedRef = postRef.trim();
-  if (!trimmedRef || typeof EventSource === 'undefined') {
+  if (!trimmedRef) {
     onStatusChange?.(false);
     return () => {};
   }
 
+  let disposed = false;
   let es: EventSource | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let pollInFlight = false;
+  let consecutiveErrors = 0;
+
+  const knownComments = new Map<string, { content: string; likeCount: number; updatedAt: string }>();
+  let hasPollBaseline = false;
+
+  const stopPolling = () => {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  const runCommentPoll = async () => {
+    if (disposed || pollInFlight) {
+      return;
+    }
+    pollInFlight = true;
+    try {
+      const res = await getPostComments(trimmedRef);
+      if (disposed) {
+        return;
+      }
+      onStatusChange?.(true);
+
+      const flat = flattenComments(res.comments);
+      const nextIds = new Set<string>();
+
+      for (const item of flat) {
+        if (!item.id) {
+          continue;
+        }
+        nextIds.add(item.id);
+        const prev = knownComments.get(item.id);
+        if (!prev) {
+          onEvent({
+            kind: 'comment_created',
+            postId: res.postId,
+            postSlug: res.postSlug || trimmedRef,
+            commentId: item.id,
+            parentId: item.parentId,
+            comment: item,
+            actorUserId: item.author.id,
+          });
+        } else {
+          if (prev.content !== item.content || prev.updatedAt !== item.updatedAt) {
+            onEvent({
+              kind: 'comment_updated',
+              postId: res.postId,
+              postSlug: res.postSlug || trimmedRef,
+              commentId: item.id,
+              parentId: item.parentId,
+              comment: item,
+              actorUserId: item.author.id,
+            });
+          }
+          if (prev.likeCount !== item.likeCount) {
+            onEvent({
+              kind: 'comment_liked',
+              postId: res.postId,
+              postSlug: res.postSlug || trimmedRef,
+              commentId: item.id,
+              parentId: item.parentId,
+              likeCount: item.likeCount,
+              actorUserId: item.author.id,
+            });
+          }
+        }
+        knownComments.set(item.id, {
+          content: item.content,
+          likeCount: item.likeCount,
+          updatedAt: item.updatedAt,
+        });
+      }
+
+      if (hasPollBaseline) {
+        const removedIds: string[] = [];
+        for (const existingId of knownComments.keys()) {
+          if (!nextIds.has(existingId)) {
+            removedIds.push(existingId);
+          }
+        }
+        if (removedIds.length > 0) {
+          for (const id of removedIds) {
+            knownComments.delete(id);
+          }
+          onEvent({
+            kind: 'comment_deleted',
+            postId: res.postId,
+            postSlug: res.postSlug || trimmedRef,
+            commentId: removedIds[0],
+            deletedIds: removedIds,
+            actorUserId: '',
+          });
+        }
+      }
+      hasPollBaseline = true;
+    } catch {
+      if (!disposed) {
+        onStatusChange?.(false);
+      }
+    } finally {
+      pollInFlight = false;
+    }
+  };
+
+  const startPolling = () => {
+    if (disposed || pollTimer !== null) {
+      return;
+    }
+    pollTimer = setInterval(() => {
+      void runCommentPoll();
+    }, COMMENT_POLL_INTERVAL_MS);
+  };
+
+  const EventSourceCtor = resolveEventSource();
+  if (!EventSourceCtor) {
+    onStatusChange?.(false);
+    startPolling();
+    return () => {
+      disposed = true;
+      stopPolling();
+      onStatusChange?.(false);
+    };
+  }
+
   try {
-    es = new EventSource(getPostCommentsStreamUrl(trimmedRef));
+    es = new EventSourceCtor(getPostCommentsStreamUrl(trimmedRef));
   } catch {
     onStatusChange?.(false);
-    return () => {};
+    startPolling();
+    return () => {
+      disposed = true;
+      stopPolling();
+      onStatusChange?.(false);
+    };
   }
 
   const handleConnected = () => {
+    if (disposed) {
+      return;
+    }
+    consecutiveErrors = 0;
+    stopPolling();
     onStatusChange?.(true);
   };
 
   const handleComment = (event: Event) => {
+    if (disposed) {
+      return;
+    }
     const msg = event as MessageEvent;
     if (typeof msg.data !== 'string' || !msg.data) {
       return;
@@ -690,21 +1164,29 @@ export function subscribePostComments(
 
   es.onopen = handleConnected;
   es.onerror = () => {
+    if (disposed) {
+      return;
+    }
+    consecutiveErrors += 1;
     onStatusChange?.(false);
+    if (consecutiveErrors >= SSE_ERROR_FALLBACK_THRESHOLD) {
+      startPolling();
+    }
   };
   es.addEventListener('connected', handleConnected);
   es.addEventListener('comment', handleComment);
 
   return () => {
-    if (!es) {
-      return;
-    }
-    try {
-      es.removeEventListener('connected', handleConnected);
-      es.removeEventListener('comment', handleComment);
-      es.close();
-    } catch {
-      // ignore close errors
+    disposed = true;
+    stopPolling();
+    if (es) {
+      try {
+        es.removeEventListener('connected', handleConnected);
+        es.removeEventListener('comment', handleComment);
+        es.close();
+      } catch {
+        // ignore close errors
+      }
     }
     onStatusChange?.(false);
   };
@@ -717,24 +1199,119 @@ export function subscribeNotifications(
   onConnected?: (unreadCount: number) => void,
 ): () => void {
   const trimmedToken = token.trim();
-  if (!trimmedToken || typeof EventSource === 'undefined') {
+  if (!trimmedToken) {
     onStatusChange?.(false);
     return () => {};
   }
 
+  let disposed = false;
   let es: EventSource | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let pollInFlight = false;
+  let consecutiveErrors = 0;
+
+  const knownNotifications = new Map<string, boolean>();
+
+  const stopPolling = () => {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  const runNotificationPoll = async () => {
+    if (disposed || pollInFlight) {
+      return;
+    }
+    pollInFlight = true;
+    try {
+      const res = await getNotifications(30, trimmedToken);
+      if (disposed) {
+        return;
+      }
+      onStatusChange?.(true);
+      onConnected?.(res.unreadCount);
+
+      // Process oldest -> newest so prepending in consumer keeps newest on top
+      const ordered = [...res.notifications].reverse();
+      for (const item of ordered) {
+        if (!item.id) {
+          continue;
+        }
+        const prevRead = knownNotifications.get(item.id);
+        if (prevRead === undefined) {
+          onEvent({
+            kind: 'notification_created',
+            unreadCount: res.unreadCount,
+            notification: item,
+            notificationId: item.id,
+          });
+        } else if (!prevRead && item.isRead) {
+          onEvent({
+            kind: 'notification_read',
+            unreadCount: res.unreadCount,
+            notification: null,
+            notificationId: item.id,
+          });
+        }
+        knownNotifications.set(item.id, item.isRead);
+      }
+    } catch {
+      if (!disposed) {
+        onStatusChange?.(false);
+      }
+    } finally {
+      pollInFlight = false;
+    }
+  };
+
+  const startPolling = () => {
+    if (disposed || pollTimer !== null) {
+      return;
+    }
+    pollTimer = setInterval(() => {
+      void runNotificationPoll();
+    }, NOTIFICATION_POLL_INTERVAL_MS);
+  };
+
+  const EventSourceCtor = resolveEventSource();
+  if (!EventSourceCtor) {
+    onStatusChange?.(false);
+    startPolling();
+    return () => {
+      disposed = true;
+      stopPolling();
+      onStatusChange?.(false);
+    };
+  }
+
   try {
-    es = new EventSource(getNotificationsStreamUrl(trimmedToken));
+    es = new EventSourceCtor(getNotificationsStreamUrl(trimmedToken));
   } catch {
     onStatusChange?.(false);
-    return () => {};
+    startPolling();
+    return () => {
+      disposed = true;
+      stopPolling();
+      onStatusChange?.(false);
+    };
   }
 
   const handleOpen = () => {
+    if (disposed) {
+      return;
+    }
+    consecutiveErrors = 0;
+    stopPolling();
     onStatusChange?.(true);
   };
 
   const handleConnected = (event: Event) => {
+    if (disposed) {
+      return;
+    }
+    consecutiveErrors = 0;
+    stopPolling();
     onStatusChange?.(true);
     const msg = event as MessageEvent;
     if (typeof msg.data === 'string' && msg.data) {
@@ -750,6 +1327,9 @@ export function subscribeNotifications(
   };
 
   const handleNotification = (event: Event) => {
+    if (disposed) {
+      return;
+    }
     const msg = event as MessageEvent;
     if (typeof msg.data !== 'string' || !msg.data) {
       return;
@@ -776,21 +1356,29 @@ export function subscribeNotifications(
 
   es.onopen = handleOpen;
   es.onerror = () => {
+    if (disposed) {
+      return;
+    }
+    consecutiveErrors += 1;
     onStatusChange?.(false);
+    if (consecutiveErrors >= SSE_ERROR_FALLBACK_THRESHOLD) {
+      startPolling();
+    }
   };
   es.addEventListener('connected', handleConnected);
   es.addEventListener('notification', handleNotification);
 
   return () => {
-    if (!es) {
-      return;
-    }
-    try {
-      es.removeEventListener('connected', handleConnected);
-      es.removeEventListener('notification', handleNotification);
-      es.close();
-    } catch {
-      // ignore close errors
+    disposed = true;
+    stopPolling();
+    if (es) {
+      try {
+        es.removeEventListener('connected', handleConnected);
+        es.removeEventListener('notification', handleNotification);
+        es.close();
+      } catch {
+        // ignore close errors
+      }
     }
     onStatusChange?.(false);
   };
@@ -803,7 +1391,7 @@ function normalizeChatUser(
     id: typeof raw?.id === 'string' ? raw.id : '',
     username: typeof raw?.username === 'string' ? raw.username : 'unknown',
     fullName: typeof raw?.fullName === 'string' ? raw.fullName : '',
-    avatarUrl: typeof raw?.avatarUrl === 'string' ? raw.avatarUrl : '',
+    avatarUrl: resolveMediaUrl(raw?.avatarUrl),
   };
 }
 
@@ -833,7 +1421,7 @@ function normalizeSharedPost(
     slug,
     title,
     description: typeof raw.description === 'string' ? raw.description : '',
-    image: typeof raw.image === 'string' ? raw.image : '',
+    image: resolveMediaUrl(raw.image),
     categories: Array.isArray(raw.categories)
       ? raw.categories.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
       : [],
@@ -1090,24 +1678,129 @@ export function subscribeChatStream(
   onConnected?: (totalUnread: number) => void,
 ): () => void {
   const trimmedToken = token.trim();
-  if (!trimmedToken || typeof EventSource === 'undefined') {
+  if (!trimmedToken) {
     onStatusChange?.(false);
     return () => {};
   }
 
+  let disposed = false;
   let es: EventSource | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let pollInFlight = false;
+  let consecutiveErrors = 0;
+
+  const knownConversations = new Map<string, string>();
+  let lastTotalUnread = -1;
+
+  const stopPolling = () => {
+    if (pollTimer !== null) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  const runChatPoll = async () => {
+    if (disposed || pollInFlight) {
+      return;
+    }
+    pollInFlight = true;
+    try {
+      const res = await getChatConversations(50, trimmedToken);
+      if (disposed) {
+        return;
+      }
+      onStatusChange?.(true);
+
+      let emittedAny = false;
+      for (const conv of res.conversations) {
+        if (!conv.id) {
+          continue;
+        }
+        const fingerprint = `${conv.lastMessageAt}|${conv.updatedAt}|${conv.unreadCount}|${conv.lastMessagePreview}|${conv.memberCount}`;
+        const prev = knownConversations.get(conv.id);
+        if (prev !== fingerprint) {
+          knownConversations.set(conv.id, fingerprint);
+          emittedAny = true;
+          onEvent({
+            kind: prev === undefined ? 'conversation_created' : 'conversation_updated',
+            totalUnread: res.totalUnread,
+            conversation: conv,
+            message: null,
+            conversationId: conv.id,
+            readerUserId: null,
+            lastReadAt: null,
+          });
+        }
+      }
+
+      if (!emittedAny && lastTotalUnread !== res.totalUnread) {
+        onEvent({
+          kind: 'conversation_updated',
+          totalUnread: res.totalUnread,
+          conversation: null,
+          message: null,
+          conversationId: null,
+          readerUserId: null,
+          lastReadAt: null,
+        });
+      }
+      lastTotalUnread = res.totalUnread;
+    } catch {
+      if (!disposed) {
+        onStatusChange?.(false);
+      }
+    } finally {
+      pollInFlight = false;
+    }
+  };
+
+  const startPolling = () => {
+    if (disposed || pollTimer !== null) {
+      return;
+    }
+    pollTimer = setInterval(() => {
+      void runChatPoll();
+    }, CHAT_POLL_INTERVAL_MS);
+  };
+
+  const EventSourceCtor = resolveEventSource();
+  if (!EventSourceCtor) {
+    onStatusChange?.(false);
+    startPolling();
+    return () => {
+      disposed = true;
+      stopPolling();
+      onStatusChange?.(false);
+    };
+  }
+
   try {
-    es = new EventSource(getChatStreamUrl(trimmedToken));
+    es = new EventSourceCtor(getChatStreamUrl(trimmedToken));
   } catch {
     onStatusChange?.(false);
-    return () => {};
+    startPolling();
+    return () => {
+      disposed = true;
+      stopPolling();
+      onStatusChange?.(false);
+    };
   }
 
   const handleOpen = () => {
+    if (disposed) {
+      return;
+    }
+    consecutiveErrors = 0;
+    stopPolling();
     onStatusChange?.(true);
   };
 
   const handleConnected = (event: Event) => {
+    if (disposed) {
+      return;
+    }
+    consecutiveErrors = 0;
+    stopPolling();
     onStatusChange?.(true);
     const msg = event as MessageEvent;
     if (typeof msg.data === 'string' && msg.data) {
@@ -1123,6 +1816,9 @@ export function subscribeChatStream(
   };
 
   const handleChat = (event: Event) => {
+    if (disposed) {
+      return;
+    }
     const msg = event as MessageEvent;
     if (typeof msg.data !== 'string' || !msg.data) {
       return;
@@ -1154,22 +1850,32 @@ export function subscribeChatStream(
 
   es.onopen = handleOpen;
   es.onerror = () => {
+    if (disposed) {
+      return;
+    }
+    consecutiveErrors += 1;
     onStatusChange?.(false);
+    if (consecutiveErrors >= SSE_ERROR_FALLBACK_THRESHOLD) {
+      startPolling();
+    }
   };
   es.addEventListener('connected', handleConnected);
   es.addEventListener('chat', handleChat);
 
   return () => {
-    if (!es) {
-      return;
-    }
-    try {
-      es.removeEventListener('connected', handleConnected);
-      es.removeEventListener('chat', handleChat);
-      es.close();
-    } catch {
-      // ignore close errors
+    disposed = true;
+    stopPolling();
+    if (es) {
+      try {
+        es.removeEventListener('connected', handleConnected);
+        es.removeEventListener('chat', handleChat);
+        es.close();
+      } catch {
+        // ignore close errors
+      }
     }
     onStatusChange?.(false);
   };
 }
+
+export const subscribeChatEvents = subscribeChatStream;

@@ -5,10 +5,12 @@ import {
   ApiError,
   createPost,
   getAbout,
-  getApiBaseUrl,
   getCategories,
+  getEffectiveApiBaseUrl,
   getHealth,
+  resolveMediaUrl,
 } from '../api/client';
+import { BrandLogo } from '../components/BrandLogo';
 import { CategoryTag } from '../components/CategoryTag';
 import { HtmlRichContent } from '../components/HtmlRichContent';
 import { LynxInput } from '../components/LynxInput';
@@ -24,25 +26,96 @@ const COVER_IMAGE_PRESETS = [
   {
     id: 'violet',
     label: 'Violet',
-    url: 'https://api.dicebear.com/7.x/shapes/svg?seed=cnc-editorial&backgroundColor=6941c6',
+    url: 'https://api.dicebear.com/7.x/shapes/png?seed=codeandcafe-editorial&size=256&backgroundColor=6941c6',
   },
   {
     id: 'indigo',
     label: 'Indigo',
-    url: 'https://api.dicebear.com/7.x/shapes/svg?seed=cnc-rust-api&backgroundColor=3538cd',
+    url: 'https://api.dicebear.com/7.x/shapes/png?seed=codeandcafe-rust-api&size=256&backgroundColor=3538cd',
   },
   {
     id: 'ocean',
     label: 'Ocean',
-    url: 'https://api.dicebear.com/7.x/shapes/svg?seed=cnc-lynx-mobile&backgroundColor=026aa2',
+    url: 'https://api.dicebear.com/7.x/shapes/png?seed=codeandcafe-mobile&size=256&backgroundColor=026aa2',
   },
 ] as const;
 
 const KNOWN_HTML_TAG_REGEX =
   /<\/?(?:p|div|span|h[1-6]|blockquote|pre|code|ul|ol|li|br|hr|img|a|strong|b|em|i|u|s|del|section|article|header|footer|figure|figcaption|table|thead|tbody|tr|th|td)\b[^>]*>/i;
 
+const DANGEROUS_BLOCK_TAG_NAMES = [
+  'script',
+  'style',
+  'iframe',
+  'object',
+  'svg',
+  'noscript',
+  'template',
+] as const;
+
 function escapeHtmlText(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+export function isAllowedCoverImageUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return false;
+  }
+  const lower = trimmed.toLowerCase();
+  if (
+    !lower.startsWith('http://') &&
+    !lower.startsWith('https://') &&
+    !lower.startsWith('/images/')
+  ) {
+    return false;
+  }
+  return resolveMediaUrl(trimmed).length > 0;
+}
+
+export function sanitizeDraftHtml(html: string): string {
+  let cleaned = html;
+
+  for (const tag of DANGEROUS_BLOCK_TAG_NAMES) {
+    // Strip paired dangerous blocks including closing tags with trailing whitespace like </script >
+    const pairedRe = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}\\s*>`, 'gi');
+    cleaned = cleaned.replace(pairedRe, '');
+    // Strip unclosed dangerous tags to end of input
+    const unclosedRe = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*$`, 'gi');
+    cleaned = cleaned.replace(unclosedRe, '');
+    // Strip stray closing dangerous tags
+    const strayCloseRe = new RegExp(`<\\/${tag}\\s*>`, 'gi');
+    cleaned = cleaned.replace(strayCloseRe, '');
+  }
+
+  // Strip void dangerous tags (<embed>, <link>, <meta>, <base>)
+  cleaned = cleaned.replace(/<(?:embed|link|meta|base)\b[^>]*\/?>/gi, '');
+
+  // Strip inline event handler attributes (on*=)
+  cleaned = cleaned.replace(
+    /\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi,
+    '',
+  );
+
+  // Neutralize dangerous URI schemes inside href/src attributes
+  cleaned = cleaned.replace(
+    /\b(src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi,
+    (full, attr: string, dq?: string, sq?: string, bare?: string) => {
+      const val = (dq ?? sq ?? bare ?? '').replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+      if (
+        val.startsWith('javascript:') ||
+        val.startsWith('vbscript:') ||
+        val.startsWith('file:') ||
+        val.startsWith('data:text/html') ||
+        val.startsWith('data:image/svg+xml')
+      ) {
+        return `${attr}=""`;
+      }
+      return full;
+    },
+  );
+
+  return cleaned.trim();
 }
 
 export function formatContentToHtml(raw: string): string {
@@ -51,7 +124,7 @@ export function formatContentToHtml(raw: string): string {
     return '';
   }
   if (KNOWN_HTML_TAG_REGEX.test(trimmed)) {
-    return trimmed;
+    return sanitizeDraftHtml(trimmed);
   }
   const paragraphs = trimmed
     .replace(/\r\n/g, '\n')
@@ -101,6 +174,8 @@ export function NewPostScreen() {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [image, setImage] = useState('');
+  const [coverPreviewError, setCoverPreviewError] = useState(false);
+  const [failedPresets, setFailedPresets] = useState<Record<string, boolean>>({});
   const [categories, setCategories] = useState<string[]>([]);
   const [categoryInput, setCategoryInput] = useState('');
   const [categorySuggestions, setCategorySuggestions] = useState<string[]>([]);
@@ -113,6 +188,11 @@ export function NewPostScreen() {
 
   const formattedContent = useMemo(() => formatContentToHtml(content), [content]);
   const isCategoryLimitReached = categories.length >= MAX_CATEGORIES;
+  const resolvedCoverPreview = useMemo(() => resolveMediaUrl(image), [image]);
+
+  useEffect(() => {
+    setCoverPreviewError(false);
+  }, [resolvedCoverPreview]);
 
   const previewPost = useMemo<IPostItem>(
     () => ({
@@ -121,7 +201,7 @@ export function NewPostScreen() {
       title: title.trim() || t('pages.newPost.postTitlePlaceholder'),
       description: description.trim() || t('pages.newPost.descriptionPlaceholder'),
       content: formattedContent,
-      image: image.trim(),
+      image: resolvedCoverPreview,
       categories,
       slug: 'draft-preview',
       createdAt: new Date().toISOString(),
@@ -132,7 +212,7 @@ export function NewPostScreen() {
       title,
       description,
       formattedContent,
-      image,
+      resolvedCoverPreview,
       categories,
       auth.userId,
       auth.user?.username,
@@ -217,6 +297,7 @@ export function NewPostScreen() {
     setTitle('');
     setDescription('');
     setImage('');
+    setCoverPreviewError(false);
     setCategories([]);
     setCategoryInput('');
     setCategorySuggestions([]);
@@ -245,6 +326,8 @@ export function NewPostScreen() {
     }
     if (!cleanImage) {
       nextErrors.image = t('pages.newPost.validation_image');
+    } else if (!isAllowedCoverImageUrl(cleanImage)) {
+      nextErrors.image = t('pages.newPost.validation_image_url');
     }
     if (categories.length === 0) {
       nextErrors.categories = t('pages.newPost.validation_categories');
@@ -267,19 +350,20 @@ export function NewPostScreen() {
     setSubmitting(true);
 
     try {
-      const res = await createPost({
-        title: cleanTitle,
-        description: cleanDescription,
-        image: cleanImage,
-        categories,
-        content: cleanContent,
-        user_id: auth.userId ?? undefined,
-        status: 1,
-      });
+      const res = await createPost(
+        {
+          title: cleanTitle,
+          description: cleanDescription,
+          image: cleanImage,
+          categories,
+          content: cleanContent,
+        },
+        auth.token ?? undefined,
+      );
 
       bumpPostsVersion();
       resetForm();
-      openPost(res.post.slug || res.post.title, res.post);
+      openPost(res.post.slug || res.post.id || res.post._id, res.post);
     } catch (err) {
       const errMessage =
         err instanceof ApiError
@@ -300,7 +384,7 @@ export function NewPostScreen() {
     formattedContent,
     t,
     mode,
-    auth.userId,
+    auth.token,
     bumpPostsVersion,
     resetForm,
     openPost,
@@ -433,6 +517,7 @@ export function NewPostScreen() {
               <view className="cover-presets-row">
                 {COVER_IMAGE_PRESETS.map((preset) => {
                   const isActive = image.trim() === preset.url;
+                  const presetSrc = resolveMediaUrl(preset.url);
                   return (
                     <view
                       key={preset.id}
@@ -446,14 +531,22 @@ export function NewPostScreen() {
                           return;
                         }
                         setImage(preset.url);
+                        setCoverPreviewError(false);
                         clearFieldError('image');
                       }}
                     >
-                      <image
-                        className="cover-preset-thumb"
-                        src={preset.url}
-                        mode="aspectFill"
-                      />
+                      {presetSrc && !failedPresets[preset.id] ? (
+                        <image
+                          className="cover-preset-thumb"
+                          src={presetSrc}
+                          mode="aspectFill"
+                          binderror={() =>
+                            setFailedPresets((prev) => ({ ...prev, [preset.id]: true }))
+                          }
+                        />
+                      ) : (
+                        <view className="cover-preset-thumb" />
+                      )}
                       <text
                         className={
                           isActive
@@ -473,18 +566,20 @@ export function NewPostScreen() {
                 value={image}
                 onChange={(val) => {
                   setImage(val);
+                  setCoverPreviewError(false);
                   clearFieldError('image');
                 }}
                 error={fieldErrors.image}
                 disabled={submitting}
               />
 
-              {image.trim().length > 0 ? (
+              {resolvedCoverPreview && !coverPreviewError ? (
                 <view className="cover-preview-frame">
                   <image
                     className="cover-preview-image"
-                    src={image.trim()}
+                    src={resolvedCoverPreview}
                     mode="aspectFill"
+                    binderror={() => setCoverPreviewError(true)}
                   />
                 </view>
               ) : (
@@ -634,9 +729,9 @@ export function AboutScreen() {
   const mountedRef = useRef(true);
 
   const apiBaseInfo = useMemo(() => {
-    const base = getApiBaseUrl();
-    return base || 'Web Proxy -> :3001';
-  }, []);
+    const base = getEffectiveApiBaseUrl();
+    return base || t('pages.about.devProxyLabel');
+  }, [t]);
 
   const fetchBackendStatus = useCallback(async () => {
     setChecking(true);
@@ -695,6 +790,7 @@ export function AboutScreen() {
     <scroll-view className="screen-scroll" scroll-orientation="vertical">
       <view className="screen-container write-about-screen">
         <view className="about-hero">
+          <BrandLogo variant="auth" showTagline tagline={t('common.tagline')} />
           <view className="about-eyebrow">
             <text className="about-eyebrow-text">{t('pages.about.title')}</text>
           </view>
@@ -749,7 +845,7 @@ export function AboutScreen() {
             <view className="about-kv-row">
               <text className="about-kv-label">{t('pages.about.apiName')}</text>
               <text className="about-kv-value">
-                {about?.name || (isOnline ? 'CNC Blog Rust API' : '—')}
+                {about?.name || (isOnline ? 'Code & Cafe Rust API' : '—')}
               </text>
             </view>
 
@@ -768,7 +864,7 @@ export function AboutScreen() {
             )}
 
             <view className="about-kv-row">
-              <text className="about-kv-label">API Base</text>
+              <text className="about-kv-label">{t('pages.about.apiBase')}</text>
               <text className="about-kv-value about-kv-value--mono">{apiBaseInfo}</text>
             </view>
           </view>

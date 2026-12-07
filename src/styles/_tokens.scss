@@ -1,6 +1,5 @@
-/* CNC Blog Design Tokens — exact parity with cnc-blog-frontend/src/styles/_variable.scss */
+/* Code & Cafe Design Tokens — exact parity with cnc-blog-frontend/src/styles/_variable.scss */
 
-:root,
 .theme-light {
   --color-01: #1a1a1a;
   --color-02: #6941c6;
@@ -18,6 +17,14 @@
   --color-14: #121212;
   --color-11-opacity: rgba(255, 255, 255, 0.92);
   --border-color-01: rgba(0, 0, 0, 0.34);
+
+  /* Code & Cafe WCAG AA/AAA brand tokens (Light) */
+  --surface-glass: rgba(255, 255, 255, 0.88);
+  --brand-code-start: #6941c6;
+  --brand-code-end: #3538cd;
+  --brand-cafe-start: #c4320a;
+  --brand-cafe-end: #d97706;
+  --brand-accent-ink: #6941c6;
 
   /* Mobile semantic surfaces */
   --surface-card: #f8f9fc;
@@ -48,6 +55,14 @@
   --color-14: #121212;
   --color-11-opacity: rgba(9, 13, 31, 0.92);
   --border-color-01: #ffffff;
+
+  /* Code & Cafe WCAG AA/AAA brand tokens (Dark) */
+  --surface-glass: rgba(9, 13, 31, 0.86);
+  --brand-code-start: #9e77ed;
+  --brand-code-end: #818cf8;
+  --brand-cafe-start: #f59e0b;
+  --brand-cafe-end: #fbbf24;
+  --brand-accent-ink: #a78bfa;
 
   /* Mobile semantic surfaces */
   --surface-card: #111730;

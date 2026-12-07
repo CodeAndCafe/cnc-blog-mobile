@@ -1,5 +1,9 @@
 import dayjs from 'dayjs';
 
+import { resolveMediaUrl } from '../api/client';
+
+export { resolveMediaUrl };
+
 export type TranslateFn = (key: string, params?: Record<string, string | number>) => string;
 
 export function formatRelativeTime(dateStr: string | undefined, t: TranslateFn): string {
@@ -42,17 +46,6 @@ export function getAuthorInitials(fullName?: string, username?: string): string 
   return source.slice(0, 2).toUpperCase();
 }
 
-export function isValidAvatarUrl(url?: string): boolean {
-  if (!url) {
-    return false;
-  }
-  const trimmed = url.trim();
-  if (!trimmed) {
-    return false;
-  }
-  return (
-    trimmed.startsWith('http://') ||
-    trimmed.startsWith('https://') ||
-    (trimmed.startsWith('/') && !trimmed.startsWith('//'))
-  );
+export function isValidAvatarUrl(url?: string | null): boolean {
+  return resolveMediaUrl(url).length > 0;
 }

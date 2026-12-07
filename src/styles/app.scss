@@ -3,7 +3,7 @@
 page {
   width: 100%;
   height: 100%;
-  background-color: #090d1f;
+  background-color: transparent;
 }
 
 .app-shell {
@@ -11,7 +11,10 @@ page {
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 100vh;
+  height: 100%;
+  padding-top: var(--safe-top, 0px);
+  padding-bottom: var(--safe-bottom, 0px);
+  box-sizing: border-box;
   background-color: var(--color-11);
   color: var(--color-01);
   overflow: hidden;
@@ -31,8 +34,8 @@ page {
   display: flex;
   flex-direction: column;
   flex: 1;
+  min-height: 0;
   width: 100%;
-  height: 100%;
 }
 
 .screen-container {

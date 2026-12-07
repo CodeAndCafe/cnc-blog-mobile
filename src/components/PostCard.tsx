@@ -1,7 +1,10 @@
+import { useEffect, useState } from '@lynx-js/react';
 import dayjs from 'dayjs';
 
+import { resolveMediaUrl } from '../api/client';
 import { useOptionalApp } from '../store/AppContext';
 import type { IPostItem } from '../types/models';
+import { BrandLogo } from './BrandLogo';
 import { CategoryTag } from './CategoryTag';
 import './PostCard.scss';
 
@@ -39,12 +42,17 @@ export function PostCard({
   const shouldShowActions = showActions ?? variant === 'featured';
   const authorLabel =
     post.authorProfile?.fullName || post.authorProfile?.username || post.author || '';
+  const resolvedCoverUrl = resolveMediaUrl(post.image);
+  const [imageError, setImageError] = useState(false);
+
+  useEffect(() => {
+    setImageError(false);
+  }, [resolvedCoverUrl]);
 
   const forwardLabel = app ? app.t('chat.forwardGroup') : 'Forward Group';
   const dmLabel = app ? app.t('chat.dmAuthor') : 'DM Author';
 
-  const handleForward = (e?: { stopPropagation?: () => void }) => {
-    e?.stopPropagation?.();
+  const handleForward = () => {
     if (onForwardGroup) {
       onForwardGroup(post);
       return;
@@ -52,8 +60,7 @@ export function PostCard({
     app?.openForwardPost(post);
   };
 
-  const handleDmAuthor = (e?: { stopPropagation?: () => void }) => {
-    e?.stopPropagation?.();
+  const handleDmAuthor = () => {
     if (onDmAuthor) {
       onDmAuthor(post);
       return;
@@ -67,11 +74,12 @@ export function PostCard({
         className={isCompact ? 'post-card-main post-card-main--compact' : 'post-card-main'}
         bindtap={() => onTap?.(post)}
       >
-        {post.image ? (
+        {resolvedCoverUrl && !imageError ? (
           <image
             className={isCompact ? 'post-card-image post-card-image--compact' : 'post-card-image'}
-            src={post.image}
+            src={resolvedCoverUrl}
             mode="aspectFill"
+            binderror={() => setImageError(true)}
           />
         ) : (
           <view
@@ -81,7 +89,7 @@ export function PostCard({
                 : 'post-card-image-fallback'
             }
           >
-            <text className="post-card-fallback-label">CNC BLOG</text>
+            <BrandLogo variant="badge" />
           </view>
         )}
 

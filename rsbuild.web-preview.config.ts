@@ -11,7 +11,7 @@ export default defineConfig({
   },
   html: {
     template: './web-preview/index.html',
-    title: 'CNC Blog Mobile — Lynx Web Preview',
+    title: 'Code & Cafe Mobile Preview',
   },
   output: {
     distPath: {
@@ -23,7 +23,7 @@ export default defineConfig({
     publicDir: [
       {
         name: 'dist',
-        copyOnBuild: false,
+        copyOnBuild: true,
       },
     ],
     proxy: {

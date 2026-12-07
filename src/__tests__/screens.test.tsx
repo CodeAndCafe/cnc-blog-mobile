@@ -396,8 +396,6 @@ describe('CNC Blog Mobile Screens', () => {
         image: 'https://example.com/cover.png',
         categories: ['Lynx'],
         content: '<p>Hello CNC Blog</p>',
-        user_id: MOCK_USER_UUID,
-        status: 1,
       });
       expect(navigatedRoute.name).toBe('post-detail');
     });
@@ -431,7 +429,7 @@ describe('CNC Blog Mobile Screens', () => {
       </AppProvider>,
     );
 
-    expect(getByText('Welcome to our Blog!')).toBeTruthy();
+    expect(getByText('Welcome to Code & Cafe!')).toBeTruthy();
 
     await waitFor(() => {
       expect(getByText('Online')).toBeTruthy();
@@ -1912,7 +1910,7 @@ describe('CNC Blog Mobile Screens', () => {
     // 5. ProfileScreen opens AboutScreen via "About & System Status" and About has no duplicate account card
     fireEvent.tap(getByText('About & System Status'));
     await waitFor(() => {
-      expect(getByText('Welcome to our Blog!')).toBeTruthy();
+      expect(getByText('Welcome to Code & Cafe!')).toBeTruthy();
       expect(getByText('← Back')).toBeTruthy();
       expect(getByText('Online')).toBeTruthy();
       expect(queryByText('Account Info')).toBeNull();

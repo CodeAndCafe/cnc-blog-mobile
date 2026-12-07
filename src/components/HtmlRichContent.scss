@@ -108,9 +108,28 @@
 
 .rich-image {
   width: 100%;
-  height: 210px;
+  height: 220px;
   border-radius: 12px;
   background-color: var(--surface-input);
+}
+
+.rich-image-fallback {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 110px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px dashed var(--border-strong);
+  background-color: var(--surface-input);
+}
+
+.rich-image-fallback-icon {
+  font-size: 22px;
+  color: var(--color-05);
 }
 
 .rich-image-caption {
@@ -118,6 +137,41 @@
   line-height: 18px;
   color: var(--color-05);
   text-align: center;
+}
+
+.rich-table {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  background-color: var(--surface-input);
+}
+
+.rich-table-row {
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.rich-table-row--head {
+  background-color: var(--surface-pill);
+}
+
+.rich-table-cell {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--color-01);
+}
+
+.rich-table-cell--head {
+  font-weight: 700;
+  color: var(--brand-accent-ink);
 }
 
 .rich-divider {

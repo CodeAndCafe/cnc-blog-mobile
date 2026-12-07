@@ -1,0 +1,134 @@
+.brand-logo {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.brand-logo--header {
+  flex-direction: row;
+  gap: 8px;
+}
+
+.brand-logo--auth {
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.brand-logo--badge {
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+.brand-logo-mark {
+  flex-shrink: 0;
+}
+
+.brand-logo-mark--header {
+  width: 28px;
+  height: 28px;
+}
+
+.brand-logo-mark--auth {
+  width: 54px;
+  height: 54px;
+}
+
+.brand-logo-mark--badge {
+  width: 34px;
+  height: 34px;
+}
+
+.brand-logo-fallback {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background-color: var(--brand-code-start);
+  flex-shrink: 0;
+}
+
+.brand-logo-fallback--header {
+  width: 28px;
+  height: 28px;
+}
+
+.brand-logo-fallback--auth {
+  width: 54px;
+  height: 54px;
+  border-radius: 16px;
+}
+
+.brand-logo-fallback--badge {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+.brand-logo-fallback-text {
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.brand-logo-fallback-text--auth {
+  font-size: 18px;
+}
+
+.brand-logo-text-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.brand-logo-text-col--center {
+  align-items: center;
+}
+
+.brand-logo-wordmark {
+  font-weight: 700;
+  color: var(--color-01);
+  letter-spacing: -0.3px;
+  white-space: nowrap;
+}
+
+.brand-logo-wordmark--header {
+  font-size: 19px;
+  line-height: 22px;
+}
+
+.brand-logo-wordmark--auth {
+  font-size: 22px;
+  line-height: 26px;
+}
+
+.brand-logo-wordmark--badge {
+  font-size: 13px;
+  line-height: 18px;
+  letter-spacing: 1px;
+  color: #ffffff;
+}
+
+.brand-logo-amp {
+  font-weight: 700;
+  color: var(--brand-cafe-end);
+}
+
+.brand-logo-amp--badge {
+  color: #fbbf24;
+}
+
+.brand-logo-tagline {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  color: var(--color-05);
+}
+
+.brand-logo-tagline--center {
+  text-align: center;
+}

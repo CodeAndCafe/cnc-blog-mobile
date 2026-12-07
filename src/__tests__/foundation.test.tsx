@@ -111,8 +111,9 @@ describe('CategoryTag determinism & rendering', () => {
     expect(onTap).toHaveBeenCalledTimes(1);
 
     const removeBtn = getByText('×');
-    fireEvent.tap(removeBtn);
+    fireEvent.tap(removeBtn, { eventType: 'catchEvent' });
     expect(onRemove).toHaveBeenCalledTimes(1);
+    expect(onTap).toHaveBeenCalledTimes(1);
   });
 });
 

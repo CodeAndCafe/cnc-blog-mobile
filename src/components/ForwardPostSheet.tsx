@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from '@lynx-js/react';
 
-import { createGroupChat, forwardPostToChat, getChatUsers } from '../api/client';
+import { createGroupChat, forwardPostToChat, getChatUsers, resolveMediaUrl } from '../api/client';
 import { useApp } from '../store/AppContext';
 import type { IChatUserDirectory } from '../types/models';
-import { isValidAvatarUrl } from '../utils/time';
 import { LynxInput } from './LynxInput';
 import './ForwardPostSheet.scss';
 
@@ -17,6 +16,7 @@ export function ForwardPostSheet() {
     forwardModalPost,
     forwardModalHint,
     closeForwardPost,
+    registerBackHandler,
     upsertChatConversation,
     appendChatMessage,
     openChat,
@@ -28,6 +28,7 @@ export function ForwardPostSheet() {
   const [caption, setCaption] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [thumbError, setThumbError] = useState<boolean>(false);
 
   // Directory & inline group creator
   const [users, setUsers] = useState<IChatUserDirectory[]>([]);
@@ -41,6 +42,16 @@ export function ForwardPostSheet() {
   const post = forwardModalPost;
 
   useEffect(() => {
+    if (!post || !auth.isLoggedIn) {
+      return;
+    }
+    return registerBackHandler('forward-post-sheet', 30, () => {
+      closeForwardPost();
+      return true;
+    });
+  }, [post, auth.isLoggedIn, registerBackHandler, closeForwardPost]);
+
+  useEffect(() => {
     if (!post || !auth.token) {
       return;
     }
@@ -49,6 +60,7 @@ export function ForwardPostSheet() {
     setSelectedUserIds([]);
     setCaption('');
     setSubmitError(null);
+    setThumbError(false);
     setCreatingGroupOpen(false);
     setNewGroupTitle('');
     setNewGroupMemberIds([]);
@@ -203,15 +215,12 @@ export function ForwardPostSheet() {
 
   const authorDisplay =
     post.authorProfile?.fullName || post.authorProfile?.username || post.author || '';
+  const resolvedThumb = resolveMediaUrl(post.image);
 
   return (
-    <view className="forward-sheet-overlay" bindtap={closeForwardPost}>
-      <view
-        className="forward-sheet-card"
-        bindtap={(e) => {
-          e?.stopPropagation?.();
-        }}
-      >
+    <view className="forward-sheet-overlay">
+      <view className="forward-sheet-backdrop" bindtap={closeForwardPost} />
+      <view className="forward-sheet-card" catchtap={() => {}}>
         <view className="forward-sheet-header">
           <text className="forward-sheet-title">{t('chat.forwardTitle')}</text>
           <view className="forward-sheet-close" bindtap={closeForwardPost}>
@@ -228,12 +237,17 @@ export function ForwardPostSheet() {
             )}
 
             <view className="forward-post-preview">
-              {isValidAvatarUrl(post.image) && (
+              {resolvedThumb && !thumbError ? (
                 <image
                   className="forward-post-thumb"
-                  src={post.image}
+                  src={resolvedThumb}
                   mode="aspectFill"
+                  binderror={() => setThumbError(true)}
                 />
+              ) : (
+                <view className="forward-post-thumb forward-post-thumb--fallback">
+                  <text className="forward-post-thumb-fallback-text">C&amp;C</text>
+                </view>
               )}
               <view className="forward-post-preview-meta">
                 <text className="forward-post-preview-title" text-maxline="2">

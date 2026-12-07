@@ -16,7 +16,7 @@ import { PostDetailScreen } from './screens/PostDetailScreen';
 import { AppProvider, useApp } from './store/AppContext';
 
 function AppShell() {
-  const { theme, route, isChatThreadActive } = useApp();
+  const { theme, route, isChatThreadActive, safeAreaTop, safeAreaBottom } = useApp();
 
   const renderScreen = () => {
     switch (route.name) {
@@ -48,9 +48,15 @@ function AppShell() {
   };
 
   const hideShellChrome = route.name === 'chat' && isChatThreadActive;
+  const safeTopPx = Math.max(0, Number.isFinite(safeAreaTop) ? safeAreaTop : 0);
+  const safeBottomPx = Math.max(0, Number.isFinite(safeAreaBottom) ? safeAreaBottom : 0);
+  const shellStyle = `--safe-top:${safeTopPx}px;--safe-bottom:${safeBottomPx}px;`;
 
   return (
-    <view className={theme === 'dark' ? 'app-shell theme-dark' : 'app-shell theme-light'}>
+    <view
+      className={theme === 'dark' ? 'app-shell theme-dark' : 'app-shell theme-light'}
+      style={shellStyle}
+    >
       {!hideShellChrome && <HeaderBar />}
       <view className="app-main">{renderScreen()}</view>
       <ForwardPostSheet />

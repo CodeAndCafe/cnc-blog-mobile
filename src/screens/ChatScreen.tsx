@@ -6,13 +6,14 @@ import {
   getChatMessages,
   getChatUsers,
   openDirectChat,
+  resolveMediaUrl,
   sendChatMessage,
 } from '../api/client';
 import { CategoryTag } from '../components/CategoryTag';
 import { LynxInput } from '../components/LynxInput';
 import { useApp } from '../store/AppContext';
 import type { IChatConversation, IChatUserDirectory, ISharedPostPreview } from '../types/models';
-import { formatRelativeTime, getAuthorInitials, isValidAvatarUrl } from '../utils/time';
+import { formatRelativeTime, getAuthorInitials, type TranslateFn } from '../utils/time';
 import './ChatScreen.scss';
 
 export interface ChatScreenProps {
@@ -21,14 +22,20 @@ export interface ChatScreenProps {
 
 type ConversationFilter = 'all' | 'groups' | 'unread';
 
-function resolveConversationDisplay(conv: IChatConversation): {
+export const MAX_GROUP_MEMBERS = 50;
+const USER_PICKER_DEBOUNCE_MS = 200;
+
+function resolveConversationDisplay(
+  conv: IChatConversation,
+  t: TranslateFn,
+): {
   title: string;
   avatarUrl: string;
   initials: string;
   subtitle: string;
 } {
   if (conv.kind === 'group') {
-    const title = conv.title || 'Group Chat';
+    const title = conv.title || t('chat.groupChatDefault');
     return {
       title,
       avatarUrl: '',
@@ -37,7 +44,7 @@ function resolveConversationDisplay(conv: IChatConversation): {
     };
   }
   const peer = conv.peerUser;
-  const title = conv.title || peer?.fullName || peer?.username || 'Direct Chat';
+  const title = conv.title || peer?.fullName || peer?.username || t('chat.directChatDefault');
   return {
     title,
     avatarUrl: peer?.avatarUrl || '',
@@ -46,12 +53,53 @@ function resolveConversationDisplay(conv: IChatConversation): {
   };
 }
 
+function scrollMessagesToBottom(): void {
+  try {
+    const g = globalThis as unknown as {
+      lynx?: {
+        createSelectorQuery?: () => {
+          select: (selector: string) => {
+            invoke: (args: { method: string; params: Record<string, unknown> }) => {
+              exec: () => void;
+            };
+          };
+        };
+      };
+    };
+    if (typeof g.lynx?.createSelectorQuery === 'function') {
+      g.lynx
+        .createSelectorQuery()
+        .select('#chat-messages-scroll')
+        .invoke({
+          method: 'scrollTo',
+          params: { offset: 999999, smooth: true },
+        })
+        .exec();
+    }
+  } catch {
+    // Ignore when SelectorQuery is unavailable
+  }
+  try {
+    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      const el = document.getElementById('chat-messages-scroll') as
+        | (HTMLElement & { scrollTop: number; scrollHeight: number })
+        | null;
+      if (el && typeof el.scrollHeight === 'number') {
+        el.scrollTop = el.scrollHeight;
+      }
+    }
+  } catch {
+    // Ignore when DOM scrollTop is unavailable
+  }
+}
+
 export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const {
     t,
     auth,
     navigateAuth,
     openPost,
+    registerBackHandler,
     setChatThreadActive,
     chatConversations,
     chatConnected,
@@ -71,9 +119,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [searchUsers, setSearchUsers] = useState<IChatUserDirectory[]>([]);
   const [searchingUsers, setSearchingUsers] = useState<boolean>(false);
+  const [listError, setListError] = useState<string | null>(null);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
   // New group inline panel state
   const [newGroupOpen, setNewGroupOpen] = useState<boolean>(false);
+  const [newGroupMemberSearch, setNewGroupMemberSearch] = useState<string>('');
   const [directoryUsers, setDirectoryUsers] = useState<IChatUserDirectory[]>([]);
   const [directoryLoading, setDirectoryLoading] = useState<boolean>(false);
   const [newGroupTitle, setNewGroupTitle] = useState<string>('');
@@ -83,14 +134,21 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
   // Active thread state
   const [messagesLoading, setMessagesLoading] = useState<boolean>(false);
+  const [messagesError, setMessagesError] = useState<string | null>(null);
+  const [messagesReloadTick, setMessagesReloadTick] = useState<number>(0);
   const [messageDraft, setMessageDraft] = useState<string>('');
   const [sendingMessage, setSendingMessage] = useState<boolean>(false);
   const [sendError, setSendError] = useState<string | null>(null);
 
-  // Add members inline panel inside group thread
+  // Group members roster & add-members inline panels inside group thread
+  const [membersPanelOpen, setMembersPanelOpen] = useState<boolean>(false);
   const [addMembersOpen, setAddMembersOpen] = useState<boolean>(false);
+  const [addMemberSearch, setAddMemberSearch] = useState<string>('');
   const [addMemberIds, setAddMemberIds] = useState<string[]>([]);
   const [addingMembers, setAddingMembers] = useState<boolean>(false);
+  const [addMembersError, setAddMembersError] = useState<string | null>(null);
+
+  const lastMarkedReadKeyRef = useRef<string>('');
 
   const lastInitialConvIdRef = useRef<string | undefined>(initialConversationId);
   useEffect(() => {
@@ -110,6 +168,31 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     };
   }, [isThreadOpen, setChatThreadActive]);
 
+  // Android back handler (priority 10): dismiss thread overlays or return to conversation list
+  useEffect(() => {
+    if (!auth.isLoggedIn || !selectedConversationId) {
+      return;
+    }
+    return registerBackHandler('chat-active-thread', 10, () => {
+      if (addMembersOpen) {
+        setAddMembersOpen(false);
+        return true;
+      }
+      if (membersPanelOpen) {
+        setMembersPanelOpen(false);
+        return true;
+      }
+      setSelectedConversationId(null);
+      return true;
+    });
+  }, [
+    auth.isLoggedIn,
+    selectedConversationId,
+    addMembersOpen,
+    membersPanelOpen,
+    registerBackHandler,
+  ]);
+
   const wasLoggedInRef = useRef<boolean>(auth.isLoggedIn);
   useEffect(() => {
     if (auth.isLoggedIn) {
@@ -118,35 +201,45 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       setSelectedConversationId(null);
       setNewGroupOpen(false);
       setAddMembersOpen(false);
+      setMembersPanelOpen(false);
+      setListError(null);
     }
     wasLoggedInRef.current = auth.isLoggedIn;
   }, [auth.isLoggedIn, refreshChatConversations]);
 
-  // Fetch user directory when creating a group or adding group members
+  // Debounced user directory search when creating a group or adding group members
+  const activePickerQuery = addMembersOpen ? addMemberSearch : newGroupMemberSearch;
   useEffect(() => {
     if (!auth.token || (!newGroupOpen && !addMembersOpen)) {
       return;
     }
     let cancelled = false;
     setDirectoryLoading(true);
-    getChatUsers('', 30, auth.token)
-      .then((res) => {
-        if (!cancelled) {
-          setDirectoryUsers(res.users);
-        }
-      })
-      .catch(() => {
-        // Keep existing directory
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setDirectoryLoading(false);
-        }
-      });
+    const trimmed = activePickerQuery.trim();
+    const delay = trimmed ? USER_PICKER_DEBOUNCE_MS : 0;
+
+    const timer: ReturnType<typeof setTimeout> = setTimeout(() => {
+      getChatUsers(trimmed, 30, auth.token ?? undefined)
+        .then((res) => {
+          if (!cancelled) {
+            setDirectoryUsers(res.users);
+          }
+        })
+        .catch(() => {
+          // Keep existing directory snapshot on transient search error
+        })
+        .finally(() => {
+          if (!cancelled) {
+            setDirectoryLoading(false);
+          }
+        });
+    }, delay);
+
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [auth.token, newGroupOpen, addMembersOpen]);
+  }, [auth.token, newGroupOpen, addMembersOpen, activePickerQuery]);
 
   // Debounced user search for starting new DMs from list view
   useEffect(() => {
@@ -176,7 +269,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
             setSearchingUsers(false);
           }
         });
-    }, 200);
+    }, USER_PICKER_DEBOUNCE_MS);
 
     return () => {
       cancelled = true;
@@ -184,16 +277,26 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     };
   }, [auth.token, searchQuery]);
 
-  // Load thread messages when selecting a conversation
+  // Reset thread UI panels when switching conversations
+  useEffect(() => {
+    setSendError(null);
+    setMessagesError(null);
+    setMembersPanelOpen(false);
+    setAddMembersOpen(false);
+    setAddMemberIds([]);
+    setAddMemberSearch('');
+    setAddMembersError(null);
+    lastMarkedReadKeyRef.current = '';
+  }, [selectedConversationId]);
+
+  // Load thread messages when selecting a conversation or tapping Refresh
   useEffect(() => {
     if (!auth.token || !selectedConversationId) {
       return;
     }
     let cancelled = false;
     setMessagesLoading(true);
-    setSendError(null);
-    setAddMembersOpen(false);
-    setAddMemberIds([]);
+    setMessagesError(null);
 
     getChatMessages(selectedConversationId, 50, auth.token)
       .then((res) => {
@@ -204,12 +307,13 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           upsertChatConversation(res.conversation);
         }
         setConversationMessages(selectedConversationId, res.messages);
-        if (res.conversation.unreadCount > 0) {
-          void markChatRead(selectedConversationId);
-        }
       })
-      .catch(() => {
-        // Keep cached messages on error
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setMessagesError(
+            err instanceof Error && err.message ? err.message : t('chat.loadMessagesError'),
+          );
+        }
       })
       .finally(() => {
         if (!cancelled) {
@@ -223,9 +327,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   }, [
     auth.token,
     selectedConversationId,
+    messagesReloadTick,
     upsertChatConversation,
     setConversationMessages,
-    markChatRead,
+    t,
   ]);
 
   const activeConversation = useMemo(() => {
@@ -242,12 +347,31 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     return chatMessagesByConversation[selectedConversationId] ?? [];
   }, [chatMessagesByConversation, selectedConversationId]);
 
-  // Auto-mark-read if viewing an active thread with incoming unread count
+  // Auto-scroll thread to newest message on open, send, or incoming stream message
   useEffect(() => {
-    if (activeConversation && activeConversation.unreadCount > 0) {
-      void markChatRead(activeConversation.id);
+    if (!selectedConversationId || activeMessages.length === 0) {
+      return;
     }
-  }, [activeConversation, markChatRead]);
+    scrollMessagesToBottom();
+  }, [selectedConversationId, activeMessages.length]);
+
+  // Single deduplicated markChatRead trigger for the active thread
+  useEffect(() => {
+    if (!activeConversation || activeConversation.unreadCount <= 0) {
+      return;
+    }
+    const markKey = `${activeConversation.id}:${activeConversation.lastMessageAt}:${activeConversation.unreadCount}`;
+    if (lastMarkedReadKeyRef.current === markKey) {
+      return;
+    }
+    lastMarkedReadKeyRef.current = markKey;
+    void markChatRead(activeConversation.id);
+  }, [
+    activeConversation?.id,
+    activeConversation?.unreadCount,
+    activeConversation?.lastMessageAt,
+    markChatRead,
+  ]);
 
   const filteredConversations = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -291,11 +415,27 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     return directoryUsers.filter((u) => !existingIds.has(u.id));
   }, [activeConversation, directoryUsers]);
 
-  const handleToggleNewGroupMember = useCallback((memberId: string) => {
-    setNewGroupMemberIds((prev) =>
-      prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId],
-    );
+  const handleImageError = useCallback((key: string) => {
+    setFailedImages((prev) => (prev[key] ? prev : { ...prev, [key]: true }));
   }, []);
+
+  const handleToggleNewGroupMember = useCallback(
+    (memberId: string) => {
+      setNewGroupError(null);
+      setNewGroupMemberIds((prev) => {
+        if (prev.includes(memberId)) {
+          return prev.filter((id) => id !== memberId);
+        }
+        // Creator + selected members cannot exceed MAX_GROUP_MEMBERS
+        if (prev.length + 1 >= MAX_GROUP_MEMBERS) {
+          setNewGroupError(t('chat.maxMembersReached', { max: MAX_GROUP_MEMBERS }));
+          return prev;
+        }
+        return [...prev, memberId];
+      });
+    },
+    [t],
+  );
 
   const handleCreateGroup = useCallback(async () => {
     if (!auth.token || newGroupSubmitting) {
@@ -310,6 +450,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       setNewGroupError(t('chat.validationGroupMembers'));
       return;
     }
+    if (newGroupMemberIds.length + 1 > MAX_GROUP_MEMBERS) {
+      setNewGroupError(t('chat.maxMembersReached', { max: MAX_GROUP_MEMBERS }));
+      return;
+    }
 
     setNewGroupSubmitting(true);
     setNewGroupError(null);
@@ -319,6 +463,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         upsertChatConversation(res.conversation);
         setNewGroupTitle('');
         setNewGroupMemberIds([]);
+        setNewGroupMemberSearch('');
         setNewGroupOpen(false);
         setSelectedConversationId(res.conversation.id);
       }
@@ -334,6 +479,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       if (!auth.token || !user.id) {
         return;
       }
+      setListError(null);
       try {
         const res = await openDirectChat({ recipientUserId: user.id }, auth.token);
         if (res.conversation.id) {
@@ -342,37 +488,87 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           setSearchUsers([]);
           setSelectedConversationId(res.conversation.id);
         }
-      } catch {
-        // Ignore transient DM creation errors
+      } catch (err: unknown) {
+        setListError(
+          err instanceof Error && err.message ? err.message : t('chat.startDirectError'),
+        );
       }
     },
-    [auth.token, upsertChatConversation],
+    [auth.token, upsertChatConversation, t],
   );
 
-  const handleToggleAddMember = useCallback((memberId: string) => {
-    setAddMemberIds((prev) =>
-      prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId],
-    );
-  }, []);
+  const handleToggleAddMember = useCallback(
+    (memberId: string) => {
+      setAddMembersError(null);
+      const existingCount =
+        activeConversation?.members.length || activeConversation?.memberCount || 0;
+      setAddMemberIds((prev) => {
+        if (prev.includes(memberId)) {
+          return prev.filter((id) => id !== memberId);
+        }
+        if (existingCount + prev.length + 1 > MAX_GROUP_MEMBERS) {
+          setAddMembersError(t('chat.maxMembersReached', { max: MAX_GROUP_MEMBERS }));
+          return prev;
+        }
+        return [...prev, memberId];
+      });
+    },
+    [activeConversation?.members.length, activeConversation?.memberCount, t],
+  );
 
   const handleSubmitAddMembers = useCallback(async () => {
     if (!auth.token || !selectedConversationId || addMemberIds.length === 0 || addingMembers) {
       return;
     }
+    const existingCount =
+      activeConversation?.members.length || activeConversation?.memberCount || 0;
+    if (existingCount + addMemberIds.length > MAX_GROUP_MEMBERS) {
+      setAddMembersError(t('chat.maxMembersReached', { max: MAX_GROUP_MEMBERS }));
+      return;
+    }
+
     setAddingMembers(true);
+    setAddMembersError(null);
     try {
       const res = await addGroupMembers(selectedConversationId, addMemberIds, auth.token);
       if (res.conversation.id) {
         upsertChatConversation(res.conversation);
       }
       setAddMemberIds([]);
+      setAddMemberSearch('');
       setAddMembersOpen(false);
-    } catch {
-      // Ignore add-member failure gracefully
+    } catch (err: unknown) {
+      setAddMembersError(
+        err instanceof Error && err.message ? err.message : t('chat.addMembersError'),
+      );
     } finally {
       setAddingMembers(false);
     }
-  }, [auth.token, selectedConversationId, addMemberIds, addingMembers, upsertChatConversation]);
+  }, [
+    auth.token,
+    selectedConversationId,
+    addMemberIds,
+    addingMembers,
+    activeConversation?.members.length,
+    activeConversation?.memberCount,
+    upsertChatConversation,
+    t,
+  ]);
+
+  const handleRefreshMessages = useCallback(() => {
+    if (messagesLoading) {
+      return;
+    }
+    setMessagesReloadTick((prev) => prev + 1);
+  }, [messagesLoading]);
+
+  const handleRefreshConversations = useCallback(() => {
+    if (chatLoading) {
+      return;
+    }
+    setListError(null);
+    void refreshChatConversations();
+  }, [chatLoading, refreshChatConversations]);
 
   const handleSendMessage = useCallback(async () => {
     if (!auth.token || !selectedConversationId || sendingMessage) {
@@ -398,6 +594,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         upsertChatConversation(res.conversation);
       }
       setMessageDraft('');
+      scrollMessagesToBottom();
     } catch (err: unknown) {
       setSendError(err instanceof Error && err.message ? err.message : t('chat.sendError'));
     } finally {
@@ -443,12 +640,16 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   // Active Thread View
   if (selectedConversationId) {
     const convDisplay = activeConversation
-      ? resolveConversationDisplay(activeConversation)
+      ? resolveConversationDisplay(activeConversation, t)
       : { title: t('chat.title'), avatarUrl: '', initials: 'CH', subtitle: '' };
     const isGroup = activeConversation?.kind === 'group';
+    const membersList = activeConversation?.members ?? [];
+    const effectiveMemberCount = membersList.length || activeConversation?.memberCount || 0;
     const headerSubtitle = isGroup
-      ? t('chat.membersCount', { count: activeConversation?.memberCount ?? 0 })
+      ? t('chat.membersCount', { count: effectiveMemberCount })
       : convDisplay.subtitle;
+    const resolvedHeaderAvatar = resolveMediaUrl(convDisplay.avatarUrl);
+    const headerAvatarKey = `thread-header-${selectedConversationId}`;
 
     return (
       <view className="chat-thread-shell">
@@ -459,16 +660,18 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               bindtap={() => {
                 setSelectedConversationId(null);
                 setAddMembersOpen(false);
+                setMembersPanelOpen(false);
               }}
             >
               <text className="chat-back-text">{`← ${t('chat.backToList')}`}</text>
             </view>
 
-            {isValidAvatarUrl(convDisplay.avatarUrl) ? (
+            {resolvedHeaderAvatar && !failedImages[headerAvatarKey] ? (
               <image
                 className="chat-avatar chat-avatar--sm"
-                src={convDisplay.avatarUrl}
+                src={resolvedHeaderAvatar}
                 mode="aspectFill"
+                binderror={() => handleImageError(headerAvatarKey)}
               />
             ) : (
               <view
@@ -500,20 +703,143 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 chatConnected ? 'chat-live-dot chat-live-dot--active' : 'chat-live-dot'
               }
             />
+            <view
+              className={
+                messagesLoading
+                  ? 'chat-refresh-icon-btn chat-refresh-icon-btn--loading'
+                  : 'chat-refresh-icon-btn'
+              }
+              bindtap={handleRefreshMessages}
+            >
+              <text className="chat-refresh-icon-text">↻</text>
+            </view>
             {isGroup && (
               <view
-                className="chat-header-action-pill"
-                bindtap={() => setAddMembersOpen((prev) => !prev)}
+                className={
+                  membersPanelOpen
+                    ? 'chat-header-action-pill chat-header-action-pill--active'
+                    : 'chat-header-action-pill'
+                }
+                bindtap={() => {
+                  setMembersPanelOpen((prev) => !prev);
+                  setAddMembersOpen(false);
+                }}
               >
-                <text className="chat-header-action-text">{t('chat.addMembers')}</text>
+                <text
+                  className={
+                    membersPanelOpen
+                      ? 'chat-header-action-text chat-header-action-text--active'
+                      : 'chat-header-action-text'
+                  }
+                >
+                  {t('chat.members')}
+                </text>
+              </view>
+            )}
+            {isGroup && (
+              <view
+                className={
+                  addMembersOpen
+                    ? 'chat-header-action-pill chat-header-action-pill--active'
+                    : 'chat-header-action-pill'
+                }
+                bindtap={() => {
+                  setAddMembersOpen((prev) => !prev);
+                  setMembersPanelOpen(false);
+                  setAddMembersError(null);
+                }}
+              >
+                <text
+                  className={
+                    addMembersOpen
+                      ? 'chat-header-action-text chat-header-action-text--active'
+                      : 'chat-header-action-text'
+                  }
+                >
+                  {t('chat.addMembers')}
+                </text>
               </view>
             )}
           </view>
         </view>
 
+        {isGroup && membersPanelOpen && (
+          <view className="chat-inline-panel chat-members-panel">
+            <view className="chat-members-panel-header">
+              <text className="chat-panel-label">
+                {t('chat.groupMembersTitle', { count: effectiveMemberCount })}
+              </text>
+              <view
+                className="chat-members-close-btn"
+                bindtap={() => setMembersPanelOpen(false)}
+              >
+                <text className="chat-members-close-text">×</text>
+              </view>
+            </view>
+
+            {membersList.length === 0 ? (
+              <text className="muted-text">{t('common.empty')}</text>
+            ) : (
+              <view className="chat-members-roster">
+                {membersList.map((member) => {
+                  const memberAvatar = resolveMediaUrl(member.avatarUrl);
+                  const memberImgKey = `member-${selectedConversationId}-${member.id}`;
+                  const memberInitials = getAuthorInitials(member.fullName, member.username);
+                  const isAdmin = member.role === 'admin' || member.role === 'owner';
+
+                  return (
+                    <view key={member.id} className="chat-member-roster-row">
+                      {memberAvatar && !failedImages[memberImgKey] ? (
+                        <image
+                          className="chat-avatar chat-avatar--xs"
+                          src={memberAvatar}
+                          mode="aspectFill"
+                          binderror={() => handleImageError(memberImgKey)}
+                        />
+                      ) : (
+                        <view className="chat-avatar chat-avatar--xs chat-avatar--fallback">
+                          <text className="chat-avatar-text chat-avatar-text--xs">
+                            {memberInitials}
+                          </text>
+                        </view>
+                      )}
+
+                      <view className="chat-member-roster-meta">
+                        <text className="chat-member-roster-name" text-maxline="1">
+                          {member.fullName || member.username}
+                        </text>
+                        <text className="chat-member-roster-handle" text-maxline="1">
+                          {`@${member.username}`}
+                        </text>
+                      </view>
+
+                      {isAdmin && (
+                        <view className="chat-member-admin-badge">
+                          <text className="chat-member-admin-badge-text">
+                            {t('chat.adminBadge')}
+                          </text>
+                        </view>
+                      )}
+                    </view>
+                  );
+                })}
+              </view>
+            )}
+          </view>
+        )}
+
         {isGroup && addMembersOpen && (
           <view className="chat-inline-panel">
             <text className="chat-panel-label">{t('chat.selectMembers')}</text>
+
+            <LynxInput
+              id="chat-add-members-search"
+              value={addMemberSearch}
+              onChange={setAddMemberSearch}
+              placeholder={t('chat.searchUsersPlaceholder')}
+              confirmType="search"
+            />
+
             {directoryLoading && addableGroupUsers.length === 0 ? (
               <text className="muted-text">{t('common.loading')}</text>
             ) : addableGroupUsers.length === 0 ? (
@@ -541,12 +867,23 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 })}
               </view>
             )}
+
+            {!!addMembersError && (
+              <view className="status-banner status-banner--error">
+                <text className="status-banner-text status-banner-text--error">
+                  {addMembersError}
+                </text>
+              </view>
+            )}
+
             <view className="chat-panel-actions">
               <view
                 className="chat-secondary-btn"
                 bindtap={() => {
                   setAddMembersOpen(false);
                   setAddMemberIds([]);
+                  setAddMemberSearch('');
+                  setAddMembersError(null);
                 }}
               >
                 <text className="chat-secondary-btn-text">{t('common.cancel')}</text>
@@ -567,8 +904,23 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           </view>
         )}
 
-        <scroll-view className="chat-messages-scroll" scroll-orientation="vertical">
+        <scroll-view
+          id="chat-messages-scroll"
+          className="chat-messages-scroll"
+          scroll-orientation="vertical"
+        >
           <view className="chat-messages-list">
+            {!!messagesError && (
+              <view className="status-banner status-banner--error chat-thread-error-banner">
+                <text className="status-banner-text status-banner-text--error">
+                  {messagesError}
+                </text>
+                <view className="chat-secondary-btn chat-error-retry-btn" bindtap={handleRefreshMessages}>
+                  <text className="chat-secondary-btn-text">{t('chat.refresh')}</text>
+                </view>
+              </view>
+            )}
+
             {messagesLoading && activeMessages.length === 0 ? (
               <view className="chat-empty-box">
                 <text className="muted-text">{t('chat.loadingMessages')}</text>
@@ -582,8 +934,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 const isOwn = Boolean(auth.userId && msg.sender.id === auth.userId);
                 const senderName = msg.sender.fullName || msg.sender.username;
                 const senderInitials = getAuthorInitials(msg.sender.fullName, msg.sender.username);
+                const senderAvatar = resolveMediaUrl(msg.sender.avatarUrl);
+                const senderAvatarKey = `msg-avatar-${msg.id}`;
                 const timeLabel = formatRelativeTime(msg.createdAt, t);
                 const shared = msg.sharedPost;
+                const sharedImg = shared ? resolveMediaUrl(shared.image) : '';
+                const sharedImgKey = `msg-shared-${msg.id}`;
 
                 return (
                   <view
@@ -592,7 +948,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                       isOwn ? 'chat-msg-row chat-msg-row--own' : 'chat-msg-row chat-msg-row--peer'
                     }
                   >
-                    {!isOwn && <text className="chat-msg-sender">{senderName}</text>}
+                    {isGroup && !isOwn && <text className="chat-msg-sender">{senderName}</text>}
 
                     <view
                       className={
@@ -602,11 +958,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                       }
                     >
                       {!isOwn &&
-                        (isValidAvatarUrl(msg.sender.avatarUrl) ? (
+                        (senderAvatar && !failedImages[senderAvatarKey] ? (
                           <image
                             className="chat-avatar chat-avatar--xs chat-msg-avatar"
-                            src={msg.sender.avatarUrl}
+                            src={senderAvatar}
                             mode="aspectFill"
+                            binderror={() => handleImageError(senderAvatarKey)}
                           />
                         ) : (
                           <view className="chat-avatar chat-avatar--xs chat-avatar--fallback chat-msg-avatar">
@@ -654,11 +1011,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                               </text>
                             </view>
 
-                            {isValidAvatarUrl(shared.image) && (
+                            {sharedImg && !failedImages[sharedImgKey] && (
                               <image
                                 className="chat-shared-post-image"
-                                src={shared.image}
+                                src={sharedImg}
                                 mode="aspectFill"
+                                binderror={() => handleImageError(sharedImgKey)}
                               />
                             )}
 
@@ -778,19 +1136,38 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           </view>
         </view>
 
-        <view
-          className="chat-new-group-btn"
-          bindtap={() => {
-            setNewGroupOpen((prev) => !prev);
-            setNewGroupError(null);
-          }}
-        >
-          <text className="chat-new-group-text">{t('chat.newGroup')}</text>
+        <view className="chat-topbar-actions">
+          <view
+            className={
+              chatLoading
+                ? 'chat-refresh-icon-btn chat-refresh-icon-btn--loading'
+                : 'chat-refresh-icon-btn'
+            }
+            bindtap={handleRefreshConversations}
+          >
+            <text className="chat-refresh-icon-text">↻</text>
+          </view>
+
+          <view
+            className="chat-new-group-btn"
+            bindtap={() => {
+              setNewGroupOpen((prev) => !prev);
+              setNewGroupError(null);
+            }}
+          >
+            <text className="chat-new-group-text">{t('chat.newGroup')}</text>
+          </view>
         </view>
       </view>
 
       <scroll-view className="screen-scroll" scroll-orientation="vertical">
         <view className="screen-container chat-list-container">
+          {!!listError && (
+            <view className="status-banner status-banner--error">
+              <text className="status-banner-text status-banner-text--error">{listError}</text>
+            </view>
+          )}
+
           {newGroupOpen && (
             <view className="card-surface chat-new-group-panel">
               <text className="chat-panel-title">{t('chat.createGroup')}</text>
@@ -803,7 +1180,17 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 maxLength={80}
               />
 
-              <text className="chat-panel-label">{t('chat.selectMembers')}</text>
+              <text className="chat-panel-label">
+                {`${t('chat.selectMembers')} (${newGroupMemberIds.length + 1}/${MAX_GROUP_MEMBERS})`}
+              </text>
+
+              <LynxInput
+                id="chat-new-group-member-search"
+                value={newGroupMemberSearch}
+                onChange={setNewGroupMemberSearch}
+                placeholder={t('chat.searchUsersPlaceholder')}
+                confirmType="search"
+              />
 
               {directoryLoading && directoryUsers.length === 0 ? (
                 <text className="muted-text">{t('common.loading')}</text>
@@ -846,6 +1233,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                   className="chat-secondary-btn"
                   bindtap={() => {
                     setNewGroupOpen(false);
+                    setNewGroupMemberSearch('');
                     setNewGroupError(null);
                   }}
                 >
@@ -949,6 +1337,8 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 <view className="chat-people-list">
                   {searchUsers.map((user) => {
                     const initials = getAuthorInitials(user.fullName, user.username);
+                    const userAvatar = resolveMediaUrl(user.avatarUrl);
+                    const userImgKey = `search-user-${user.id}`;
                     return (
                       <view
                         key={user.id}
@@ -957,11 +1347,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                           void handleStartDirectChat(user);
                         }}
                       >
-                        {isValidAvatarUrl(user.avatarUrl) ? (
+                        {userAvatar && !failedImages[userImgKey] ? (
                           <image
                             className="chat-avatar chat-avatar--sm"
-                            src={user.avatarUrl}
+                            src={userAvatar}
                             mode="aspectFill"
+                            binderror={() => handleImageError(userImgKey)}
                           />
                         ) : (
                           <view className="chat-avatar chat-avatar--sm chat-avatar--fallback">
@@ -994,10 +1385,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           ) : (
             <view className="chat-conv-list">
               {filteredConversations.map((conv) => {
-                const display = resolveConversationDisplay(conv);
+                const display = resolveConversationDisplay(conv, t);
                 const isGroup = conv.kind === 'group';
                 const timeLabel = formatRelativeTime(conv.lastMessageAt || conv.updatedAt, t);
                 const unreadText = conv.unreadCount > 99 ? '99+' : String(conv.unreadCount);
+                const convAvatar = resolveMediaUrl(display.avatarUrl);
+                const convImgKey = `conv-${conv.id}`;
 
                 return (
                   <view
@@ -1009,16 +1402,14 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                     }
                     bindtap={() => {
                       setSelectedConversationId(conv.id);
-                      if (conv.unreadCount > 0) {
-                        void markChatRead(conv.id);
-                      }
                     }}
                   >
-                    {isValidAvatarUrl(display.avatarUrl) ? (
+                    {convAvatar && !failedImages[convImgKey] ? (
                       <image
                         className="chat-avatar"
-                        src={display.avatarUrl}
+                        src={convAvatar}
                         mode="aspectFill"
+                        binderror={() => handleImageError(convImgKey)}
                       />
                     ) : (
                       <view

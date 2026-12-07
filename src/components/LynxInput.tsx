@@ -75,12 +75,16 @@ export function LynxInput({
 }: LynxInputProps) {
   const [focused, setFocused] = useState(false);
   const generatedIdRef = useRef<string>(id || `lynx-input-${++inputSequence}`);
-  const lastReportedRef = useRef<string>(value);
+  const lastReportedRef = useRef<string | null>(null);
+  const composingRef = useRef<boolean>(false);
   const elementId = id || generatedIdRef.current;
   const effectiveMaxLength = maxLength ?? (multiline ? 20000 : 500);
   const textareaHeight = Math.max(96, rows * 24 + 24);
 
   useEffect(() => {
+    if (composingRef.current) {
+      return;
+    }
     if (value !== lastReportedRef.current) {
       lastReportedRef.current = value;
       syncNativeInputValue(elementId, value);
@@ -97,13 +101,16 @@ export function LynxInput({
     .filter(Boolean)
     .join(' ');
 
-  const handleInput = (e: { detail?: { value?: string } }) => {
+  const handleInput = (e: { detail?: { value?: string; isComposing?: boolean } }) => {
+    const isComposing = Boolean(e.detail?.isComposing);
+    composingRef.current = isComposing;
     const next = e.detail?.value ?? '';
     lastReportedRef.current = next;
     onChange(next);
   };
 
   const handleConfirm = (e: { detail?: { value?: string } }) => {
+    composingRef.current = false;
     const next = e.detail?.value ?? value;
     onConfirm?.(next);
   };
@@ -114,6 +121,7 @@ export function LynxInput({
   };
 
   const handleBlur = () => {
+    composingRef.current = false;
     setFocused(false);
     onBlur?.();
   };
@@ -134,7 +142,7 @@ export function LynxInput({
             value={value}
             default-value={value}
             placeholder={placeholder}
-            placeholder-color="#667085"
+            placeholder-color="var(--color-05)"
             type={textareaType}
             maxlength={effectiveMaxLength}
             confirm-type={confirmType}
@@ -152,7 +160,7 @@ export function LynxInput({
             value={value}
             default-value={value}
             placeholder={placeholder}
-            placeholder-color="#667085"
+            placeholder-color="var(--color-05)"
             type={type}
             maxlength={effectiveMaxLength}
             confirm-type={confirmType}

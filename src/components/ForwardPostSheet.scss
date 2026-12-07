@@ -11,6 +11,11 @@
   background-color: rgba(9, 13, 31, 0.72);
 }
 
+.forward-sheet-backdrop {
+  flex: 1;
+  width: 100%;
+}
+
 .forward-sheet-card {
   display: flex;
   flex-direction: column;
@@ -94,6 +99,20 @@
   border-radius: 8px;
   flex-shrink: 0;
   background-color: var(--surface-input);
+}
+
+.forward-post-thumb--fallback {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--brand-code-start);
+}
+
+.forward-post-thumb-fallback-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
 }
 
 .forward-post-preview-meta {

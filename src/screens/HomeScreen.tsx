@@ -15,6 +15,10 @@ function getPostKey(post: IPostItem, fallbackIndex: number): string {
   return post._id || (post.id ? String(post.id) : '') || post.slug || `${post.title}-${fallbackIndex}`;
 }
 
+function getCanonicalPostRef(post: IPostItem): string {
+  return post.slug || post.id || post._id;
+}
+
 function isSameCategory(a: string | null, b: string): boolean {
   if (!a) {
     return false;
@@ -65,7 +69,7 @@ export function HomeScreen() {
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
 
-  // Category search & filter state
+  // Category & text search filter state
   const [searchQuery, setSearchQuery] = useState('');
   const [categorySuggestions, setCategorySuggestions] = useState<string[]>([]);
   const [isSearchingCategories, setIsSearchingCategories] = useState(false);
@@ -198,26 +202,45 @@ export function HomeScreen() {
     return exists ? availableCategories : [selectedCategory, ...availableCategories];
   }, [availableCategories, selectedCategory]);
 
-  // Case-insensitive category filtering for displayed posts
-  const displayedPosts = useMemo(() => {
-    if (!selectedCategory) {
-      return posts;
-    }
-    const target = selectedCategory.trim().toLowerCase();
-    return posts.filter((post) =>
-      post.categories.some((cat) => cat.trim().toLowerCase() === target),
-    );
-  }, [posts, selectedCategory]);
+  const trimmedSearch = searchQuery.trim();
 
-  const isFilterActive = selectedCategory !== null;
+  // Case-insensitive category + client-side title/description/category search filtering
+  const displayedPosts = useMemo(() => {
+    let result = posts;
+    if (selectedCategory) {
+      const target = selectedCategory.trim().toLowerCase();
+      result = result.filter((post) =>
+        post.categories.some((cat) => cat.trim().toLowerCase() === target),
+      );
+    }
+    if (trimmedSearch) {
+      const q = trimmedSearch.toLowerCase();
+      result = result.filter((post) => {
+        const titleMatch = post.title.toLowerCase().includes(q);
+        const descMatch = post.description.toLowerCase().includes(q);
+        const catMatch = post.categories.some((cat) => cat.toLowerCase().includes(q));
+        const authorMatch = (
+          post.authorProfile?.fullName ||
+          post.authorProfile?.username ||
+          post.author ||
+          ''
+        )
+          .toLowerCase()
+          .includes(q);
+        return titleMatch || descMatch || catMatch || authorMatch;
+      });
+    }
+    return result;
+  }, [posts, selectedCategory, trimmedSearch]);
+
+  const isFilterActive = selectedCategory !== null || trimmedSearch.length > 0;
   const isPrevDisabled = loading || page <= 1;
   const isNextDisabled = loading || page >= totalPage;
-  const trimmedSearch = searchQuery.trim();
   const isDefaultHeroMode = page === 1 && !isFilterActive;
 
   const handleOpenPost = useCallback(
     (post: IPostItem) => {
-      openPost(post.slug || post.title, post);
+      openPost(getCanonicalPostRef(post), post);
     },
     [openPost],
   );
@@ -249,9 +272,13 @@ export function HomeScreen() {
         setSelectedCategory(null);
         return;
       }
-      const nextCategory = mergedSuggestions[0] ?? trimmed;
-      setSelectedCategory(nextCategory);
-      setSearchQuery('');
+      const exactCategory = mergedSuggestions.find(
+        (cat) => cat.toLowerCase() === trimmed.toLowerCase(),
+      );
+      if (exactCategory) {
+        setSelectedCategory(exactCategory);
+        setSearchQuery('');
+      }
     },
     [mergedSuggestions],
   );
@@ -317,25 +344,25 @@ export function HomeScreen() {
 
           {/* Compact inline suggestions while searching */}
           {trimmedSearch.length > 0 ? (
-            <scroll-view className="home-cat-scroll" scroll-orientation="horizontal">
-              <view className="home-cat-strip">
-                {isSearchingCategories ? (
-                  <text className="home-inline-note">{t('common.loading')}</text>
-                ) : mergedSuggestions.length > 0 ? (
-                  mergedSuggestions.map((cat) => (
-                    <view key={`suggest-${cat}`} className="home-cat-chip-item">
-                      <CategoryTag
-                        name={cat}
-                        active={isSameCategory(selectedCategory, cat)}
-                        onTap={() => handleSelectCategory(cat)}
-                      />
-                    </view>
-                  ))
-                ) : (
-                  <text className="home-inline-note">{t('pages.posts.no_matching_posts')}</text>
-                )}
-              </view>
-            </scroll-view>
+            mergedSuggestions.length > 0 || isSearchingCategories ? (
+              <scroll-view className="home-cat-scroll" scroll-orientation="horizontal">
+                <view className="home-cat-strip">
+                  {isSearchingCategories ? (
+                    <text className="home-inline-note">{t('common.loading')}</text>
+                  ) : (
+                    mergedSuggestions.map((cat) => (
+                      <view key={`suggest-${cat}`} className="home-cat-chip-item">
+                        <CategoryTag
+                          name={cat}
+                          active={isSameCategory(selectedCategory, cat)}
+                          onTap={() => handleSelectCategory(cat)}
+                        />
+                      </view>
+                    ))
+                  )}
+                </view>
+              </scroll-view>
+            ) : null
           ) : (
             (stripCategories.length > 0 || isFilterActive) && (
               <scroll-view className="home-cat-scroll" scroll-orientation="horizontal">
@@ -384,7 +411,7 @@ export function HomeScreen() {
               </view>
 
               <view className="home-clear-filter-btn" bindtap={handleClearFilter}>
-                <text className="home-clear-filter-text">Clear</text>
+                <text className="home-clear-filter-text">{t('common.clear')}</text>
               </view>
             </view>
           )}
@@ -417,7 +444,7 @@ export function HomeScreen() {
 
             {isFilterActive ? (
               <view className="btn-outline home-empty-action" bindtap={handleClearFilter}>
-                <text className="btn-outline-text">Clear</text>
+                <text className="btn-outline-text">{t('common.clear')}</text>
               </view>
             ) : (
               <view className="btn-outline home-empty-action" bindtap={handleRefresh}>
@@ -466,8 +493,8 @@ export function HomeScreen() {
           </view>
         )}
 
-        {/* Pagination bar (only shown when multiple pages exist) */}
-        {!loading && error === null && totalPage > 1 && posts.length > 0 && (
+        {/* Pagination bar (only shown when multiple pages exist and filtered list is non-empty) */}
+        {!loading && error === null && totalPage > 1 && displayedPosts.length > 0 && (
           <view className="home-pagination">
             <view
               className={

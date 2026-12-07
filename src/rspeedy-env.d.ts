@@ -27,11 +27,38 @@ declare module '@lynx-js/types' {
      */
     'placeholder-color'?: string;
   }
+
+  /**
+   * Startup properties injected synchronously into `lynx.__globalProps`
+   * by the Android WebView shell, Web Preview host, or native Lynx runtime.
+   */
+  interface GlobalProps {
+    apiBaseUrl?: string;
+    token?: string;
+    userId?: string;
+    theme?: 'dark' | 'light';
+    locale?: 'en' | 'vi' | 'ja';
+    platform?: 'android' | 'web-preview' | 'lynx';
+    ssoSupported?: boolean;
+    safeAreaTop?: number;
+    safeAreaBottom?: number;
+  }
 }
 
 declare global {
   interface ImportMetaEnv {
     readonly PUBLIC_API_URL?: string;
+  }
+
+  /**
+   * Shared Lynx -> Host bridge contract exposed via `NativeModules.bridge`.
+   */
+  interface NativeBridgeCallMap {
+    'storage.set': { key: 'token' | 'userId' | 'theme' | 'locale'; value: string };
+    'storage.remove': { key: 'token' | 'userId' | 'theme' | 'locale' };
+    'auth.openSso': { url: string };
+    'nav.canGoBack': { canGoBack: boolean };
+    'theme.set': { theme: 'dark' | 'light' };
   }
 }
 

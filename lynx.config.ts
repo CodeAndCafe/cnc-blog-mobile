@@ -16,10 +16,15 @@ export default defineConfig({
     pluginReactLynx(),
     pluginSass(),
   ],
+  output: {
+    dataUriLimit: {
+      image: 65536,
+    },
+  },
   environments: {
     web: {
       output: {
-        assetPrefix: '/',
+        assetPrefix: process.env.LYNX_WEB_ASSET_PREFIX || './',
       },
     },
     lynx: {},

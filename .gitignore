@@ -6,10 +6,28 @@ node_modules/
 # Build outputs
 dist/
 dist-web-preview/
+dist-android-web/
 web-dist/
 build/
+release/
 .rspeedy/
 .rsbuild/
+
+# Android build artifacts & generated web assets
+android/local.properties
+android/.gradle/
+android/**/build/
+android/app/src/main/assets/mobile/
+
+# Signing secrets & release binaries (NEVER commit!)
+android/keystore/
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.apk
+*.aab
+*.idsig
 
 # Testing & coverage
 coverage/

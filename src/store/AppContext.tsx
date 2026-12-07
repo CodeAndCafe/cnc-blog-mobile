@@ -10,14 +10,24 @@ import {
 } from '@lynx-js/react';
 
 import {
+  API_ENDPOINTS,
+  DEFAULT_PRODUCTION_API_URL,
+  clearOnUnauthorized,
   forwardPostToChat,
+  getApiBaseUrl,
   getChatConversations,
+  getChatMessages,
+  getLynxRuntime,
+  getMyCv,
+  getNativeModulesRuntime,
   getNotifications,
   getProfile,
   markAllNotificationsRead,
   markChatConversationRead,
   markNotificationRead,
+  setApiBaseUrl,
   setAuthToken,
+  setOnUnauthorized,
   subscribeChatStream,
   subscribeNotifications,
 } from '../api/client';
@@ -31,17 +41,27 @@ import type {
   IPostItem,
   IUserProfile,
   LanguageCode,
+  LynxGlobalProps,
   NotificationStreamPayload,
+  PersistedStorageKey,
+  RauthySsoLaunchResult,
+  ReplaceableRoute,
   ScreenRoute,
+  SsoSessionEventPayload,
   TabKey,
   ThemeMode,
 } from '../types/models';
+
+export type BackHandler = () => boolean;
 
 export interface AuthState {
   token: string | null;
   userId: string | null;
   user: IUserProfile | null;
   isLoggedIn: boolean;
+  sessionExpired: boolean;
+  dismissSessionExpired: () => void;
+  openRauthySso: () => Promise<RauthySsoLaunchResult>;
   setSession: (token: string, userId: string, user?: IUserProfile | null) => void;
   clearSession: () => void;
   refreshProfile: () => Promise<IUserProfile | null>;
@@ -59,7 +79,12 @@ export interface AppContextValue {
   activeTab: TabKey;
   route: ScreenRoute;
   canGoBack: boolean;
+  canHandleBack: boolean;
+  safeAreaTop: number;
+  safeAreaBottom: number;
   navigateTab: (tab: TabKey) => void;
+  navigateReplace: (route: ReplaceableRoute) => void;
+  registerBackHandler: (id: string, priority: number, handler: BackHandler) => () => void;
   openPost: (slugOrTitle: string, post?: IPostItem, highlightCommentId?: string) => void;
   openChat: (conversationId?: string) => void;
   openAbout: () => void;
@@ -93,6 +118,143 @@ export interface AppContextValue {
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
+
+interface NativeBridgeLike {
+  call?: (
+    name: string,
+    data: Record<string, unknown>,
+    callback?: (...args: unknown[]) => void,
+  ) => void;
+}
+
+interface GlobalEventEmitterLike {
+  addListener?: (eventName: string, listener: (...args: unknown[]) => void) => void;
+  removeListener?: (eventName: string, listener: (...args: unknown[]) => void) => void;
+}
+
+interface RegisteredBackHandler {
+  id: string;
+  priority: number;
+  handler: BackHandler;
+}
+
+function readGlobalProps(): LynxGlobalProps {
+  try {
+    const raw = getLynxRuntime()?.__globalProps;
+    if (!raw || typeof raw !== 'object') {
+      return {};
+    }
+    const obj = raw as Record<string, unknown>;
+    const result: LynxGlobalProps = {};
+    if (typeof obj.apiBaseUrl === 'string' && obj.apiBaseUrl.trim().length > 0) {
+      result.apiBaseUrl = obj.apiBaseUrl.trim();
+    }
+    if (typeof obj.token === 'string' && obj.token.trim().length > 0) {
+      result.token = obj.token.trim();
+    }
+    if (typeof obj.userId === 'string' && obj.userId.trim().length > 0) {
+      result.userId = obj.userId.trim();
+    }
+    if (obj.theme === 'dark' || obj.theme === 'light') {
+      result.theme = obj.theme;
+    }
+    if (obj.locale === 'en' || obj.locale === 'vi' || obj.locale === 'ja') {
+      result.locale = obj.locale;
+    }
+    if (
+      obj.platform === 'android' ||
+      obj.platform === 'web-preview' ||
+      obj.platform === 'lynx'
+    ) {
+      result.platform = obj.platform;
+    }
+    if (typeof obj.ssoSupported === 'boolean') {
+      result.ssoSupported = obj.ssoSupported;
+    }
+    if (
+      typeof obj.safeAreaTop === 'number' &&
+      Number.isFinite(obj.safeAreaTop) &&
+      obj.safeAreaTop >= 0
+    ) {
+      result.safeAreaTop = obj.safeAreaTop;
+    }
+    if (
+      typeof obj.safeAreaBottom === 'number' &&
+      Number.isFinite(obj.safeAreaBottom) &&
+      obj.safeAreaBottom >= 0
+    ) {
+      result.safeAreaBottom = obj.safeAreaBottom;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
+function getNativeBridge(): NativeBridgeLike | null {
+  try {
+    const nm = getNativeModulesRuntime();
+    if (nm && nm.bridge && typeof nm.bridge.call === 'function') {
+      return nm.bridge;
+    }
+  } catch {
+    // ignore in runtimes without NativeModules
+  }
+  return null;
+}
+
+function callNativeBridge(
+  name: string,
+  data: Record<string, unknown>,
+  callback?: (...args: unknown[]) => void,
+): boolean {
+  const bridge = getNativeBridge();
+  if (!bridge || typeof bridge.call !== 'function') {
+    return false;
+  }
+  try {
+    bridge.call(name, data, callback ?? (() => {}));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function persistStorageKey(key: PersistedStorageKey, value: string): void {
+  callNativeBridge('storage.set', { key, value });
+}
+
+function removeStorageKey(key: PersistedStorageKey): void {
+  callNativeBridge('storage.remove', { key });
+}
+
+function getGlobalEventEmitter(): GlobalEventEmitterLike | null {
+  try {
+    const lynxRuntime = getLynxRuntime();
+    if (!lynxRuntime) {
+      return null;
+    }
+    if (typeof lynxRuntime.getJSModule === 'function') {
+      const emitter = lynxRuntime.getJSModule('GlobalEventEmitter') as
+        | GlobalEventEmitterLike
+        | undefined;
+      if (emitter && typeof emitter.addListener === 'function') {
+        return emitter;
+      }
+    }
+    const directEmitter = lynxRuntime.GlobalEventEmitter as GlobalEventEmitterLike | undefined;
+    if (directEmitter && typeof directEmitter.addListener === 'function') {
+      return directEmitter;
+    }
+  } catch {
+    // ignore in runtimes without GlobalEventEmitter
+  }
+  return null;
+}
+
+function isAuthFlowRoute(name: ScreenRoute['name'] | undefined): boolean {
+  return name === 'login' || name === 'register' || name === 'forgot-password';
+}
 
 function sortConversations(list: IChatConversation[]): IChatConversation[] {
   return [...list].sort((a, b) => {
@@ -175,15 +337,33 @@ export interface AppProviderProps {
 
 export function AppProvider({
   children,
-  initialTheme = 'dark',
-  initialLocale = 'en',
+  initialTheme,
+  initialLocale,
   initialRoute = { name: 'home' },
 }: AppProviderProps) {
-  const [theme, setTheme] = useState<ThemeMode>(initialTheme);
-  const [locale, setLocale] = useState<LanguageCode>(initialLocale);
-  const [token, setToken] = useState<string | null>(null);
-  const [userId, setUserId] = useState<string | null>(null);
+  // Read lynx.__globalProps synchronously on initial mount so apiBaseUrl & auth token
+  // are applied before any child screen fires initial data fetches.
+  const [bootProps] = useState<LynxGlobalProps>(() => {
+    const props = readGlobalProps();
+    if (props.apiBaseUrl) {
+      setApiBaseUrl(props.apiBaseUrl);
+    }
+    if (props.token) {
+      setAuthToken(props.token);
+    }
+    return props;
+  });
+
+  const [theme, setThemeState] = useState<ThemeMode>(
+    () => initialTheme ?? bootProps.theme ?? 'dark',
+  );
+  const [locale, setLocaleState] = useState<LanguageCode>(
+    () => initialLocale ?? bootProps.locale ?? 'en',
+  );
+  const [token, setToken] = useState<string | null>(() => bootProps.token ?? null);
+  const [userId, setUserId] = useState<string | null>(() => bootProps.userId ?? null);
   const [user, setUser] = useState<IUserProfile | null>(null);
+  const [sessionExpired, setSessionExpired] = useState<boolean>(false);
   const [routeStack, setRouteStack] = useState<ScreenRoute[]>([initialRoute]);
   const [postsVersion, setPostsVersion] = useState<number>(0);
   const [notifications, setNotifications] = useState<INotificationItem[]>([]);
@@ -203,15 +383,31 @@ export function AppProvider({
   const [forwardModalHint, setForwardModalHint] = useState<string | null>(null);
   const [chatThreadActiveState, setChatThreadActiveState] = useState<boolean>(false);
 
+  const backHandlersRef = useRef<Map<string, RegisteredBackHandler>>(new Map());
+  const [backHandlerCount, setBackHandlerCount] = useState<number>(0);
+
   const chatConversationsRef = useRef<IChatConversation[]>(chatConversations);
   chatConversationsRef.current = chatConversations;
+  const chatMessagesRef = useRef<Record<string, IChatMessage[]>>(chatMessagesByConversation);
+  chatMessagesRef.current = chatMessagesByConversation;
+  const tokenRef = useRef<string | null>(token);
+  tokenRef.current = token;
   const userIdRef = useRef<string | null>(userId);
   userIdRef.current = userId;
+  const routeStackRef = useRef<ScreenRoute[]>(routeStack);
+  routeStackRef.current = routeStack;
 
   const route = routeStack[routeStack.length - 1] ?? { name: 'home' };
   const activeTab = routeToTab(route);
+  const activeTabRef = useRef<TabKey>(activeTab);
+  activeTabRef.current = activeTab;
+
   const isLoggedIn = Boolean(token);
   const isChatThreadActive = route.name === 'chat' && chatThreadActiveState;
+  const canGoBack = routeStack.length > 1;
+  const canHandleBack = backHandlerCount > 0 || canGoBack || activeTab !== 'home';
+  const safeAreaTop = bootProps.safeAreaTop ?? 0;
+  const safeAreaBottom = bootProps.safeAreaBottom ?? 0;
 
   useEffect(() => {
     if (route.name !== 'chat') {
@@ -219,16 +415,46 @@ export function AppProvider({
     }
   }, [route.name]);
 
+  // Keep host chrome background/status-bar synced with theme
+  useEffect(() => {
+    callNativeBridge('theme.set', { theme });
+  }, [theme]);
+
+  // Keep Android OnBackPressedCallback synced with back-navigation availability
+  useEffect(() => {
+    callNativeBridge('nav.canGoBack', { canGoBack: canHandleBack });
+  }, [canHandleBack]);
+
   const setChatThreadActive = useCallback((active: boolean) => {
     setChatThreadActiveState(active);
   }, []);
 
+  const setTheme = useCallback((mode: ThemeMode) => {
+    setThemeState(mode);
+    persistStorageKey('theme', mode);
+    callNativeBridge('theme.set', { theme: mode });
+  }, []);
+
   const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+    setThemeState((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      persistStorageKey('theme', next);
+      callNativeBridge('theme.set', { theme: next });
+      return next;
+    });
+  }, []);
+
+  const setLocale = useCallback((lang: LanguageCode) => {
+    setLocaleState(lang);
+    persistStorageKey('locale', lang);
   }, []);
 
   const cycleLocale = useCallback(() => {
-    setLocale((prev) => getNextLocale(prev));
+    setLocaleState((prev) => {
+      const next = getNextLocale(prev);
+      persistStorageKey('locale', next);
+      return next;
+    });
   }, []);
 
   const t = useCallback(
@@ -236,18 +462,31 @@ export function AppProvider({
     [locale],
   );
 
+  const dismissSessionExpired = useCallback(() => {
+    setSessionExpired(false);
+  }, []);
+
   const setSession = useCallback(
     (nextToken: string, nextUserId: string, nextUser: IUserProfile | null = null) => {
       setAuthToken(nextToken);
+      tokenRef.current = nextToken;
+      userIdRef.current = nextUserId;
       setToken(nextToken);
       setUserId(nextUserId);
       setUser(nextUser);
+      setSessionExpired(false);
+      persistStorageKey('token', nextToken);
+      if (nextUserId) {
+        persistStorageKey('userId', nextUserId);
+      }
     },
     [],
   );
 
   const clearSession = useCallback(() => {
     setAuthToken(null);
+    tokenRef.current = null;
+    userIdRef.current = null;
     setToken(null);
     setUserId(null);
     setUser(null);
@@ -262,19 +501,113 @@ export function AppProvider({
     setForwardModalPost(null);
     setForwardModalHint(null);
     setChatThreadActiveState(false);
+    removeStorageKey('token');
+    removeStorageKey('userId');
   }, []);
 
-  const refreshProfile = useCallback(async (): Promise<IUserProfile | null> => {
-    if (!token) {
-      return null;
+  const refreshProfileInternal = useCallback(
+    async (overrideToken?: string): Promise<IUserProfile | null> => {
+      const activeToken = overrideToken ?? tokenRef.current;
+      if (!activeToken) {
+        return null;
+      }
+      const profile = await getProfile(activeToken);
+      let enriched: IUserProfile = profile;
+
+      if (!enriched.fullName || !enriched.avatarImageUrl) {
+        try {
+          const cvRes = await getMyCv(activeToken);
+          const cvUser = cvRes.user;
+          if (cvUser) {
+            enriched = {
+              ...enriched,
+              ...(cvUser.fullName && !enriched.fullName ? { fullName: cvUser.fullName } : {}),
+              ...(cvUser.avatarImageUrl && !enriched.avatarImageUrl
+                ? { avatarImageUrl: cvUser.avatarImageUrl }
+                : {}),
+            };
+          }
+        } catch {
+          // Non-fatal: keep base JWT profile if /api/me/cv is unavailable
+        }
+      }
+
+      if (tokenRef.current !== activeToken) {
+        return null;
+      }
+
+      setUser(enriched);
+      if (typeof enriched.id === 'string' && enriched.id) {
+        userIdRef.current = enriched.id;
+        setUserId(enriched.id);
+        persistStorageKey('userId', enriched.id);
+      }
+      return enriched;
+    },
+    [],
+  );
+
+  const refreshProfile = useCallback((): Promise<IUserProfile | null> => {
+    return refreshProfileInternal();
+  }, [refreshProfileInternal]);
+
+  const openRauthySso = useCallback(async (): Promise<RauthySsoLaunchResult> => {
+    const url = `${getApiBaseUrl() || DEFAULT_PRODUCTION_API_URL}${API_ENDPOINTS.AUTH_RAUTHY}`;
+
+    const bridge = getNativeBridge();
+    if (bridge && typeof bridge.call === 'function') {
+      if (bootProps.ssoSupported === false) {
+        return { launched: false, fallbackUrl: url };
+      }
+      try {
+        return await new Promise<RauthySsoLaunchResult>((resolve) => {
+          let settled = false;
+          const finish = (result: RauthySsoLaunchResult) => {
+            if (!settled) {
+              settled = true;
+              resolve(result);
+            }
+          };
+          const timer = setTimeout(() => {
+            finish({ launched: true });
+          }, 400);
+
+          bridge.call?.('auth.openSso', { url }, (res: unknown) => {
+            clearTimeout(timer);
+            if (res === false) {
+              finish({ launched: false, fallbackUrl: url });
+              return;
+            }
+            if (res && typeof res === 'object' && 'launched' in res) {
+              const launched = Boolean((res as { launched?: unknown }).launched);
+              finish(launched ? { launched: true } : { launched: false, fallbackUrl: url });
+              return;
+            }
+            finish({ launched: true });
+          });
+        });
+      } catch {
+        return { launched: false, fallbackUrl: url };
+      }
     }
-    const profile = await getProfile(token);
-    setUser(profile);
-    if (typeof profile.id === 'string' && profile.id) {
-      setUserId(profile.id);
+
+    try {
+      if (
+        typeof window !== 'undefined' &&
+        window.location &&
+        typeof window.location.assign === 'function' &&
+        typeof window.location.origin === 'string' &&
+        window.location.origin.startsWith('http')
+      ) {
+        window.location.assign(url);
+        return { launched: true };
+      }
+    } catch {
+      // Fall back to returning the URL when direct browser navigation is unavailable
     }
-    return profile;
-  }, [token]);
+
+    return { launched: false, fallbackUrl: url };
+  }, [bootProps.ssoSupported]);
 
   const navigateTab = useCallback(
     (tab: TabKey) => {
@@ -297,6 +630,34 @@ export function AppProvider({
     },
     [isLoggedIn],
   );
+
+  const navigateReplace = useCallback((target: ReplaceableRoute) => {
+    const nextRoute: ScreenRoute =
+      typeof target === 'string' ? ({ name: target } as ScreenRoute) : target;
+    setRouteStack((prev) => {
+      if (prev.length <= 1) {
+        return [nextRoute];
+      }
+      const base = prev.slice(0, -1);
+      const newTop = base[base.length - 1];
+      if (
+        newTop &&
+        newTop.name === nextRoute.name &&
+        nextRoute.name !== 'post-detail' &&
+        nextRoute.name !== 'chat'
+      ) {
+        return base;
+      }
+      if (nextRoute.name === 'profile') {
+        let trimIdx = base.length;
+        while (trimIdx > 0 && isAuthFlowRoute(base[trimIdx - 1]?.name)) {
+          trimIdx -= 1;
+        }
+        return [...base.slice(0, trimIdx), nextRoute];
+      }
+      return [...base, nextRoute];
+    });
+  }, []);
 
   const openPost = useCallback(
     (slugOrTitle: string, post?: IPostItem, highlightCommentId?: string) => {
@@ -346,6 +707,125 @@ export function AppProvider({
       return prev.slice(0, -1);
     });
   }, []);
+
+  const registerBackHandler = useCallback(
+    (id: string, priority: number, handler: BackHandler): (() => void) => {
+      const entry: RegisteredBackHandler = { id, priority, handler };
+      backHandlersRef.current.set(id, entry);
+      setBackHandlerCount(backHandlersRef.current.size);
+
+      return () => {
+        if (backHandlersRef.current.get(id) === entry) {
+          backHandlersRef.current.delete(id);
+          setBackHandlerCount(backHandlersRef.current.size);
+        }
+      };
+    },
+    [],
+  );
+
+  // Register global 401 unauthorized handler before cold-start profile/notifications/chat fetches
+  useEffect(() => {
+    const handleUnauthorized = () => {
+      if (!tokenRef.current) {
+        return;
+      }
+      clearSession();
+      setSessionExpired(true);
+      navigateReplace('login');
+    };
+    setOnUnauthorized(handleUnauthorized);
+    return () => {
+      clearOnUnauthorized(handleUnauthorized);
+    };
+  }, [clearSession, navigateReplace]);
+
+  // Verify and enrich profile on cold start when a persisted token was injected via __globalProps
+  useEffect(() => {
+    if (!bootProps.token) {
+      return;
+    }
+    void refreshProfileInternal(bootProps.token).catch(() => {
+      // 401 is handled centrally by setOnUnauthorized; transient offline errors keep cached token
+    });
+  }, [bootProps.token, refreshProfileInternal]);
+
+  // Subscribe to host -> Lynx GlobalEventEmitter events ('androidBack' & 'ssoSession')
+  useEffect(() => {
+    const emitter = getGlobalEventEmitter();
+    if (!emitter || typeof emitter.addListener !== 'function') {
+      return;
+    }
+
+    const handleAndroidBack = () => {
+      const entries = Array.from(backHandlersRef.current.values()).sort(
+        (a, b) => b.priority - a.priority,
+      );
+      for (const entry of entries) {
+        try {
+          if (entry.handler()) {
+            return;
+          }
+        } catch {
+          // Continue to next handler if a back handler throws
+        }
+      }
+      if (routeStackRef.current.length > 1) {
+        goBack();
+        return;
+      }
+      if (activeTabRef.current !== 'home') {
+        setRouteStack([{ name: 'home' }]);
+      }
+    };
+
+    const handleSsoSession = (...args: unknown[]) => {
+      const first = args[0];
+      const raw = Array.isArray(first) ? first[0] : first;
+      if (!raw || typeof raw !== 'object') {
+        return;
+      }
+      const payload = raw as Partial<SsoSessionEventPayload>;
+      const nextToken = typeof payload.token === 'string' ? payload.token.trim() : '';
+      const nextUserId = typeof payload.userId === 'string' ? payload.userId.trim() : '';
+      if (!nextToken) {
+        return;
+      }
+
+      setSession(nextToken, nextUserId);
+      void refreshProfileInternal(nextToken).catch(() => {
+        // Keep session active even if profile refresh hits a transient network error
+      });
+
+      setRouteStack((prev) => {
+        const top = prev[prev.length - 1];
+        if (!top || !isAuthFlowRoute(top.name)) {
+          return prev;
+        }
+        let trimIdx = prev.length;
+        while (trimIdx > 0 && isAuthFlowRoute(prev[trimIdx - 1]?.name)) {
+          trimIdx -= 1;
+        }
+        const below = prev.slice(0, trimIdx);
+        if (below.length > 0 && below[below.length - 1]?.name !== 'home') {
+          return below;
+        }
+        return [...below, { name: 'profile' }];
+      });
+    };
+
+    emitter.addListener('androidBack', handleAndroidBack);
+    emitter.addListener('ssoSession', handleSsoSession);
+
+    return () => {
+      try {
+        emitter.removeListener?.('androidBack', handleAndroidBack);
+        emitter.removeListener?.('ssoSession', handleSsoSession);
+      } catch {
+        // ignore listener cleanup errors
+      }
+    };
+  }, [goBack, setSession, refreshProfileInternal]);
 
   const bumpPostsVersion = useCallback(() => {
     setPostsVersion((prev) => prev + 1);
@@ -673,6 +1153,32 @@ export function AppProvider({
         if (payload.conversation && payload.conversation.id) {
           const incomingConv = payload.conversation;
           setChatConversations((prev) => mergeConversationList(prev, incomingConv));
+
+          // When polling fallback detects a newer message on an already-loaded thread,
+          // refresh that thread's messages automatically so open chats stay live without SSE.
+          const cached = chatMessagesRef.current[incomingConv.id];
+          if (cached && incomingConv.lastMessageAt) {
+            const incomingTs = Date.parse(incomingConv.lastMessageAt) || 0;
+            const latestCachedTs =
+              cached.length > 0 ? Date.parse(cached[cached.length - 1]?.createdAt || '') || 0 : 0;
+            if (incomingTs > latestCachedTs) {
+              getChatMessages(incomingConv.id, 50, token)
+                .then((msgRes) => {
+                  if (!cancelled && msgRes.messages.length > 0) {
+                    setChatMessagesByConversation((prev) => ({
+                      ...prev,
+                      [incomingConv.id]: mergeMessagesChronologically(
+                        prev[incomingConv.id] ?? [],
+                        msgRes.messages,
+                      ),
+                    }));
+                  }
+                })
+                .catch(() => {
+                  // Non-fatal if background poll message resync fails
+                });
+            }
+          }
         }
       } else if (payload.kind === 'message_created') {
         if (payload.conversation && payload.conversation.id) {
@@ -743,11 +1249,25 @@ export function AppProvider({
       userId,
       user,
       isLoggedIn,
+      sessionExpired,
+      dismissSessionExpired,
+      openRauthySso,
       setSession,
       clearSession,
       refreshProfile,
     }),
-    [token, userId, user, isLoggedIn, setSession, clearSession, refreshProfile],
+    [
+      token,
+      userId,
+      user,
+      isLoggedIn,
+      sessionExpired,
+      dismissSessionExpired,
+      openRauthySso,
+      setSession,
+      clearSession,
+      refreshProfile,
+    ],
   );
 
   const value = useMemo<AppContextValue>(
@@ -762,8 +1282,13 @@ export function AppProvider({
       auth,
       activeTab,
       route,
-      canGoBack: routeStack.length > 1,
+      canGoBack,
+      canHandleBack,
+      safeAreaTop,
+      safeAreaBottom,
       navigateTab,
+      navigateReplace,
+      registerBackHandler,
       openPost,
       openChat,
       openAbout,
@@ -797,15 +1322,22 @@ export function AppProvider({
     }),
     [
       theme,
+      setTheme,
       toggleTheme,
       locale,
+      setLocale,
       cycleLocale,
       t,
       auth,
       activeTab,
       route,
-      routeStack.length,
+      canGoBack,
+      canHandleBack,
+      safeAreaTop,
+      safeAreaBottom,
       navigateTab,
+      navigateReplace,
+      registerBackHandler,
       openPost,
       openChat,
       openAbout,

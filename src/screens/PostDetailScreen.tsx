@@ -7,8 +7,10 @@ import {
   getPostComments,
   getPostDetail,
   getPosts,
+  resolveMediaUrl,
   subscribePostComments,
   toggleCommentLike,
+  updateComment,
 } from '../api/client';
 import { CategoryTag } from '../components/CategoryTag';
 import { HtmlRichContent } from '../components/HtmlRichContent';
@@ -21,7 +23,7 @@ import type {
   IPostItem,
   IReplyToUser,
 } from '../types/models';
-import { formatRelativeTime, getAuthorInitials, isValidAvatarUrl } from '../utils/time';
+import { formatRelativeTime, getAuthorInitials } from '../utils/time';
 import './PostDetailScreen.scss';
 
 export interface PostDetailScreenProps {
@@ -278,6 +280,42 @@ function hasCommentInTree(comments: ICommentItem[], targetId: string): boolean {
   return false;
 }
 
+function scrollToCommentElement(commentId: string): void {
+  const domId = `comment-${commentId}`;
+  try {
+    const g = globalThis as unknown as {
+      lynx?: {
+        createSelectorQuery?: () => {
+          select: (selector: string) => {
+            invoke: (args: { method: string; params: Record<string, unknown> }) => {
+              exec: () => void;
+            };
+          };
+        };
+      };
+    };
+    if (typeof g.lynx?.createSelectorQuery === 'function') {
+      g.lynx
+        .createSelectorQuery()
+        .select(`#${domId}`)
+        .invoke({
+          method: 'scrollIntoView',
+          params: { scrollIntoViewOptions: { behavior: 'smooth', block: 'center' } },
+        })
+        .exec();
+    }
+  } catch {
+    // Ignore when SelectorQuery is unavailable
+  }
+  try {
+    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+      document.getElementById(domId)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    }
+  } catch {
+    // Ignore when DOM scrollIntoView is unavailable
+  }
+}
+
 export function PostDetailScreen({
   slugOrTitle,
   initialPost,
@@ -289,6 +327,8 @@ export function PostDetailScreen({
 
   const [trackedSlug, setTrackedSlug] = useState<string>(slugOrTitle);
   const [post, setPost] = useState<IPostItem | null>(initialPost ?? null);
+  const [coverImageError, setCoverImageError] = useState<boolean>(false);
+  const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
   const [loading, setLoading] = useState<boolean>(true);
   const [errorKind, setErrorKind] = useState<DetailErrorKind>(null);
   const [errorDetail, setErrorDetail] = useState<string | null>(null);
@@ -304,8 +344,14 @@ export function PostDetailScreen({
   const [replyTarget, setReplyTarget] = useState<ReplyTargetState | null>(null);
   const [commentSubmitting, setCommentSubmitting] = useState<boolean>(false);
   const [commentSubmitError, setCommentSubmitError] = useState<string | null>(null);
+  const [commentActionError, setCommentActionError] = useState<string | null>(null);
   const [likingIds, setLikingIds] = useState<Record<string, boolean>>({});
   const [deletingIds, setDeletingIds] = useState<Record<string, boolean>>({});
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<string>('');
+  const [editSubmitting, setEditSubmitting] = useState<boolean>(false);
+  const [editError, setEditError] = useState<string | null>(null);
   const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
     highlightCommentId ?? null,
   );
@@ -320,9 +366,16 @@ export function PostDetailScreen({
   const authUserIdRef = useRef<string | null>(auth.userId);
   authUserIdRef.current = auth.userId;
 
+  // Stabilize activePostRef so comments & SSE do not double-fetch when getPostDetail resolves
+  const activePostRef = useMemo(
+    () => initialPost?.slug || slugOrTitle,
+    [initialPost?.slug, slugOrTitle],
+  );
+
   if (trackedSlug !== slugOrTitle) {
     setTrackedSlug(slugOrTitle);
     setPost(initialPost ?? null);
+    setCoverImageError(false);
     setLoading(true);
     setErrorKind(null);
     setErrorDetail(null);
@@ -334,6 +387,11 @@ export function PostDetailScreen({
     setCommentDraft('');
     setReplyTarget(null);
     setCommentSubmitError(null);
+    setCommentActionError(null);
+    setConfirmDeleteId(null);
+    setEditingCommentId(null);
+    setEditDraft('');
+    setEditError(null);
     setActiveHighlightId(highlightCommentId ?? null);
   }
 
@@ -342,9 +400,14 @@ export function PostDetailScreen({
   }, [highlightCommentId]);
 
   useEffect(() => {
+    setCoverImageError(false);
+  }, [post?.image]);
+
+  useEffect(() => {
     if (!activeHighlightId || !hasCommentInTree(comments, activeHighlightId)) {
       return;
     }
+    scrollToCommentElement(activeHighlightId);
     const timer = setTimeout(() => {
       setActiveHighlightId((current) => (current === activeHighlightId ? null : current));
     }, 5000);
@@ -399,8 +462,6 @@ export function PostDetailScreen({
       cancelled = true;
     };
   }, [slugOrTitle, reloadTick]);
-
-  const activePostRef = post?.slug || post?.id || slugOrTitle;
 
   useEffect(() => {
     if (!activePostRef) {
@@ -498,7 +559,7 @@ export function PostDetailScreen({
     if (recentPosts.length === 0) {
       return [];
     }
-    const filtered = recentPosts.filter((item) => {
+    return recentPosts.filter((item) => {
       if (post) {
         if (post.id && item.id && post.id === item.id) {
           return false;
@@ -521,8 +582,6 @@ export function PostDetailScreen({
       }
       return true;
     });
-
-    return filtered.length > 0 ? filtered : recentPosts;
   }, [recentPosts, post, slugOrTitle]);
 
   const totalComments = useMemo(() => countCommentTree(comments), [comments]);
@@ -541,10 +600,14 @@ export function PostDetailScreen({
 
   const handleOpenRecentPost = useCallback(
     (item: IPostItem) => {
-      openPost(item.slug || item.title, item);
+      openPost(item.slug || item.id || item._id, item);
     },
     [openPost],
   );
+
+  const handleAvatarError = useCallback((commentId: string) => {
+    setFailedAvatars((prev) => (prev[commentId] ? prev : { ...prev, [commentId]: true }));
+  }, []);
 
   const handleStartReply = useCallback(
     (targetComment: ICommentItem) => {
@@ -552,6 +615,8 @@ export function PostDetailScreen({
         navigateAuth('login');
         return;
       }
+      setConfirmDeleteId(null);
+      setCommentActionError(null);
       const rootParentId = targetComment.parentId || targetComment.id;
       const username = targetComment.author.username;
       setReplyTarget({
@@ -583,6 +648,42 @@ export function PostDetailScreen({
     });
   }, []);
 
+  const handleStartEdit = useCallback((targetComment: ICommentItem) => {
+    setConfirmDeleteId(null);
+    setCommentActionError(null);
+    setEditingCommentId(targetComment.id);
+    setEditDraft(targetComment.content);
+    setEditError(null);
+  }, []);
+
+  const handleCancelEdit = useCallback(() => {
+    setEditingCommentId(null);
+    setEditDraft('');
+    setEditError(null);
+  }, []);
+
+  const handleSaveEdit = useCallback(async () => {
+    if (!auth.isLoggedIn || !editingCommentId || editSubmitting) {
+      return;
+    }
+    const trimmed = editDraft.trim();
+    if (!trimmed) {
+      return;
+    }
+    setEditSubmitting(true);
+    setEditError(null);
+    try {
+      const res = await updateComment(editingCommentId, trimmed, auth.token ?? undefined);
+      setComments((prev) => mergeCommentUpdated(prev, res.comment));
+      setEditingCommentId(null);
+      setEditDraft('');
+    } catch (err: unknown) {
+      setEditError(err instanceof Error && err.message ? err.message : t('comments.editError'));
+    } finally {
+      setEditSubmitting(false);
+    }
+  }, [auth.isLoggedIn, auth.token, editingCommentId, editDraft, editSubmitting, t]);
+
   const handleSubmitComment = useCallback(async () => {
     if (!auth.isLoggedIn) {
       navigateAuth('login');
@@ -595,6 +696,7 @@ export function PostDetailScreen({
 
     setCommentSubmitting(true);
     setCommentSubmitError(null);
+    setCommentActionError(null);
 
     try {
       const res = await createPostComment(
@@ -638,6 +740,9 @@ export function PostDetailScreen({
         return;
       }
 
+      setConfirmDeleteId(null);
+      setCommentActionError(null);
+
       const prevLiked = targetComment.hasLiked;
       const prevCount = targetComment.likeCount;
       const nextLiked = !prevLiked;
@@ -651,8 +756,11 @@ export function PostDetailScreen({
         setComments((prev) =>
           mergeCommentLiked(prev, res.commentId || targetComment.id, res.likeCount, res.hasLiked),
         );
-      } catch {
+      } catch (err: unknown) {
         setComments((prev) => mergeCommentLiked(prev, targetComment.id, prevCount, prevLiked));
+        setCommentActionError(
+          err instanceof Error && err.message ? err.message : t('comments.likeError'),
+        );
       } finally {
         setLikingIds((prev) => {
           const copy = { ...prev };
@@ -661,7 +769,7 @@ export function PostDetailScreen({
         });
       }
     },
-    [auth.isLoggedIn, auth.token, likingIds, navigateAuth],
+    [auth.isLoggedIn, auth.token, likingIds, navigateAuth, t],
   );
 
   const handleDeleteComment = useCallback(
@@ -670,6 +778,8 @@ export function PostDetailScreen({
         return;
       }
       setDeletingIds((prev) => ({ ...prev, [commentId]: true }));
+      setConfirmDeleteId(null);
+      setCommentActionError(null);
       try {
         const res = await deleteComment(commentId, auth.token ?? undefined);
         const ids = res.deletedIds.length > 0 ? res.deletedIds : [commentId];
@@ -680,8 +790,12 @@ export function PostDetailScreen({
         ) {
           setReplyTarget(null);
         }
+        if (editingCommentId && ids.includes(editingCommentId)) {
+          setEditingCommentId(null);
+          setEditDraft('');
+        }
       } catch (err: unknown) {
-        setCommentSubmitError(
+        setCommentActionError(
           err instanceof Error && err.message ? err.message : t('comments.submitError'),
         );
       } finally {
@@ -692,35 +806,44 @@ export function PostDetailScreen({
         });
       }
     },
-    [auth.isLoggedIn, auth.token, deletingIds, replyTarget, t],
+    [auth.isLoggedIn, auth.token, deletingIds, replyTarget, editingCommentId, t],
   );
 
   const renderCommentNode = (item: ICommentItem, isReply: boolean) => {
-    const hasAvatar = isValidAvatarUrl(item.author.avatarUrl);
+    const resolvedAvatar = resolveMediaUrl(item.author.avatarUrl);
+    const showAvatar = Boolean(resolvedAvatar) && !failedAvatars[item.id];
     const initials = getAuthorInitials(item.author.fullName, item.author.username);
     const authorDisplayName = item.author.fullName || item.author.username;
     const isPostAuthor = Boolean(post?.user_id && item.author.id === post.user_id);
+    const isCommentOwner = Boolean(
+      auth.isLoggedIn && (item.isOwner || (auth.userId && item.author.id === auth.userId)),
+    );
     const canDelete = Boolean(
-      auth.isLoggedIn &&
-        (item.isOwner ||
-          (auth.userId && item.author.id === auth.userId) ||
-          (auth.userId && post?.user_id && post.user_id === auth.userId)),
+      isCommentOwner ||
+        (auth.isLoggedIn && auth.userId && post?.user_id && post.user_id === auth.userId),
     );
     const relativeTime = formatRelativeTime(item.createdAt, t);
+    const wasEdited = Boolean(
+      item.updatedAt && item.createdAt && item.updatedAt !== item.createdAt,
+    );
     const isLiking = Boolean(likingIds[item.id]);
     const isDeleting = Boolean(deletingIds[item.id]);
+    const isConfirmingDelete = confirmDeleteId === item.id;
+    const isEditing = editingCommentId === item.id;
     const isHighlighted = Boolean(activeHighlightId && item.id === activeHighlightId);
 
     return (
       <view
         key={item.id}
+        id={`comment-${item.id}`}
         className={isReply ? 'comment-item comment-item--reply' : 'comment-item'}
       >
-        {hasAvatar ? (
+        {showAvatar ? (
           <image
             className={isReply ? 'comment-avatar comment-avatar--reply' : 'comment-avatar'}
-            src={item.author.avatarUrl}
+            src={resolvedAvatar}
             mode="aspectFill"
+            binderror={() => handleAvatarError(item.id)}
           />
         ) : (
           <view
@@ -748,13 +871,53 @@ export function PostDetailScreen({
                   <text className="comment-author-badge-text">{t('comments.authorBadge')}</text>
                 </view>
               )}
+              {wasEdited && (
+                <text className="comment-edited-tag">{`(${t('comments.edited')})`}</text>
+              )}
             </view>
 
             {isReply && item.replyToUser && (
               <text className="comment-reply-ref">{`↳ @${item.replyToUser.username}`}</text>
             )}
 
-            {renderCommentContent(item.content)}
+            {isEditing ? (
+              <view className="comment-edit-box">
+                <LynxInput
+                  id={`comment-edit-${item.id}`}
+                  value={editDraft}
+                  onChange={setEditDraft}
+                  placeholder={t('comments.placeholder')}
+                  multiline
+                  rows={2}
+                  maxLength={4000}
+                  disabled={editSubmitting}
+                />
+                {!!editError && (
+                  <text className="comment-edit-error">{editError}</text>
+                )}
+                <view className="comment-edit-actions">
+                  <view className="comment-action-pill" bindtap={handleCancelEdit}>
+                    <text className="comment-action-text">{t('common.cancel')}</text>
+                  </view>
+                  <view
+                    className={
+                      !editDraft.trim() || editSubmitting
+                        ? 'btn-primary comment-edit-save-btn btn-primary--disabled'
+                        : 'btn-primary comment-edit-save-btn'
+                    }
+                    bindtap={() => {
+                      void handleSaveEdit();
+                    }}
+                  >
+                    <text className="btn-primary-text">
+                      {editSubmitting ? t('comments.savingEdit') : t('comments.saveEdit')}
+                    </text>
+                  </view>
+                </view>
+              </view>
+            ) : (
+              renderCommentContent(item.content)
+            )}
           </view>
 
           <view className="comment-actions-row">
@@ -787,18 +950,48 @@ export function PostDetailScreen({
               <text className="comment-action-text">{t('comments.reply')}</text>
             </view>
 
+            {isCommentOwner && !isEditing && (
+              <view className="comment-action-pill" bindtap={() => handleStartEdit(item)}>
+                <text className="comment-action-text">{t('comments.edit')}</text>
+              </view>
+            )}
+
             {canDelete && (
               <view
-                className="comment-action-pill comment-action-pill--danger"
+                className={
+                  isConfirmingDelete
+                    ? 'comment-action-pill comment-action-pill--danger-confirm'
+                    : 'comment-action-pill comment-action-pill--danger'
+                }
                 bindtap={() => {
-                  if (!isDeleting) {
+                  if (isDeleting) {
+                    return;
+                  }
+                  if (isConfirmingDelete) {
                     void handleDeleteComment(item.id);
+                  } else {
+                    setConfirmDeleteId(item.id);
                   }
                 }}
               >
-                <text className="comment-action-text comment-action-text--danger">
-                  {t('comments.delete')}
+                <text
+                  className={
+                    isConfirmingDelete
+                      ? 'comment-action-text comment-action-text--danger-confirm'
+                      : 'comment-action-text comment-action-text--danger'
+                  }
+                >
+                  {isConfirmingDelete ? t('comments.confirmDelete') : t('comments.delete')}
                 </text>
+              </view>
+            )}
+
+            {isConfirmingDelete && (
+              <view
+                className="comment-action-pill"
+                bindtap={() => setConfirmDeleteId(null)}
+              >
+                <text className="comment-action-text">{t('common.cancel')}</text>
               </view>
             )}
           </view>
@@ -811,12 +1004,15 @@ export function PostDetailScreen({
   const postAuthorDisplay =
     post?.authorProfile?.fullName || post?.authorProfile?.username || post?.author || '';
   const postAuthorHandle = post?.authorProfile?.username ? `@${post.authorProfile.username}` : '';
-  const hasCoverImage = Boolean(post?.image && post.image.trim().length > 0);
+  const resolvedCoverImage = resolveMediaUrl(post?.image);
+  const showCoverImage = Boolean(resolvedCoverImage) && !coverImageError;
   const errorHeading =
     errorKind === 'not_found' ? t('pages.detail.not_found') : t('pages.detail.load_error');
   const composerPlaceholder = replyTarget
     ? t('comments.replyPlaceholder', { username: replyTarget.replyToUser.username })
     : t('comments.placeholder');
+  const showRecentSection =
+    recentLoading || recentError || displayedRecentPosts.length > 0;
 
   const handleForwardPost = useCallback(() => {
     if (!post) {
@@ -838,7 +1034,12 @@ export function PostDetailScreen({
   }, [post, dmSubmitting, dmPostAuthor]);
 
   return (
-    <scroll-view key={slugOrTitle} className="screen-scroll" scroll-orientation="vertical">
+    <scroll-view
+      id="post-detail-scroll"
+      key={slugOrTitle}
+      className="screen-scroll"
+      scroll-orientation="vertical"
+    >
       <view className="screen-container post-detail-screen">
         {!post && loading && (
           <view className="post-detail-skeleton">
@@ -953,9 +1154,14 @@ export function PostDetailScreen({
               </view>
             </view>
 
-            {hasCoverImage && (
+            {showCoverImage && (
               <view className="post-detail-cover-wrap">
-                <image className="post-detail-cover" src={post.image} mode="aspectFill" />
+                <image
+                  className="post-detail-cover"
+                  src={resolvedCoverImage}
+                  mode="aspectFill"
+                  binderror={() => setCoverImageError(true)}
+                />
               </view>
             )}
 
@@ -1083,6 +1289,14 @@ export function PostDetailScreen({
               </view>
             )}
 
+            {!!commentActionError && (
+              <view className="status-banner status-banner--error">
+                <text className="status-banner-text status-banner-text--error">
+                  {commentActionError}
+                </text>
+              </view>
+            )}
+
             {commentsLoading && comments.length === 0 ? (
               <view className="post-comments-empty">
                 <text className="muted-text">{t('comments.loading')}</text>
@@ -1121,54 +1335,54 @@ export function PostDetailScreen({
           </view>
         )}
 
-        <view className="post-detail-recent">
-          <view className="post-detail-recent-header">
-            <text className="section-heading">{t('pages.detail.recent_posts')}</text>
-          </view>
+        {showRecentSection && (
+          <view className="post-detail-recent">
+            <view className="post-detail-recent-header">
+              <text className="section-heading">{t('pages.detail.recent_posts')}</text>
+            </view>
 
-          {recentLoading && displayedRecentPosts.length === 0 ? (
-            <view className="post-detail-recent-list">
-              <view className="post-detail-recent-skeleton-card">
-                <view className="skeleton-block post-detail-skel post-detail-recent-skeleton-thumb" />
-                <view className="post-detail-recent-skeleton-lines">
-                  <view className="skeleton-block post-detail-skel post-detail-skeleton-date" />
-                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
-                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line-md" />
+            {recentLoading && displayedRecentPosts.length === 0 ? (
+              <view className="post-detail-recent-list">
+                <view className="post-detail-recent-skeleton-card">
+                  <view className="skeleton-block post-detail-skel post-detail-recent-skeleton-thumb" />
+                  <view className="post-detail-recent-skeleton-lines">
+                    <view className="skeleton-block post-detail-skel post-detail-skeleton-date" />
+                    <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
+                    <view className="skeleton-block post-detail-skel post-detail-skeleton-line-md" />
+                  </view>
+                </view>
+                <view className="post-detail-recent-skeleton-card">
+                  <view className="skeleton-block post-detail-skel post-detail-recent-skeleton-thumb" />
+                  <view className="post-detail-recent-skeleton-lines">
+                    <view className="skeleton-block post-detail-skel post-detail-skeleton-date" />
+                    <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
+                    <view className="skeleton-block post-detail-skel post-detail-skeleton-line-md" />
+                  </view>
                 </view>
               </view>
-              <view className="post-detail-recent-skeleton-card">
-                <view className="skeleton-block post-detail-skel post-detail-recent-skeleton-thumb" />
-                <view className="post-detail-recent-skeleton-lines">
-                  <view className="skeleton-block post-detail-skel post-detail-skeleton-date" />
-                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
-                  <view className="skeleton-block post-detail-skel post-detail-skeleton-line-md" />
+            ) : displayedRecentPosts.length > 0 ? (
+              <view className="post-detail-recent-list">
+                {displayedRecentPosts.map((item) => (
+                  <PostCard
+                    key={item._id || `${item.id}-${item.slug || item.title}`}
+                    post={item}
+                    variant="compact"
+                    onTap={handleOpenRecentPost}
+                  />
+                ))}
+              </view>
+            ) : (
+              <view className="status-banner status-banner--error post-detail-recent-error">
+                <text className="status-banner-text status-banner-text--error">
+                  {t('pages.posts.load_error')}
+                </text>
+                <view className="btn-outline post-detail-recent-retry" bindtap={handleRetryRecent}>
+                  <text className="btn-outline-text">{t('common.retry')}</text>
                 </view>
               </view>
-            </view>
-          ) : displayedRecentPosts.length > 0 ? (
-            <view className="post-detail-recent-list">
-              {displayedRecentPosts.map((item) => (
-                <PostCard
-                  key={item._id || `${item.id}-${item.slug || item.title}`}
-                  post={item}
-                  variant="compact"
-                  onTap={handleOpenRecentPost}
-                />
-              ))}
-            </view>
-          ) : recentError ? (
-            <view className="status-banner status-banner--error post-detail-recent-error">
-              <text className="status-banner-text status-banner-text--error">
-                {t('pages.posts.load_error')}
-              </text>
-              <view className="btn-outline post-detail-recent-retry" bindtap={handleRetryRecent}>
-                <text className="btn-outline-text">{t('common.retry')}</text>
-              </view>
-            </view>
-          ) : (
-            <text className="muted-text">{t('pages.posts.no_posts')}</text>
-          )}
-        </view>
+            )}
+          </view>
+        )}
       </view>
     </scroll-view>
   );

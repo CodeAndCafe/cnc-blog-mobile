@@ -153,6 +153,63 @@
   color: var(--color-01);
 }
 
+.auth-session-banner {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border-color: var(--brand-cafe-end);
+  background-color: rgba(217, 119, 6, 0.14);
+}
+
+.auth-session-banner-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-01);
+  font-weight: 600;
+}
+
+.auth-session-dismiss {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background-color: var(--surface-card);
+  flex-shrink: 0;
+}
+
+.auth-session-dismiss-text {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--color-01);
+}
+
+.auth-recovery-url-box {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface-input);
+}
+
+.auth-recovery-url-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-05);
+}
+
+.auth-recovery-url-value {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--brand-accent-ink);
+}
+
 .auth-footer-row {
   display: flex;
   flex-direction: row;
@@ -266,6 +323,7 @@
   width: 72px;
   height: 72px;
   border-radius: 999px;
+  background-color: #6941c6;
   background: linear-gradient(135deg, #6941c6, #3538cd);
 }
 
@@ -308,6 +366,20 @@
   height: 40px;
   border-radius: 999px;
   background-color: var(--surface-elevated);
+}
+
+.auth-avatar-preset-fallback {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--brand-code-start);
+}
+
+.auth-avatar-preset-fallback-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
 }
 
 .auth-avatar-preset-label {
