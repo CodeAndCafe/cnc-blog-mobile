@@ -197,7 +197,8 @@ def main() -> int:
     script_dir = pathlib.Path(__file__).resolve().parent
     mobile_root = script_dir.parent
     brand_dir = mobile_root.parent / "cnc-blog-frontend" / "public" / "brand"
-    logo_png = brand_dir / "logo-mark-1024.png"
+    logo_dark_png = brand_dir / "logo-mark-dark-1024.png"
+    logo_png = logo_dark_png if logo_dark_png.is_file() else (brand_dir / "logo-mark-1024.png")
     logo_mono_svg = brand_dir / "logo-monochrome.svg"
     res_dir = mobile_root / "android" / "app" / "src" / "main" / "res"
 
