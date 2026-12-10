@@ -69,12 +69,20 @@ class SecurePrefsVault(context: Context) {
     @Synchronized
     fun getTheme(): String {
         val raw = uiPrefs.getString(KEY_THEME, DEFAULT_THEME)
-        return normalizeTheme(raw)
+        return normalizeThemePreference(raw)
     }
 
     @Synchronized
+    fun getThemePreference(): String = getTheme()
+
+    @Synchronized
     fun setTheme(value: String) {
-        uiPrefs.edit().putString(KEY_THEME, normalizeTheme(value)).apply()
+        uiPrefs.edit().putString(KEY_THEME, normalizeThemePreference(value)).apply()
+    }
+
+    @Synchronized
+    fun setThemePreference(value: String) {
+        setTheme(value)
     }
 
     @Synchronized
@@ -222,14 +230,19 @@ class SecurePrefsVault(context: Context) {
         const val KEY_THEME = "theme"
         const val KEY_LOCALE = "locale"
 
-        const val DEFAULT_THEME = "dark"
-        const val DEFAULT_LOCALE = "en"
+        const val DEFAULT_THEME = "system"
+        const val DEFAULT_LOCALE = "vi"
 
-        fun normalizeTheme(raw: String?): String = if (raw == "light") "light" else "dark"
+        fun normalizeThemePreference(raw: String?): String = when (raw) {
+            "light", "dark", "system" -> raw
+            else -> DEFAULT_THEME
+        }
+
+        fun normalizeTheme(raw: String?): String = normalizeThemePreference(raw)
 
         fun normalizeLocale(raw: String?): String = when (raw) {
-            "vi", "ja" -> raw
-            else -> "en"
+            "en", "vi", "ja" -> raw
+            else -> DEFAULT_LOCALE
         }
     }
 }

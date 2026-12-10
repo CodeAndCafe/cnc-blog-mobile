@@ -34,10 +34,14 @@ import type {
   IPostAuthorProfile,
   IPostItem,
   IPostList,
+  IPublicCvData,
+  IPublicCvResponse,
+  IPublicCvUser,
   IRegisterResponse,
   ISendChatMessagePayload,
   ISendChatMessageResponse,
   ISharedPostPreview,
+  IUploadImageResponse,
   IUserProfile,
   NotificationStreamPayload,
   RawPostItem,
@@ -57,6 +61,8 @@ export const API_ENDPOINTS = {
   LOGIN: '/api/users/login',
   PROFILE: '/api/users/profile',
   ME_CV: '/api/me/cv',
+  PUBLIC_CV: '/api/cv',
+  INTERVIEWS: '/api/interviews',
   UPLOAD_IMAGE: '/api/upload/images',
   AUTH_LOGOUT: '/auth/logout',
   AUTH_RAUTHY: '/auth/rauthy',
@@ -582,7 +588,16 @@ export async function getHealth(): Promise<IHealthResponse> {
 }
 
 export async function getAbout(): Promise<IAboutResponse> {
-  return apiRequest<IAboutResponse>(API_ENDPOINTS.ABOUT);
+  const raw = await apiRequest<IAboutResponse>(API_ENDPOINTS.ABOUT);
+  const rawName = typeof raw?.name === 'string' ? raw.name.trim() : '';
+  const normalizedName =
+    !rawName || /^cnc\s*blog\s*backend\s*api$/i.test(rawName)
+      ? 'Code & Cafe Rust API'
+      : rawName.replace(/cnc\s*blog/gi, 'Code & Cafe');
+  return {
+    ...raw,
+    name: normalizedName,
+  };
 }
 
 interface RawPostListResponse {
@@ -694,6 +709,161 @@ export async function getMyCv(token?: string): Promise<IMyCvResponse> {
     ...(typeof raw?.isCustomized === 'boolean' ? { isCustomized: raw.isCustomized } : {}),
     ...(typeof raw?.isOwner === 'boolean' ? { isOwner: raw.isOwner } : {}),
     ...(typeof raw?.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+  };
+}
+
+export async function getPublicCv(username: string): Promise<IPublicCvResponse | null> {
+  const cleanUsername = typeof username === 'string' ? username.trim().replace(/^@+/, '') : '';
+  if (!cleanUsername) {
+    return null;
+  }
+
+  try {
+    const raw = await apiRequest<Partial<IPublicCvResponse>>(
+      `${API_ENDPOINTS.PUBLIC_CV}/${encodeURIComponent(cleanUsername)}`,
+      { method: 'GET', token: null },
+    );
+    if (!raw || typeof raw !== 'object' || !raw.user || !raw.cv || typeof raw.cv !== 'object') {
+      return null;
+    }
+
+    const rawUser = raw.user as Partial<IPublicCvUser>;
+    const user: IPublicCvUser = {
+      id: typeof rawUser.id === 'string' ? rawUser.id : '',
+      username: typeof rawUser.username === 'string' && rawUser.username.trim()
+        ? rawUser.username.trim()
+        : cleanUsername,
+      fullName: typeof rawUser.fullName === 'string' ? rawUser.fullName : '',
+      avatarImageUrl: typeof rawUser.avatarImageUrl === 'string' ? rawUser.avatarImageUrl : '',
+      ...(typeof rawUser.createdAt === 'string' ? { createdAt: rawUser.createdAt } : {}),
+    };
+
+    const cv = raw.cv as IPublicCvData;
+    return {
+      user,
+      cv,
+      ...(Array.isArray(raw.posts)
+        ? { posts: raw.posts.map((p) => normalizePost(p as RawPostItem)) }
+        : {}),
+      ...(typeof raw.isCustomized === 'boolean' ? { isCustomized: raw.isCustomized } : {}),
+      ...(typeof raw.isOwner === 'boolean' ? { isOwner: raw.isOwner } : {}),
+      ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function uploadImage(
+  file: File | Blob,
+  filename: string,
+  token?: string,
+): Promise<IUploadImageResponse> {
+  const url = `${getApiBaseUrl()}${API_ENDPOINTS.UPLOAD_IMAGE}`;
+  const effectiveToken = token !== undefined ? token : currentAuthToken;
+
+  if (typeof FormData === 'undefined') {
+    throw new ApiError(0, 'Multipart FormData is unavailable in this runtime');
+  }
+
+  const formData = new FormData();
+  const safeFilename =
+    typeof filename === 'string' && filename.trim().length > 0 ? filename.trim() : 'image.png';
+  formData.append('file', file, safeFilename);
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  if (effectiveToken) {
+    headers.Authorization = `Bearer ${effectiveToken}`;
+  }
+
+  const fetchFn = resolveFetch();
+  let controller: AbortController | null = null;
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+
+  if (typeof AbortController !== 'undefined') {
+    try {
+      controller = new AbortController();
+      timeoutId = setTimeout(() => {
+        try {
+          controller?.abort();
+        } catch {
+          // ignore abort errors
+        }
+      }, DEFAULT_REQUEST_TIMEOUT_MS * 2);
+    } catch {
+      controller = null;
+    }
+  }
+
+  let response: Response;
+  try {
+    const init: RequestInit = {
+      method: 'POST',
+      headers,
+      body: formData,
+    };
+    if (controller) {
+      init.signal = controller.signal;
+    }
+    response = await fetchFn(url, init);
+  } catch (err) {
+    const isAbort =
+      (err instanceof Error && err.name === 'AbortError') || Boolean(controller?.signal?.aborted);
+    const msg = isAbort
+      ? 'Request timed out'
+      : err instanceof Error
+        ? err.message
+        : 'Image upload failed';
+    throw new ApiError(0, msg, err);
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
+  }
+
+  const rawText = await response.text();
+  let parsed: unknown = null;
+  if (rawText) {
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = rawText;
+    }
+  }
+
+  if (!response.ok) {
+    if (response.status === 401 && Boolean(effectiveToken)) {
+      try {
+        onUnauthorizedHandler?.();
+      } catch {
+        // Never mask ApiError if unauthorized handler throws
+      }
+    }
+    const obj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    const errMsg =
+      (typeof obj?.message === 'string' && obj.message) ||
+      (typeof obj?.error === 'string' && obj.error) ||
+      (typeof parsed === 'string' && parsed.trim()) ||
+      `Upload failed with status ${response.status}`;
+    throw new ApiError(response.status, errMsg, parsed);
+  }
+
+  const obj = parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+  const rawFilePath =
+    (typeof obj?.filePath === 'string' && obj.filePath.trim()) ||
+    (typeof obj?.url === 'string' && obj.url.trim()) ||
+    '';
+  if (!rawFilePath) {
+    throw new ApiError(500, 'Upload response did not include filePath', parsed);
+  }
+
+  const resolvedUrl = resolveMediaUrl(rawFilePath) || rawFilePath;
+  return {
+    ...(typeof obj?.message === 'string' ? { message: obj.message } : {}),
+    filePath: resolvedUrl,
+    url: resolvedUrl,
   };
 }
 
@@ -1533,6 +1703,8 @@ export async function openDirectChat(
     conversation: normalizeChatConversation(raw?.conversation),
   };
 }
+
+export const createDirectConversation = openDirectChat;
 
 export async function createGroupChat(
   title: string,

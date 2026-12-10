@@ -4,11 +4,13 @@ import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.Gravity
@@ -89,7 +91,11 @@ class MainActivity : AppCompatActivity() {
         rootContainer.addView(errorOverlay)
         setContentView(rootContainer)
 
-        applyTheme(vault.getTheme())
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            WindowCompat.setDecorFitsSystemWindows(window, true)
+        }
+
+        applyTheme(resolveEffectiveTheme(vault.getThemePreference()))
 
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
             val insets = windowInsets.getInsets(
@@ -100,10 +106,28 @@ class MainActivity : AppCompatActivity() {
             view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
             WindowInsetsCompat.CONSUMED
         }
+        ViewCompat.requestApplyInsets(rootContainer)
 
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
 
         mountMainWebView()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val systemTheme = getSystemTheme(newConfig)
+        val effectiveTheme = resolveEffectiveTheme(vault.getThemePreference(), newConfig)
+        applyTheme(effectiveTheme)
+
+        val textZoom = computeTextZoom(newConfig)
+        mainWebView?.settings?.textZoom = textZoom
+        ssoWebView?.settings?.textZoom = textZoom
+
+        val quotedTheme = JSONObject.quote(systemTheme)
+        mainWebView?.evaluateJavascript(
+            "window.__cncSystemThemeChanged && window.__cncSystemThemeChanged($quotedTheme)",
+            null,
+        )
     }
 
     override fun onResume() {
@@ -120,6 +144,26 @@ class MainActivity : AppCompatActivity() {
         dismissSsoDialog()
         destroyMainWebView()
         super.onDestroy()
+    }
+
+    private fun getSystemTheme(config: Configuration = resources.configuration): String {
+        val nightModeFlags = config.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return if (nightModeFlags == Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
+    }
+
+    private fun resolveEffectiveTheme(
+        preference: String,
+        config: Configuration = resources.configuration,
+    ): String {
+        return when (SecurePrefsVault.normalizeThemePreference(preference)) {
+            "light" -> "light"
+            "dark" -> "dark"
+            else -> getSystemTheme(config)
+        }
+    }
+
+    private fun computeTextZoom(config: Configuration = resources.configuration): Int {
+        return (config.fontScale * 100).toInt().coerceIn(85, 200)
     }
 
     private fun applyTheme(theme: String) {
@@ -153,7 +197,13 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams.MATCH_PARENT,
         )
         webView.overScrollMode = View.OVER_SCROLL_NEVER
-        webView.setBackgroundColor(if (vault.getTheme() == "light") COLOR_BG_LIGHT else COLOR_BG_DARK)
+        webView.setBackgroundColor(
+            if (resolveEffectiveTheme(vault.getThemePreference()) == "light") {
+                COLOR_BG_LIGHT
+            } else {
+                COLOR_BG_DARK
+            },
+        )
 
         webView.settings.apply {
             javaScriptEnabled = true
@@ -168,6 +218,7 @@ class MainActivity : AppCompatActivity() {
             cacheMode = WebSettings.LOAD_DEFAULT
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
+            textZoom = computeTextZoom()
         }
 
         val assetLoader = WebViewAssetLoader.Builder()
@@ -178,6 +229,7 @@ class MainActivity : AppCompatActivity() {
         val bridge = AndroidBridge(
             vault = vault,
             apiBaseUrl = BuildConfig.API_BASE_URL,
+            getSystemTheme = { getSystemTheme() },
             onCanGoBackChanged = { canGoBack ->
                 runOnUiThread {
                     backPressedCallback.isEnabled = canGoBack
@@ -188,10 +240,18 @@ class MainActivity : AppCompatActivity() {
                     applyTheme(nextTheme)
                 }
             },
+            onThemePreferenceChanged = { pref ->
+                runOnUiThread {
+                    applyTheme(resolveEffectiveTheme(pref))
+                }
+            },
             onOpenRauthySso = { url ->
                 runOnUiThread {
                     openRauthySsoDialog(url)
                 }
+            },
+            onOpenExternalUrl = { url ->
+                openTrustedExternalUrl(url)
             },
         )
         webView.addJavascriptInterface(bridge, BRIDGE_NAME)
@@ -280,6 +340,21 @@ class MainActivity : AppCompatActivity() {
         return uri.scheme.equals("https", ignoreCase = true) &&
             uri.host.equals(APP_DOMAIN, ignoreCase = true) &&
             (uri.path ?: "").startsWith(MOBILE_PATH_PREFIX)
+    }
+
+    private fun openTrustedExternalUrl(rawUrl: String): Boolean {
+        val uri = try {
+            Uri.parse(rawUrl.trim())
+        } catch (_: Throwable) {
+            return false
+        }
+        if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) {
+            return false
+        }
+        runOnUiThread {
+            openExternalBrowser(uri)
+        }
+        return true
     }
 
     private fun openExternalBrowser(uri: Uri) {
@@ -372,6 +447,7 @@ class MainActivity : AppCompatActivity() {
             displayZoomControls = false
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
+            textZoom = computeTextZoom()
         }
 
         val cookieManager = CookieManager.getInstance()
@@ -425,6 +501,10 @@ class MainActivity : AppCompatActivity() {
             setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             setBackgroundDrawable(ColorDrawable(COLOR_BG_DARK))
             WindowCompat.setDecorFitsSystemWindows(this, false)
+            WindowInsetsControllerCompat(this, decorView).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+            }
         }
         dialog.setOnDismissListener { cleanupSsoWebView() }
 
@@ -435,6 +515,7 @@ class MainActivity : AppCompatActivity() {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT,
         )
+        ViewCompat.requestApplyInsets(container)
         authWebView.loadUrl(rawUrl)
     }
 

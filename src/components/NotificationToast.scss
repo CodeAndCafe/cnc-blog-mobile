@@ -1,0 +1,134 @@
+.notif-toast-container {
+  position: fixed;
+  top: calc(12px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));
+  left: 12px;
+  right: 12px;
+  z-index: var(--z-toast, 150);
+  display: flex;
+  flex-direction: column;
+}
+
+.notif-toast-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 8px 10px 12px;
+  border-radius: 20px;
+  background-color: var(--surface-glass-toast);
+  -webkit-backdrop-filter: blur(26px) saturate(1.45);
+  backdrop-filter: blur(26px) saturate(1.45);
+  border: 1px solid var(--glass-specular-border);
+  box-shadow: var(--shadow-glass), var(--glass-specular-inset);
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.notif-toast-card:active {
+  opacity: 0.88;
+  transform: scale(0.985);
+}
+
+.notif-toast-avatar-wrap {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+}
+
+.notif-toast-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-capsule, 999px);
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.notif-toast-avatar--fallback {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--color-02);
+  border-color: transparent;
+}
+
+.notif-toast-avatar-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.notif-toast-kind-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: var(--radius-capsule, 999px);
+  border: 2px solid var(--surface-elevated);
+}
+
+.notif-toast-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.notif-toast-summary {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 18px;
+  color: var(--color-01);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.notif-toast-preview {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--color-05);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notif-toast-time {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent-ink);
+}
+
+.notif-toast-dismiss-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--radius-capsule, 999px);
+  background-color: var(--surface-control-tonal);
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.notif-toast-dismiss-btn:active {
+  opacity: 0.65;
+  transform: scale(0.92);
+}

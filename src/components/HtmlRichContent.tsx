@@ -1,7 +1,17 @@
 import { useEffect, useState } from '@lynx-js/react';
 
 import { resolveMediaUrl } from '../api/client';
+import { useOptionalApp } from '../store/AppContext';
+import { NavIcon } from './NavIcons';
 import './HtmlRichContent.scss';
+
+export interface InlineRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  code?: boolean;
+  href?: string;
+}
 
 export type RichBlock =
   | { type: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6; text: string }
@@ -11,6 +21,17 @@ export type RichBlock =
   | { type: 'list'; ordered: boolean; items: string[] }
   | { type: 'image'; src: string; alt?: string }
   | { type: 'table'; headers: string[]; rows: string[][] }
+  | { type: 'divider' };
+
+export type RichRenderBlock =
+  | { type: 'heading'; level: 1 | 2 | 3 | 4 | 5 | 6; text: string; runs: InlineRun[] }
+  | { type: 'paragraph'; text: string; runs: InlineRun[] }
+  | { type: 'blockquote'; text: string; runs: InlineRun[] }
+  | { type: 'code'; text: string }
+  | { type: 'list'; ordered: boolean; items: InlineRun[][] }
+  | { type: 'image'; src: string; alt?: string }
+  | { type: 'table'; headers: string[]; rows: string[][] }
+  | { type: 'embed'; kind: 'iframe' | 'video'; url: string; label: string }
   | { type: 'divider' };
 
 const NAMED_ENTITIES: Record<string, string> = {
@@ -65,6 +86,41 @@ export function decodeHtmlEntities(input: string): string {
     const mapped = NAMED_ENTITIES[entity.toLowerCase()];
     return mapped !== undefined ? mapped : full;
   });
+}
+
+function isSafeExternalHttpsUrl(raw?: string): string | null {
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+    return null;
+  }
+  if (!/^https:\/\//i.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function extractEmbedLabel(url: string, title?: string): string {
+  const cleanTitle = (title ?? '').trim();
+  if (cleanTitle) {
+    return cleanTitle;
+  }
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname.replace(/^www\./i, '') || url;
+  } catch {
+    return url;
+  }
 }
 
 const RAW_STRIPPED_TAGS = new Set([
@@ -311,7 +367,7 @@ function parseAttributes(rawAttrSlice: string): { attrs: Record<string, string>;
   return { attrs, selfClosing };
 }
 
-function tokenizeHtml(input: string): HtmlToken[] {
+function tokenizeHtml(input: string, captureEmbeds = false): HtmlToken[] {
   const tokens: HtmlToken[] = [];
   const len = input.length;
   let i = 0;
@@ -362,7 +418,13 @@ function tokenizeHtml(input: string): HtmlToken[] {
         const tag = input.slice(nameStart, nameEnd).toLowerCase();
         const gt = input.indexOf('>', nameEnd);
         flushText(lt);
-        if (!RAW_STRIPPED_TAGS.has(tag) && !NESTED_STRIPPED_TAGS.has(tag) && !VOID_STRIPPED_TAGS.has(tag)) {
+        const allowSourceClose = captureEmbeds && tag === 'source';
+        if (
+          allowSourceClose ||
+          (!RAW_STRIPPED_TAGS.has(tag) &&
+            !NESTED_STRIPPED_TAGS.has(tag) &&
+            !VOID_STRIPPED_TAGS.has(tag))
+        ) {
           tokens.push({ kind: 'close', tag });
         }
         i = gt === -1 ? len : gt + 1;
@@ -417,12 +479,26 @@ function tokenizeHtml(input: string): HtmlToken[] {
       const afterTag = scan + 1;
 
       if (VOID_STRIPPED_TAGS.has(tag)) {
+        if (captureEmbeds && tag === 'source') {
+          tokens.push({ kind: 'open', tag, attrs, selfClosing: true });
+        }
         i = afterTag;
         textStart = i;
         continue;
       }
 
       if (RAW_STRIPPED_TAGS.has(tag)) {
+        if (captureEmbeds && tag === 'iframe') {
+          const safeSrc = isSafeExternalHttpsUrl(attrs.src);
+          if (safeSrc) {
+            tokens.push({
+              kind: 'open',
+              tag: 'iframe',
+              attrs: { src: safeSrc, title: attrs.title ?? '' },
+              selfClosing: true,
+            });
+          }
+        }
         i = selfClosing ? afterTag : findRawCloseTagEnd(input, afterTag, tag);
         textStart = i;
         continue;
@@ -559,6 +635,148 @@ function collectPlainText(nodes: HtmlNode[], preserveWhitespace = false): string
   return normalizeInlineText(parts.join(''), preserveWhitespace);
 }
 
+interface InlineFormatContext {
+  bold?: boolean;
+  italic?: boolean;
+  code?: boolean;
+  href?: string;
+}
+
+function sameRunFormat(a: InlineRun, b: InlineRun): boolean {
+  return (
+    Boolean(a.bold) === Boolean(b.bold) &&
+    Boolean(a.italic) === Boolean(b.italic) &&
+    Boolean(a.code) === Boolean(b.code) &&
+    (a.href ?? '') === (b.href ?? '')
+  );
+}
+
+function normalizeInlineRuns(rawRuns: InlineRun[]): InlineRun[] {
+  const cleaned: InlineRun[] = [];
+
+  for (const run of rawRuns) {
+    const decoded = decodeHtmlEntities(run.text)
+      .replace(/\r\n/g, '\n')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/[ \t]*\n[ \t]*/g, '\n');
+
+    if (!decoded) {
+      continue;
+    }
+
+    let text = decoded;
+    const prev = cleaned[cleaned.length - 1];
+    if (prev && (prev.text.endsWith(' ') || prev.text.endsWith('\n')) && text.startsWith(' ')) {
+      text = text.slice(1);
+    }
+    if (!text) {
+      continue;
+    }
+
+    const nextRun: InlineRun = {
+      text,
+      ...(run.bold ? { bold: true } : {}),
+      ...(run.italic ? { italic: true } : {}),
+      ...(run.code ? { code: true } : {}),
+      ...(run.href ? { href: run.href } : {}),
+    };
+
+    if (prev && sameRunFormat(prev, nextRun)) {
+      prev.text += nextRun.text;
+    } else {
+      cleaned.push(nextRun);
+    }
+  }
+
+  // Trim leading whitespace/newlines
+  while (cleaned.length > 0) {
+    const trimmedStart = cleaned[0].text.replace(/^[ \t\n]+/, '');
+    if (!trimmedStart) {
+      cleaned.shift();
+    } else {
+      cleaned[0].text = trimmedStart;
+      break;
+    }
+  }
+
+  // Trim trailing whitespace/newlines
+  while (cleaned.length > 0) {
+    const lastIdx = cleaned.length - 1;
+    const trimmedEnd = cleaned[lastIdx].text.replace(/[ \t\n]+$/, '');
+    if (!trimmedEnd) {
+      cleaned.pop();
+    } else {
+      cleaned[lastIdx].text = trimmedEnd;
+      break;
+    }
+  }
+
+  return cleaned;
+}
+
+function runsToPlainText(runs: InlineRun[]): string {
+  return runs.map((run) => run.text).join('');
+}
+
+function collectInlineRuns(nodes: HtmlNode[], ctx: InlineFormatContext = {}): InlineRun[] {
+  const raw: InlineRun[] = [];
+
+  const pushText = (value: string, format: InlineFormatContext) => {
+    if (!value) {
+      return;
+    }
+    raw.push({
+      text: value,
+      ...(format.bold ? { bold: true } : {}),
+      ...(format.italic ? { italic: true } : {}),
+      ...(format.code ? { code: true } : {}),
+      ...(format.href ? { href: format.href } : {}),
+    });
+  };
+
+  const walk = (list: HtmlNode[], format: InlineFormatContext) => {
+    for (const node of list) {
+      if (node.kind === 'text') {
+        pushText(node.value, format);
+        continue;
+      }
+
+      const { tag, attrs, children } = node;
+      if (tag === 'br') {
+        pushText('\n', format);
+      } else if (tag === 'strong' || tag === 'b') {
+        walk(children, { ...format, bold: true });
+      } else if (tag === 'em' || tag === 'i') {
+        walk(children, { ...format, italic: true });
+      } else if (tag === 'code' || tag === 'kbd' || tag === 'samp') {
+        walk(children, { ...format, code: true });
+      } else if (tag === 'a') {
+        const safeHref = isSafeExternalHttpsUrl(attrs.href);
+        walk(children, safeHref ? { ...format, href: safeHref } : format);
+      } else if (
+        tag === 'p' ||
+        tag === 'div' ||
+        tag === 'li' ||
+        tag === 'tr' ||
+        HEADING_TAGS.has(tag)
+      ) {
+        if (raw.length > 0 && !raw[raw.length - 1].text.endsWith('\n')) {
+          pushText('\n', format);
+        }
+        walk(children, format);
+        if (raw.length > 0 && !raw[raw.length - 1].text.endsWith('\n')) {
+          pushText('\n', format);
+        }
+      } else if (tag !== 'img' && tag !== 'iframe' && tag !== 'video') {
+        walk(children, format);
+      }
+    }
+  };
+
+  walk(nodes, ctx);
+  return normalizeInlineRuns(raw);
+}
+
 function makeSafeImageBlock(attrs: Record<string, string>, fallbackAlt?: string): RichBlock | null {
   const safeSrc = resolveMediaUrl(attrs.src);
   if (!safeSrc) {
@@ -566,6 +784,22 @@ function makeSafeImageBlock(attrs: Record<string, string>, fallbackAlt?: string)
   }
   const alt = (attrs.alt || fallbackAlt || '').trim();
   return alt ? { type: 'image', src: safeSrc, alt } : { type: 'image', src: safeSrc };
+}
+
+function extractVideoEmbedUrl(videoNode: HtmlElementNode): string | null {
+  const direct = isSafeExternalHttpsUrl(videoNode.attrs.src);
+  if (direct) {
+    return direct;
+  }
+  for (const child of videoNode.children) {
+    if (child.kind === 'element' && child.tag === 'source') {
+      const candidate = isSafeExternalHttpsUrl(child.attrs.src);
+      if (candidate) {
+        return candidate;
+      }
+    }
+  }
+  return null;
 }
 
 function extractListItems(listNode: HtmlElementNode, depth = 0): string[] {
@@ -603,7 +837,46 @@ function extractListItems(listNode: HtmlElementNode, depth = 0): string[] {
   return items;
 }
 
-function extractTableBlock(tableNode: HtmlElementNode): RichBlock | null {
+function extractRichListItems(listNode: HtmlElementNode, depth = 0): InlineRun[][] {
+  const items: InlineRun[][] = [];
+  const prefix = depth > 0 ? `${'  '.repeat(depth)}• ` : '';
+
+  for (const child of listNode.children) {
+    if (child.kind !== 'element') {
+      continue;
+    }
+    if (child.tag === 'li') {
+      const ownNodes: HtmlNode[] = [];
+      const nestedLists: HtmlElementNode[] = [];
+
+      for (const liChild of child.children) {
+        if (liChild.kind === 'element' && (liChild.tag === 'ul' || liChild.tag === 'ol')) {
+          nestedLists.push(liChild);
+        } else {
+          ownNodes.push(liChild);
+        }
+      }
+
+      const runs = collectInlineRuns(ownNodes);
+      if (runs.length > 0) {
+        if (prefix) {
+          items.push([{ text: prefix }, ...runs]);
+        } else {
+          items.push(runs);
+        }
+      }
+      for (const nested of nestedLists) {
+        items.push(...extractRichListItems(nested, depth + 1));
+      }
+    } else if (child.tag === 'ul' || child.tag === 'ol') {
+      items.push(...extractRichListItems(child, depth + 1));
+    }
+  }
+
+  return items;
+}
+
+function extractTableBlock(tableNode: HtmlElementNode): { type: 'table'; headers: string[]; rows: string[][] } | null {
   const headers: string[] = [];
   const rows: string[][] = [];
 
@@ -799,6 +1072,236 @@ function extractBlocksFromNodes(nodes: HtmlNode[], out: RichBlock[]): void {
   flushInline();
 }
 
+function extractRichBlocksFromNodes(
+  nodes: HtmlNode[],
+  out: RichRenderBlock[],
+  activeFormat: InlineFormatContext = {},
+): void {
+  let inlineRunsBuffer: InlineRun[] = [];
+
+  const flushInline = () => {
+    const runs = normalizeInlineRuns(inlineRunsBuffer);
+    inlineRunsBuffer = [];
+    if (runs.length > 0) {
+      out.push({ type: 'paragraph', text: runsToPlainText(runs), runs });
+    }
+  };
+
+  const pushInlineText = (text: string, format: InlineFormatContext) => {
+    inlineRunsBuffer.push({
+      text,
+      ...(format.bold ? { bold: true } : {}),
+      ...(format.italic ? { italic: true } : {}),
+      ...(format.code ? { code: true } : {}),
+      ...(format.href ? { href: format.href } : {}),
+    });
+  };
+
+  const processNode = (node: HtmlNode, format: InlineFormatContext) => {
+    if (node.kind === 'text') {
+      pushInlineText(node.value, format);
+      return;
+    }
+
+    const { tag, attrs, children } = node;
+
+    if (tag === 'br') {
+      pushInlineText('\n', format);
+      return;
+    }
+
+    if (tag === 'hr') {
+      flushInline();
+      out.push({ type: 'divider' });
+      return;
+    }
+
+    if (tag === 'img') {
+      flushInline();
+      const imgBlock = makeSafeImageBlock(attrs);
+      if (imgBlock && imgBlock.type === 'image') {
+        out.push(imgBlock);
+      }
+      return;
+    }
+
+    if (tag === 'iframe') {
+      flushInline();
+      const safeUrl = isSafeExternalHttpsUrl(attrs.src);
+      if (safeUrl) {
+        out.push({
+          type: 'embed',
+          kind: 'iframe',
+          url: safeUrl,
+          label: extractEmbedLabel(safeUrl, attrs.title),
+        });
+      }
+      return;
+    }
+
+    if (tag === 'video') {
+      flushInline();
+      const safeUrl = extractVideoEmbedUrl(node);
+      if (safeUrl) {
+        out.push({
+          type: 'embed',
+          kind: 'video',
+          url: safeUrl,
+          label: extractEmbedLabel(safeUrl, attrs.title),
+        });
+      }
+      return;
+    }
+
+    if (HEADING_TAGS.has(tag)) {
+      flushInline();
+      const level = Number.parseInt(tag.slice(1), 10) as 1 | 2 | 3 | 4 | 5 | 6;
+      const runs = collectInlineRuns(children);
+      if (runs.length > 0) {
+        out.push({ type: 'heading', level, text: runsToPlainText(runs), runs });
+      }
+      return;
+    }
+
+    if (tag === 'pre') {
+      flushInline();
+      const text = collectPlainText(children, true);
+      if (text) {
+        out.push({ type: 'code', text });
+      }
+      return;
+    }
+
+    if (tag === 'blockquote') {
+      flushInline();
+      const runs = collectInlineRuns(children);
+      if (runs.length > 0) {
+        out.push({ type: 'blockquote', text: runsToPlainText(runs), runs });
+      }
+      const visitImages = (list: HtmlNode[]) => {
+        for (const child of list) {
+          if (child.kind === 'element') {
+            if (child.tag === 'img') {
+              const imgBlock = makeSafeImageBlock(child.attrs);
+              if (imgBlock && imgBlock.type === 'image') {
+                out.push(imgBlock);
+              }
+            } else {
+              visitImages(child.children);
+            }
+          }
+        }
+      };
+      visitImages(children);
+      return;
+    }
+
+    if (tag === 'ul' || tag === 'ol') {
+      flushInline();
+      const items = extractRichListItems(node);
+      if (items.length > 0) {
+        out.push({ type: 'list', ordered: tag === 'ol', items });
+      }
+      return;
+    }
+
+    if (tag === 'figure') {
+      flushInline();
+      let caption = '';
+      for (const child of children) {
+        if (child.kind === 'element' && child.tag === 'figcaption') {
+          caption = collectPlainText(child.children);
+        }
+      }
+      let emittedMedia = false;
+      const visitFigure = (list: HtmlNode[]) => {
+        for (const child of list) {
+          if (child.kind === 'element') {
+            if (child.tag === 'figcaption') {
+              continue;
+            }
+            if (child.tag === 'img') {
+              const imgBlock = makeSafeImageBlock(child.attrs, caption);
+              if (imgBlock && imgBlock.type === 'image') {
+                out.push(imgBlock);
+                emittedMedia = true;
+              }
+            } else if (child.tag === 'iframe') {
+              const safeUrl = isSafeExternalHttpsUrl(child.attrs.src);
+              if (safeUrl) {
+                out.push({
+                  type: 'embed',
+                  kind: 'iframe',
+                  url: safeUrl,
+                  label: extractEmbedLabel(safeUrl, caption || child.attrs.title),
+                });
+                emittedMedia = true;
+              }
+            } else if (child.tag === 'video') {
+              const safeUrl = extractVideoEmbedUrl(child);
+              if (safeUrl) {
+                out.push({
+                  type: 'embed',
+                  kind: 'video',
+                  url: safeUrl,
+                  label: extractEmbedLabel(safeUrl, caption || child.attrs.title),
+                });
+                emittedMedia = true;
+              }
+            } else {
+              visitFigure(child.children);
+            }
+          }
+        }
+      };
+      visitFigure(children);
+      if (!emittedMedia && caption) {
+        out.push({ type: 'paragraph', text: caption, runs: [{ text: caption }] });
+      }
+      return;
+    }
+
+    if (tag === 'table') {
+      flushInline();
+      const tableBlock = extractTableBlock(node);
+      if (tableBlock) {
+        out.push(tableBlock);
+      }
+      return;
+    }
+
+    if (tag === 'p' || CONTAINER_TAGS.has(tag)) {
+      flushInline();
+      extractRichBlocksFromNodes(children, out, {});
+      return;
+    }
+
+    // Inline formatting tags: propagate formatting context while still flushing block/img children
+    let nextFormat: InlineFormatContext = format;
+    if (tag === 'strong' || tag === 'b') {
+      nextFormat = { ...format, bold: true };
+    } else if (tag === 'em' || tag === 'i') {
+      nextFormat = { ...format, italic: true };
+    } else if (tag === 'code' || tag === 'kbd' || tag === 'samp') {
+      nextFormat = { ...format, code: true };
+    } else if (tag === 'a') {
+      const safeHref = isSafeExternalHttpsUrl(attrs.href);
+      if (safeHref) {
+        nextFormat = { ...format, href: safeHref };
+      }
+    }
+
+    for (const child of children) {
+      processNode(child, nextFormat);
+    }
+  };
+
+  for (const node of nodes) {
+    processNode(node, activeFormat);
+  }
+  flushInline();
+}
+
 export function parseHtmlBlocks(html: string): RichBlock[] {
   if (!html || !html.trim()) {
     return [];
@@ -816,19 +1319,88 @@ export function parseHtmlBlocks(html: string): RichBlock[] {
       .map((text) => ({ type: 'paragraph' as const, text }));
   }
 
-  const tokens = tokenizeHtml(trimmed);
+  const tokens = tokenizeHtml(trimmed, false);
   const tree = buildHtmlTree(tokens);
   const blocks: RichBlock[] = [];
   extractBlocksFromNodes(tree, blocks);
   return blocks;
 }
 
+export function parseRichHtmlBlocks(html: string): RichRenderBlock[] {
+  if (!html || !html.trim()) {
+    return [];
+  }
+
+  const trimmed = html.trim();
+
+  if (!/<[a-z!/]/i.test(trimmed)) {
+    return trimmed
+      .replace(/\r\n/g, '\n')
+      .split(/\n{2,}/)
+      .map((chunk) => decodeHtmlEntities(chunk).trim())
+      .filter((chunk) => chunk.length > 0)
+      .map((text) => ({ type: 'paragraph' as const, text, runs: [{ text }] }));
+  }
+
+  const tokens = tokenizeHtml(trimmed, true);
+  const tree = buildHtmlTree(tokens);
+  const blocks: RichRenderBlock[] = [];
+  extractRichBlocksFromNodes(tree, blocks);
+  return blocks;
+}
+
+function renderInlineRuns(
+  runs: InlineRun[],
+  className: string,
+  keyPrefix: string,
+  onOpenExternalUrl: (url: string) => void,
+) {
+  if (runs.length === 1 && !runs[0].bold && !runs[0].italic && !runs[0].code && !runs[0].href) {
+    return <text className={className}>{runs[0].text}</text>;
+  }
+
+  return (
+    <text className={className}>
+      {runs.map((run, idx) => {
+        if (!run.bold && !run.italic && !run.code && !run.href) {
+          return run.text;
+        }
+        const runClasses = [
+          run.bold ? 'rich-inline-bold' : '',
+          run.italic ? 'rich-inline-italic' : '',
+          run.code ? 'rich-inline-code' : '',
+          run.href ? 'rich-inline-link' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+
+        return (
+          <text
+            key={`${keyPrefix}-${idx}`}
+            className={runClasses}
+            bindtap={
+              run.href
+                ? () => {
+                    onOpenExternalUrl(run.href!);
+                  }
+                : undefined
+            }
+          >
+            {run.text}
+          </text>
+        );
+      })}
+    </text>
+  );
+}
+
 interface RichImageBlockProps {
   src: string;
   alt?: string;
+  mutedIconColor: string;
 }
 
-function RichImageBlock({ src, alt }: RichImageBlockProps) {
+function RichImageBlock({ src, alt, mutedIconColor }: RichImageBlockProps) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -839,7 +1411,7 @@ function RichImageBlock({ src, alt }: RichImageBlockProps) {
     return (
       <view className="rich-image-wrap">
         <view className="rich-image-fallback">
-          <text className="rich-image-fallback-icon">🖼</text>
+          <NavIcon name="info" size={22} color={mutedIconColor} />
           {!!alt && <text className="rich-image-caption">{alt}</text>}
         </view>
       </view>
@@ -848,12 +1420,15 @@ function RichImageBlock({ src, alt }: RichImageBlockProps) {
 
   return (
     <view className="rich-image-wrap">
-      <image
-        className="rich-image"
-        src={src}
-        mode="aspectFit"
-        binderror={() => setFailed(true)}
-      />
+      <view className="rich-image-frame">
+        <image
+          auto-size
+          className="rich-image"
+          src={src}
+          mode="aspectFit"
+          binderror={() => setFailed(true)}
+        />
+      </view>
       {!!alt && <text className="rich-image-caption">{alt}</text>}
     </view>
   );
@@ -865,7 +1440,29 @@ export interface HtmlRichContentProps {
 }
 
 export function HtmlRichContent({ html, emptyText }: HtmlRichContentProps) {
-  const blocks = parseHtmlBlocks(html);
+  const app = useOptionalApp();
+  const accentIconColor = 'var(--accent-ink)';
+  const mutedIconColor = 'var(--color-05)';
+
+  const handleOpenExternalUrl = (url: string) => {
+    const safeUrl = isSafeExternalHttpsUrl(url);
+    if (!safeUrl) {
+      return;
+    }
+    if (app?.openExternalUrl) {
+      app.openExternalUrl(safeUrl);
+      return;
+    }
+    try {
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
+      }
+    } catch {
+      // Ignore in headless runtimes without window.open
+    }
+  };
+
+  const blocks = parseRichHtmlBlocks(html);
 
   if (blocks.length === 0) {
     if (!emptyText) {
@@ -890,71 +1487,146 @@ export function HtmlRichContent({ html, emptyText }: HtmlRichContentProps) {
                   ? 'rich-heading rich-heading--md'
                   : 'rich-heading rich-heading--sm';
             return (
-              <text key={`h-${index}`} className={headingClass}>
-                {block.text}
-              </text>
+              <view key={`h-${index}`} className="rich-text-block">
+                {renderInlineRuns(block.runs, headingClass, `h-${index}`, handleOpenExternalUrl)}
+              </view>
             );
           }
 
           case 'paragraph':
             return (
-              <text key={`p-${index}`} className="rich-paragraph">
-                {block.text}
-              </text>
+              <view key={`p-${index}`} className="rich-text-block">
+                {renderInlineRuns(block.runs, 'rich-paragraph', `p-${index}`, handleOpenExternalUrl)}
+              </view>
             );
 
           case 'blockquote':
             return (
               <view key={`bq-${index}`} className="rich-blockquote">
-                <text className="rich-blockquote-text">{block.text}</text>
+                {renderInlineRuns(
+                  block.runs,
+                  'rich-blockquote-text',
+                  `bq-${index}`,
+                  handleOpenExternalUrl,
+                )}
               </view>
             );
 
           case 'code':
             return (
               <view key={`code-${index}`} className="rich-code">
-                <text className="rich-code-text">{block.text}</text>
+                <scroll-view className="rich-code-scroll" scroll-orientation="horizontal">
+                  <text className="rich-code-text">{block.text}</text>
+                </scroll-view>
               </view>
             );
 
           case 'list':
             return (
               <view key={`list-${index}`} className="rich-list">
-                {block.items.map((item, itemIdx) => (
+                {block.items.map((itemRuns, itemIdx) => (
                   <view key={`li-${index}-${itemIdx}`} className="rich-list-item">
                     <text className="rich-list-bullet">
                       {block.ordered ? `${itemIdx + 1}.` : '•'}
                     </text>
-                    <text className="rich-list-text">{item}</text>
+                    <view className="rich-list-body">
+                      {renderInlineRuns(
+                        itemRuns,
+                        'rich-list-text',
+                        `li-${index}-${itemIdx}`,
+                        handleOpenExternalUrl,
+                      )}
+                    </view>
                   </view>
                 ))}
               </view>
             );
 
           case 'image':
-            return <RichImageBlock key={`img-${index}`} src={block.src} alt={block.alt} />;
+            return (
+              <RichImageBlock
+                key={`img-${index}`}
+                src={block.src}
+                alt={block.alt}
+                mutedIconColor={mutedIconColor}
+              />
+            );
+
+          case 'embed':
+            return (
+              <view
+                key={`embed-${index}`}
+                className="rich-embed-card"
+                bindtap={() => handleOpenExternalUrl(block.url)}
+              >
+                <view className="rich-embed-icon">
+                  <NavIcon name="external-link" size={18} color={accentIconColor} />
+                </view>
+                <view className="rich-embed-meta">
+                  <text className="rich-embed-label" text-maxline="1">
+                    {block.label}
+                  </text>
+                  <text className="rich-embed-url" text-maxline="1">
+                    {block.url}
+                  </text>
+                </view>
+                <NavIcon name="chevron-right" size={16} color={mutedIconColor} />
+              </view>
+            );
 
           case 'table':
             return (
-              <view key={`tbl-${index}`} className="rich-table">
-                {block.headers.length > 0 && (
-                  <view className="rich-table-row rich-table-row--head">
-                    {block.headers.map((cell, cellIdx) => (
-                      <text key={`th-${index}-${cellIdx}`} className="rich-table-cell rich-table-cell--head">
-                        {cell}
-                      </text>
-                    ))}
+              <view key={`tbl-${index}`} className="rich-table-wrap">
+                <scroll-view className="rich-table-scroll" scroll-orientation="horizontal">
+                  <view className="rich-table">
+                    {block.headers.length > 0 && (
+                      <view
+                        className={
+                          block.rows.length === 0
+                            ? 'rich-table-row rich-table-row--head rich-table-row--last'
+                            : 'rich-table-row rich-table-row--head'
+                        }
+                      >
+                        {block.headers.map((cell, cellIdx) => (
+                          <text
+                            key={`th-${index}-${cellIdx}`}
+                            className={
+                              cellIdx === block.headers.length - 1
+                                ? 'rich-table-cell rich-table-cell--head rich-table-cell--last'
+                                : 'rich-table-cell rich-table-cell--head'
+                            }
+                          >
+                            {cell}
+                          </text>
+                        ))}
+                      </view>
+                    )}
+                    {block.rows.map((row, rowIdx) => {
+                      const isLastRow = rowIdx === block.rows.length - 1;
+                      return (
+                        <view
+                          key={`tr-${index}-${rowIdx}`}
+                          className={
+                            isLastRow ? 'rich-table-row rich-table-row--last' : 'rich-table-row'
+                          }
+                        >
+                          {row.map((cell, cellIdx) => (
+                            <text
+                              key={`td-${index}-${rowIdx}-${cellIdx}`}
+                              className={
+                                cellIdx === row.length - 1
+                                  ? 'rich-table-cell rich-table-cell--last'
+                                  : 'rich-table-cell'
+                              }
+                            >
+                              {cell}
+                            </text>
+                          ))}
+                        </view>
+                      );
+                    })}
                   </view>
-                )}
-                {block.rows.map((row, rowIdx) => (
-                  <view key={`tr-${index}-${rowIdx}`} className="rich-table-row">
-                    {row.map((cell, cellIdx) => (
-                      <text key={`td-${index}-${rowIdx}-${cellIdx}`} className="rich-table-cell">
-                        {cell}
-                      </text>
-                    ))}
-                  </view>
-                ))}
+                </scroll-view>
               </view>
             );
 

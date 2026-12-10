@@ -1,12 +1,50 @@
 import dayjs from 'dayjs';
+import 'dayjs/locale/ja';
+import 'dayjs/locale/vi';
 
 import { resolveMediaUrl } from '../api/client';
+import type { LanguageCode } from '../types/models';
 
 export { resolveMediaUrl };
 
 export type TranslateFn = (key: string, params?: Record<string, string | number>) => string;
 
-export function formatRelativeTime(dateStr: string | undefined, t: TranslateFn): string {
+export function formatPostDate(
+  dateStr?: string,
+  locale: LanguageCode = 'vi',
+  compact = false,
+): string {
+  if (!dateStr) {
+    return '';
+  }
+  const parsed = dayjs(dateStr);
+  if (!parsed.isValid()) {
+    return dateStr;
+  }
+
+  const resolvedLocale: LanguageCode =
+    locale === 'en' || locale === 'ja' || locale === 'vi' ? locale : 'vi';
+
+  if (resolvedLocale === 'vi') {
+    return compact
+      ? parsed.locale('vi').format('DD/MM/YYYY')
+      : parsed.locale('vi').format('D MMMM, YYYY');
+  }
+  if (resolvedLocale === 'ja') {
+    return compact
+      ? parsed.locale('ja').format('YYYY/MM/DD')
+      : parsed.locale('ja').format('YYYY年M月D日');
+  }
+  return compact
+    ? parsed.locale('en').format('D MMM YYYY')
+    : parsed.locale('en').format('MMM D, YYYY');
+}
+
+export function formatRelativeTime(
+  dateStr: string | undefined,
+  t: TranslateFn,
+  locale?: LanguageCode,
+): string {
   if (!dateStr) {
     return '';
   }
@@ -30,6 +68,9 @@ export function formatRelativeTime(dateStr: string | undefined, t: TranslateFn):
   const diffDays = Math.floor(diffHours / 24);
   if (diffDays < 30) {
     return t('comments.daysAgo', { count: diffDays });
+  }
+  if (locale) {
+    return formatPostDate(dateStr, locale, true);
   }
   return parsed.format('D MMM YYYY');
 }

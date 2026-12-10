@@ -1,79 +1,221 @@
-/* Code & Cafe Design Tokens — exact parity with cnc-blog-frontend/src/styles/_variable.scss */
+/* Code & Cafe Luxury Apple Liquid Glass Design Tokens */
 
 .theme-light {
-  --color-01: #1a1a1a;
+  /* Editorial Alabaster Surfaces & Canvas */
+  --color-11: #faf9f6;
+  --canvas-bg: #faf9f6;
+  --surface-card: #ffffff;
+  --surface-elevated: #ffffff;
+  --surface-input: #f3f2ee;
+  --code-bg: #eceae4;
+  --color-11-opacity: rgba(250, 249, 246, 0.92);
+
+  /* WCAG AA/AAA Ink Hierarchy (Light) */
+  --color-01: #11131a;
+  --color-05: #4b5563;
+  --ink-muted: #5b6475;
+  --placeholder-ink: #667085;
+  --color-12: #070a17;
+  --color-13: #eceae4;
+  --color-14: #11131a;
+
+  /* Editorial Brand & Accent Palette (Light) */
   --color-02: #6941c6;
   --color-03: #3538cd;
   --color-04: #c11574;
-  --color-05: #667085;
-  --color-06: #026aa2;
-  --color-07: #c4320a;
-  --color-08: #027a48;
+  --color-06: #025d8e;
+  --color-07: #a85218;
+  --color-08: #026b40;
   --color-09: #c01048;
   --color-10: #363f72;
-  --color-11: #ffffff;
-  --color-12: #090d1f;
-  --color-13: #ecf0f1;
-  --color-14: #121212;
-  --color-11-opacity: rgba(255, 255, 255, 0.92);
-  --border-color-01: rgba(0, 0, 0, 0.34);
 
-  /* Code & Cafe WCAG AA/AAA brand tokens (Light) */
-  --surface-glass: rgba(255, 255, 255, 0.88);
   --brand-code-start: #6941c6;
   --brand-code-end: #3538cd;
-  --brand-cafe-start: #c4320a;
-  --brand-cafe-end: #d97706;
-  --brand-accent-ink: #6941c6;
+  --brand-cafe-start: #a85218;
+  --brand-cafe-end: #c46d22;
+  --brand-accent-ink: #5b34b5;
   --brand-amp: #a85218;
 
-  /* Mobile semantic surfaces */
-  --surface-card: #f8f9fc;
-  --surface-elevated: #ffffff;
-  --surface-input: #f3f4f8;
-  --surface-pill: rgba(105, 65, 198, 0.1);
-  --border-subtle: rgba(26, 26, 26, 0.12);
-  --border-strong: rgba(26, 26, 26, 0.24);
-  --danger-bg: rgba(192, 16, 72, 0.1);
-  --success-bg: rgba(2, 122, 72, 0.1);
-  --code-bg: #eef0f6;
+  /* Semantic Status & Interactive Inks (Light) */
+  --accent-ink: #5b34b5;
+  --success-ink: #026b40;
+  --danger-ink: #b42318;
+  --info-ink: #025d8e;
+  --warning-ink: #8f3e0c;
+
+  /* Semantic Fills & Hairlines (Light) */
+  --border-color-01: rgba(17, 19, 26, 0.34);
+  --border-subtle: rgba(17, 19, 26, 0.10);
+  --border-strong: rgba(17, 19, 26, 0.22);
+  --surface-pill: rgba(91, 52, 181, 0.10);
+  --danger-bg: rgba(180, 35, 24, 0.10);
+  --success-bg: rgba(2, 107, 64, 0.10);
+  --warning-bg: rgba(168, 82, 24, 0.12);
+  --focus-ring: rgba(91, 52, 181, 0.22);
+  --scrim-backdrop: rgba(7, 10, 23, 0.56);
+  --shadow-card: 0 2px 10px rgba(17, 19, 26, 0.05), 0 1px 2px rgba(17, 19, 26, 0.04);
+
+  /* Liquid Glass Functional Layer (Light) */
+  --surface-glass-regular: rgba(252, 251, 248, 0.80);
+  --surface-glass-sheet: rgba(255, 255, 255, 0.88);
+  --surface-glass-toast: rgba(255, 255, 255, 0.88);
+  --surface-glass-pill: rgba(255, 255, 255, 0.72);
+  --surface-glass: var(--surface-glass-regular);
+  --surface-control-tonal: rgba(17, 19, 26, 0.06);
+  --surface-tab-active: rgba(91, 52, 181, 0.12);
+  --glass-specular-border: rgba(255, 255, 255, 0.72);
+  --glass-specular-inset: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --shadow-glass: 0 12px 32px rgba(17, 19, 26, 0.12), 0 2px 8px rgba(17, 19, 26, 0.06);
+  --scroll-edge-top: linear-gradient(to bottom, rgba(250, 249, 246, 0.94) 0%, rgba(250, 249, 246, 0) 100%);
+  --scroll-edge-bottom: linear-gradient(to top, rgba(250, 249, 246, 0.96) 0%, rgba(250, 249, 246, 0) 100%);
+
+  /* Concentric Radius System */
+  --radius-capsule: 999px;
+  --radius-sheet: 28px;
+  --radius-card: 22px;
+  --radius-card-compact: 18px;
+  --radius-media: 12px;
+  --radius-media-compact: 10px;
+  --radius-control: 14px;
+  --radius-control-inner: 10px;
+
+  /* Editorial Typography */
+  --font-editorial: Georgia, 'New York', 'Iowan Old Style', 'Times New Roman', serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, monospace;
+
+  /* Layering Scale */
+  --z-content: 1;
+  --z-chrome: 20;
+  --z-sheet: 100;
+  --z-toast: 150;
 }
 
 .theme-dark {
-  --color-01: #ffffff;
+  /* Deep Obsidian-Midnight Surfaces & Canvas */
+  --color-11: #070a17;
+  --canvas-bg: #070a17;
+  --surface-card: #10152b;
+  --surface-elevated: #161d3a;
+  --surface-input: #141b36;
+  --code-bg: #1a2244;
+  --color-11-opacity: rgba(7, 10, 23, 0.92);
+
+  /* WCAG AA/AAA Ink Hierarchy (Dark) */
+  --color-01: #f5f7fb;
+  --color-05: #c2c8d6;
+  --ink-muted: #9ba4b8;
+  --placeholder-ink: #c0c5d0;
+  --color-12: #f5f7fb;
+  --color-13: #eceae4;
+  --color-14: #070a17;
+
+  /* Editorial Brand & Accent Palette (Dark) */
   --color-02: #6941c6;
   --color-03: #3538cd;
   --color-04: #c11574;
-  --color-05: #c0c5d0;
-  --color-06: #026aa2;
-  --color-07: #c4320a;
-  --color-08: #027a48;
+  --color-06: #025d8e;
+  --color-07: #d9823b;
+  --color-08: #026b40;
   --color-09: #c01048;
   --color-10: #363f72;
-  --color-11: #090d1f;
-  --color-12: #ffffff;
-  --color-13: #ecf0f1;
-  --color-14: #121212;
-  --color-11-opacity: rgba(9, 13, 31, 0.92);
-  --border-color-01: #ffffff;
 
-  /* Code & Cafe WCAG AA/AAA brand tokens (Dark) */
-  --surface-glass: rgba(9, 13, 31, 0.86);
   --brand-code-start: #9e77ed;
   --brand-code-end: #818cf8;
-  --brand-cafe-start: #f59e0b;
-  --brand-cafe-end: #fbbf24;
-  --brand-accent-ink: #a78bfa;
+  --brand-cafe-start: #d9823b;
+  --brand-cafe-end: #e89c5e;
+  --brand-accent-ink: #b692f6;
   --brand-amp: #d9823b;
 
-  /* Mobile semantic surfaces */
-  --surface-card: #111730;
-  --surface-elevated: #172042;
-  --surface-input: #141b36;
-  --surface-pill: rgba(105, 65, 198, 0.24);
-  --border-subtle: rgba(255, 255, 255, 0.14);
-  --border-strong: rgba(255, 255, 255, 0.28);
+  /* Semantic Status & Interactive Inks (Dark) */
+  --accent-ink: #b692f6;
+  --success-ink: #6ce9a6;
+  --danger-ink: #fda4af;
+  --info-ink: #7cd4fd;
+  --warning-ink: #f3b562;
+
+  /* Semantic Fills & Hairlines (Dark) */
+  --border-color-01: #f5f7fb;
+  --border-subtle: rgba(245, 247, 251, 0.12);
+  --border-strong: rgba(245, 247, 251, 0.24);
+  --surface-pill: rgba(182, 146, 246, 0.18);
   --danger-bg: rgba(192, 16, 72, 0.22);
   --success-bg: rgba(2, 122, 72, 0.22);
-  --code-bg: #182040;
+  --warning-bg: rgba(217, 130, 59, 0.20);
+  --focus-ring: rgba(182, 146, 246, 0.28);
+  --scrim-backdrop: rgba(7, 10, 23, 0.56);
+  --shadow-card: 0 4px 16px rgba(0, 0, 0, 0.28);
+
+  /* Liquid Glass Functional Layer (Dark) */
+  --surface-glass-regular: rgba(14, 19, 40, 0.82);
+  --surface-glass-sheet: rgba(18, 24, 50, 0.88);
+  --surface-glass-toast: rgba(18, 24, 50, 0.88);
+  --surface-glass-pill: rgba(26, 34, 68, 0.72);
+  --surface-glass: var(--surface-glass-regular);
+  --surface-control-tonal: rgba(245, 247, 251, 0.10);
+  --surface-tab-active: rgba(182, 146, 246, 0.18);
+  --glass-specular-border: rgba(245, 247, 251, 0.18);
+  --glass-specular-inset: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --shadow-glass: 0 16px 40px rgba(0, 0, 0, 0.52), 0 2px 10px rgba(0, 0, 0, 0.30);
+  --scroll-edge-top: linear-gradient(to bottom, rgba(7, 10, 23, 0.94) 0%, rgba(7, 10, 23, 0) 100%);
+  --scroll-edge-bottom: linear-gradient(to top, rgba(7, 10, 23, 0.96) 0%, rgba(7, 10, 23, 0) 100%);
+
+  /* Concentric Radius System */
+  --radius-capsule: 999px;
+  --radius-sheet: 28px;
+  --radius-card: 22px;
+  --radius-card-compact: 18px;
+  --radius-media: 12px;
+  --radius-media-compact: 10px;
+  --radius-control: 14px;
+  --radius-control-inner: 10px;
+
+  /* Editorial Typography */
+  --font-editorial: Georgia, 'New York', 'Iowan Old Style', 'Times New Roman', serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', 'Segoe UI', Roboto, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, monospace;
+
+  /* Layering Scale */
+  --z-content: 1;
+  --z-chrome: 20;
+  --z-sheet: 100;
+  --z-toast: 150;
+}
+
+/* Class-driven Accessibility Overrides (Lynx web-core safe StyleRule selectors) */
+
+.app-shell.theme-light.a11y-reduce-transparency {
+  --surface-glass-regular: #ffffff;
+  --surface-glass-sheet: #ffffff;
+  --surface-glass-toast: #ffffff;
+  --surface-glass-pill: #f3f1ec;
+  --surface-glass: #ffffff;
+  --surface-control-tonal: #f3f1ec;
+  --surface-tab-active: #f3f1ec;
+  --glass-specular-border: rgba(17, 19, 26, 0.16);
+}
+
+.app-shell.theme-dark.a11y-reduce-transparency {
+  --surface-glass-regular: #10152b;
+  --surface-glass-sheet: #10152b;
+  --surface-glass-toast: #10152b;
+  --surface-glass-pill: #171e38;
+  --surface-glass: #10152b;
+  --surface-control-tonal: #171e38;
+  --surface-tab-active: #171e38;
+  --glass-specular-border: rgba(245, 247, 251, 0.24);
+}
+
+.app-shell.theme-light.a11y-more-contrast {
+  --border-subtle: rgba(17, 19, 26, 0.28);
+  --border-strong: rgba(17, 19, 26, 0.52);
+  --color-05: #2d3442;
+  --ink-muted: #384152;
+}
+
+.app-shell.theme-dark.a11y-more-contrast {
+  --border-subtle: rgba(245, 247, 251, 0.30);
+  --border-strong: rgba(245, 247, 251, 0.52);
+  --color-05: #e2e8f0;
+  --ink-muted: #cbd5e1;
 }

@@ -1,5 +1,8 @@
-import { useEffect, useRef, useState } from '@lynx-js/react';
+import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
 
+import { getLynxRuntime } from '../api/client';
+import { useOptionalApp } from '../store/AppContext';
+import { NavIcon } from './NavIcons';
 import './LynxInput.scss';
 
 export type LynxInputType = 'text' | 'password' | 'email' | 'number' | 'tel' | 'digit';
@@ -16,6 +19,8 @@ export interface LynxInputProps {
   readonly?: boolean;
   maxLength?: number;
   confirmType?: 'send' | 'search' | 'go' | 'done' | 'next';
+  clearable?: boolean;
+  showPasswordToggle?: boolean;
   onConfirm?: (value: string) => void;
   onFocus?: () => void;
   onBlur?: () => void;
@@ -26,21 +31,21 @@ export interface LynxInputProps {
 
 let inputSequence = 0;
 
-function syncNativeInputValue(elementId: string, nextValue: string): void {
-  try {
-    const g = globalThis as unknown as {
-      lynx?: {
-        createSelectorQuery?: () => {
-          select: (selector: string) => {
-            invoke: (args: { method: string; params: Record<string, unknown> }) => {
-              exec: () => void;
-            };
-          };
-        };
+interface SelectorQueryRuntime {
+  createSelectorQuery?: () => {
+    select: (selector: string) => {
+      invoke: (args: { method: string; params: Record<string, unknown> }) => {
+        exec: () => void;
       };
     };
-    if (typeof g.lynx?.createSelectorQuery === 'function') {
-      g.lynx
+  };
+}
+
+function syncNativeInputValue(elementId: string, nextValue: string): void {
+  try {
+    const runtime = getLynxRuntime() as SelectorQueryRuntime | undefined;
+    if (typeof runtime?.createSelectorQuery === 'function') {
+      runtime
         .createSelectorQuery()
         .select(`#${elementId}`)
         .invoke({
@@ -66,6 +71,8 @@ export function LynxInput({
   readonly = false,
   maxLength,
   confirmType = 'done',
+  clearable = false,
+  showPasswordToggle = false,
   onConfirm,
   onFocus,
   onBlur,
@@ -73,13 +80,22 @@ export function LynxInput({
   helperText,
   id,
 }: LynxInputProps) {
+  const app = useOptionalApp();
+  const theme = app?.theme ?? 'dark';
   const [focused, setFocused] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const generatedIdRef = useRef<string>(id || `lynx-input-${++inputSequence}`);
   const lastReportedRef = useRef<string | null>(null);
   const composingRef = useRef<boolean>(false);
   const elementId = id || generatedIdRef.current;
   const effectiveMaxLength = maxLength ?? (multiline ? 20000 : 500);
-  const textareaHeight = Math.max(96, rows * 24 + 24);
+  const textareaHeight = Math.max(64, rows * 22 + 16);
+  const placeholderColor = theme === 'dark' ? '#c0c5d0' : '#667085';
+  const actionIconColor = 'var(--color-05)';
+
+  const canClear = !multiline && clearable && !disabled && !readonly && value.length > 0;
+  const canTogglePassword = !multiline && showPasswordToggle && type === 'password' && !disabled;
+  const hasTrailingAction = canClear || canTogglePassword;
 
   useEffect(() => {
     if (composingRef.current) {
@@ -94,6 +110,7 @@ export function LynxInput({
   const boxClassName = [
     'lynx-input-box',
     multiline ? 'lynx-input-box--multiline' : '',
+    hasTrailingAction ? 'lynx-input-box--with-action' : '',
     focused ? 'lynx-input-box--focused' : '',
     error ? 'lynx-input-box--error' : '',
     disabled ? 'lynx-input-box--disabled' : '',
@@ -126,8 +143,30 @@ export function LynxInput({
     onBlur?.();
   };
 
+  const handleClear = useCallback(() => {
+    composingRef.current = false;
+    lastReportedRef.current = '';
+    syncNativeInputValue(elementId, '');
+    onChange('');
+  }, [elementId, onChange]);
+
+  const handleTogglePassword = useCallback(() => {
+    setPasswordVisible((prev) => !prev);
+  }, []);
+
   const textareaType: 'text' | 'number' | 'digit' | 'tel' | 'email' =
     type === 'password' ? 'text' : type;
+  const effectiveInputType: LynxInputType =
+    type === 'password' && passwordVisible ? 'text' : type;
+
+  const clearLabel = app ? app.t('common.clear') : 'Clear';
+  const passwordToggleLabel = passwordVisible
+    ? app
+      ? app.t('pages.login.hidePassword')
+      : 'Hide password'
+    : app
+      ? app.t('pages.login.showPassword')
+      : 'Show password';
 
   return (
     <view className="lynx-input-field">
@@ -142,7 +181,7 @@ export function LynxInput({
             value={value}
             default-value={value}
             placeholder={placeholder}
-            placeholder-color="var(--color-05)"
+            placeholder-color={placeholderColor}
             type={textareaType}
             maxlength={effectiveMaxLength}
             confirm-type={confirmType}
@@ -160,8 +199,8 @@ export function LynxInput({
             value={value}
             default-value={value}
             placeholder={placeholder}
-            placeholder-color="var(--color-05)"
-            type={type}
+            placeholder-color={placeholderColor}
+            type={effectiveInputType}
             maxlength={effectiveMaxLength}
             confirm-type={confirmType}
             disabled={disabled ? true : undefined}
@@ -171,6 +210,30 @@ export function LynxInput({
             bindfocus={handleFocus}
             bindblur={handleBlur}
           />
+        )}
+
+        {canClear && (
+          <view
+            className="lynx-input-action-btn"
+            accessibility-element={true}
+            accessibility-label={clearLabel}
+            accessibility-traits="button"
+            catchtap={handleClear}
+          >
+            <NavIcon name="close" size={16} color={actionIconColor} />
+          </view>
+        )}
+
+        {canTogglePassword && (
+          <view
+            className="lynx-input-action-btn"
+            accessibility-element={true}
+            accessibility-label={passwordToggleLabel}
+            accessibility-traits="button"
+            catchtap={handleTogglePassword}
+          >
+            <NavIcon name={passwordVisible ? 'eye-off' : 'eye'} size={18} color={actionIconColor} />
+          </view>
         )}
       </view>
 

@@ -2,7 +2,10 @@
   display: flex;
   flex-direction: column;
   width: 100%;
+  min-width: 0;
   gap: 6px;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .lynx-input-label {
@@ -17,11 +20,20 @@
   flex-direction: row;
   align-items: center;
   width: 100%;
-  min-height: 44px;
+  min-width: 0;
+  min-height: 46px;
   padding: 0 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-control, 14px);
   border: 1px solid var(--border-subtle);
   background-color: var(--surface-input);
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.lynx-input-box--with-action {
+  padding-right: 4px;
+  gap: 4px;
 }
 
 .lynx-input-box--multiline {
@@ -30,11 +42,12 @@
 }
 
 .lynx-input-box--focused {
-  border-color: var(--color-02);
+  border-color: var(--accent-ink);
+  box-shadow: 0 0 0 3px var(--focus-ring);
 }
 
 .lynx-input-box--error {
-  border-color: var(--color-09);
+  border-color: var(--danger-ink);
 }
 
 .lynx-input-box--disabled {
@@ -42,37 +55,62 @@
 }
 
 .lynx-input-control {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
   width: 100%;
-  height: 42px;
-  font-size: 15px;
+  height: 44px;
+  font-size: 16px;
   color: var(--color-01);
   background-color: transparent;
-
-  &::placeholder {
-    color: var(--color-05);
-  }
+  border: 0;
+  outline: none;
 }
 
 .lynx-textarea-control {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
   width: 100%;
-  font-size: 14px;
+  font-size: 16px;
   line-height: 22px;
   color: var(--color-01);
   background-color: transparent;
+  border: 0;
+  outline: none;
+}
 
-  &::placeholder {
-    color: var(--color-05);
-  }
+.lynx-input-action-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: var(--radius-control-inner, 10px);
+  flex-shrink: 0;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.lynx-input-action-btn:active {
+  opacity: 0.68;
+  transform: scale(0.95);
 }
 
 .lynx-input-error {
   font-size: 12px;
-  line-height: 16px;
-  color: var(--color-09);
+  line-height: 17px;
+  color: var(--danger-ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .lynx-input-helper {
   font-size: 12px;
-  line-height: 16px;
+  line-height: 17px;
   color: var(--color-05);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }

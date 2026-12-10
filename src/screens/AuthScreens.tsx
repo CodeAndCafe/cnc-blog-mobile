@@ -10,47 +10,101 @@ import {
 } from '../api/client';
 import { BrandLogo } from '../components/BrandLogo';
 import { LynxInput } from '../components/LynxInput';
+import { NavIcon } from '../components/NavIcons';
 import { LOCALE_LABELS, SUPPORTED_LOCALES } from '../i18n';
 import { useApp } from '../store/AppContext';
-import type { LanguageCode } from '../types/models';
+import type { LanguageCode, ThemePreference } from '../types/models';
 import type { TranslateFn } from '../utils/time';
 import './AuthScreens.scss';
 
 interface AvatarPreset {
   id: string;
-  label: string;
+  labelKey: string;
+  fallbackLabel: string;
   url: string;
 }
 
 const AVATAR_PRESETS: readonly AvatarPreset[] = [
   {
     id: 'codeandcafe',
-    label: 'Classic',
+    labelKey: 'pages.register.avatarClassic',
+    fallbackLabel: 'Classic',
     url: 'https://api.dicebear.com/7.x/avataaars/png?seed=codeandcafe&size=256',
   },
   {
     id: 'builder',
-    label: 'Builder',
+    labelKey: 'pages.register.avatarBuilder',
+    fallbackLabel: 'Builder',
     url: 'https://api.dicebear.com/7.x/avataaars/png?seed=codeandcafe-builder&size=256',
   },
   {
     id: 'rust',
-    label: 'Systems',
+    labelKey: 'pages.register.avatarSystems',
+    fallbackLabel: 'Systems',
     url: 'https://api.dicebear.com/7.x/bottts/png?seed=codeandcafe-rust&size=256',
   },
   {
     id: 'editorial',
-    label: 'Editorial',
+    labelKey: 'pages.register.avatarEditorial',
+    fallbackLabel: 'Editorial',
     url: 'https://api.dicebear.com/7.x/lorelei/png?seed=codeandcafe-editorial&size=256',
   },
 ] as const;
 
+export const USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9._-]{0,28}[a-z0-9])$/;
+
+export const RESERVED_USERNAMES: ReadonlySet<string> = new Set([
+  'login',
+  'create-account',
+  'forgot-password',
+  'about',
+  'new-post',
+  'blogs',
+  'cv-studio',
+  'interviews',
+  'messenger',
+  'profile',
+  'settings',
+  'api',
+  'auth',
+  'brand',
+  'icons',
+  'images',
+  'health',
+  'me',
+  '_next',
+  'favicon.ico',
+  'robots.txt',
+  'sitemap.xml',
+  'manifest.webmanifest',
+  'manifest.json',
+  'icon.png',
+  'apple-icon.png',
+  'opengraph-image',
+  'twitter-image',
+  'runtime-env.js',
+]);
+
 const DEFAULT_DOB = '2000-01-01';
 const MIN_PASSWORD_LENGTH = 6;
-const REGISTER_REDIRECT_DELAY_MS = 1800;
 const RAUTHY_RECOVERY_URL = 'https://sso.codeandcafe.com';
+const RAUTHY_ACCOUNT_PORTAL_URL = 'https://sso.codeandcafe.com/auth/v1/account?v=info';
+const WEB_SITE_BASE_URL = 'https://codeandcafe.com';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DOB_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function isValidUsername(value: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  return USERNAME_PATTERN.test(normalized);
+}
+
+export function isReservedUsername(value: string): boolean {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) {
+    return true;
+  }
+  return RESERVED_USERNAMES.has(normalized);
+}
 
 function isValidEmail(value: string): boolean {
   return EMAIL_PATTERN.test(value.trim());
@@ -169,7 +223,10 @@ function LanguagePillBar({ locale, onSelect, label }: LanguagePillBarProps) {
               className={active ? 'auth-pill auth-pill--active' : 'auth-pill'}
               bindtap={() => onSelect(code)}
             >
-              <text className={active ? 'auth-pill-text auth-pill-text--active' : 'auth-pill-text'}>
+              <text
+                className={active ? 'auth-pill-text auth-pill-text--active' : 'auth-pill-text'}
+                text-maxline="1"
+              >
                 {LOCALE_LABELS[code]}
               </text>
             </view>
@@ -181,40 +238,54 @@ function LanguagePillBar({ locale, onSelect, label }: LanguagePillBarProps) {
 }
 
 function PreferencesCard() {
-  const { theme, setTheme, locale, setLocale, t } = useApp();
+  const { theme, themePreference, setThemePreference, locale, setLocale, t } = useApp();
+  const activeIconColor = 'var(--accent-ink)';
+  const mutedIconColor = 'var(--color-05)';
+
+  const themeOptions: Array<{
+    pref: ThemePreference;
+    icon: 'monitor' | 'sun' | 'moon';
+    label: string;
+  }> = [
+    { pref: 'system', icon: 'monitor', label: t('pages.profile.themeSystem') },
+    { pref: 'light', icon: 'sun', label: t('pages.profile.themeLight') },
+    { pref: 'dark', icon: 'moon', label: t('pages.profile.themeDark') },
+  ];
+
+  const activeThemeLabel =
+    themePreference === 'system'
+      ? t('pages.profile.themeSystem')
+      : theme === 'dark'
+        ? t('common.darkMode')
+        : t('common.lightMode');
 
   return (
     <view className="card-surface auth-card">
       <view className="auth-pref-block">
-        <text className="auth-pref-label">
-          {theme === 'dark' ? t('common.darkMode') : t('common.lightMode')}
-        </text>
+        <text className="auth-pref-label">{activeThemeLabel}</text>
         <view className="auth-pill-row">
-          <view
-            className={theme === 'dark' ? 'auth-pill auth-pill--active' : 'auth-pill'}
-            bindtap={() => setTheme('dark')}
-          >
-            <text
-              className={
-                theme === 'dark' ? 'auth-pill-text auth-pill-text--active' : 'auth-pill-text'
-              }
-            >
-              {`☾ ${t('common.darkMode')}`}
-            </text>
-          </view>
-
-          <view
-            className={theme === 'light' ? 'auth-pill auth-pill--active' : 'auth-pill'}
-            bindtap={() => setTheme('light')}
-          >
-            <text
-              className={
-                theme === 'light' ? 'auth-pill-text auth-pill-text--active' : 'auth-pill-text'
-              }
-            >
-              {`☀ ${t('common.lightMode')}`}
-            </text>
-          </view>
+          {themeOptions.map((opt) => {
+            const active = themePreference === opt.pref;
+            return (
+              <view
+                key={opt.pref}
+                className={active ? 'auth-pill auth-pill--active' : 'auth-pill'}
+                bindtap={() => setThemePreference(opt.pref)}
+              >
+                <NavIcon
+                  name={opt.icon}
+                  size={14}
+                  color={active ? activeIconColor : mutedIconColor}
+                />
+                <text
+                  className={active ? 'auth-pill-text auth-pill-text--active' : 'auth-pill-text'}
+                  text-maxline="1"
+                >
+                  {opt.label}
+                </text>
+              </view>
+            );
+          })}
         </view>
       </view>
 
@@ -230,7 +301,11 @@ function PreferencesCard() {
 }
 
 export function LoginScreen() {
-  const { t, auth, navigateAuth, navigateReplace, openAbout } = useApp();
+  const { t, auth, navigateAuth, navigateReplace, openAbout, openExternalUrl } = useApp();
+
+  const accentIconColor = 'var(--accent-ink)';
+  const primaryIconColor = 'var(--color-01)';
+  const mutedIconColor = 'var(--color-05)';
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -239,6 +314,7 @@ export function LoginScreen() {
   const [errorBanner, setErrorBanner] = useState('');
   const [ssoInfoBanner, setSsoInfoBanner] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [ssoLoading, setSsoLoading] = useState(false);
 
   const handleUsernameChange = useCallback(
     (val: string) => {
@@ -315,6 +391,10 @@ export function LoginScreen() {
   }, [submitting, username, password, t, auth, navigateReplace]);
 
   const handleRauthySso = useCallback(async () => {
+    if (ssoLoading) {
+      return;
+    }
+    setSsoLoading(true);
     setErrorBanner('');
     setSsoInfoBanner('');
     try {
@@ -325,15 +405,21 @@ export function LoginScreen() {
       }
     } catch (err) {
       setErrorBanner(localizeAuthError(err, t, 'pages.login.sso_error', 'login'));
+    } finally {
+      setSsoLoading(false);
     }
-  }, [auth, t]);
+  }, [ssoLoading, auth, t]);
+
+  const handleOpenAccountPortal = useCallback(() => {
+    openExternalUrl(RAUTHY_ACCOUNT_PORTAL_URL);
+  }, [openExternalUrl]);
 
   return (
     <scroll-view className="screen-scroll" scroll-orientation="vertical">
       <view className="screen-container auth-screen auth-screen--centered">
         <view className="card-surface auth-card">
           <view className="auth-brand-header">
-            <BrandLogo variant="auth" />
+            <BrandLogo variant="auth" showTagline />
             <text className="auth-card-title">{t('pages.login.title')}</text>
             <text className="auth-card-subtitle">{t('pages.login.subtitle')}</text>
           </view>
@@ -345,9 +431,11 @@ export function LoginScreen() {
               </text>
               <view
                 className="auth-session-dismiss"
+                accessibility-element
+                accessibility-label={t('common.cancel')}
                 bindtap={() => auth.dismissSessionExpired()}
               >
-                <text className="auth-session-dismiss-text">×</text>
+                <NavIcon name="close" size={16} color={primaryIconColor} />
               </view>
             </view>
           )}
@@ -379,6 +467,7 @@ export function LoginScreen() {
               label={t('pages.login.password')}
               placeholder={t('pages.login.password')}
               type="password"
+              showPasswordToggle
               value={password}
               onChange={handlePasswordChange}
               error={passwordError}
@@ -413,16 +502,31 @@ export function LoginScreen() {
             <view className="auth-divider-line" />
           </view>
 
-          <view
-            className="btn-outline auth-sso-btn"
-            bindtap={() => {
-              void handleRauthySso();
-            }}
-          >
-            <view className="auth-sso-badge">
-              <text className="auth-sso-badge-text">ID</text>
+          <view className="auth-sso-stack">
+            <view
+              className={
+                ssoLoading
+                  ? 'btn-outline auth-sso-btn btn-primary--disabled'
+                  : 'btn-outline auth-sso-btn'
+              }
+              bindtap={() => {
+                void handleRauthySso();
+              }}
+            >
+              <view className="auth-sso-badge">
+                <text className="auth-sso-badge-text">ID</text>
+              </view>
+              <text className="btn-outline-text">
+                {ssoLoading ? t('pages.login.ssoRedirecting') : t('pages.login.sso_login')}
+              </text>
             </view>
-            <text className="btn-outline-text">{t('pages.login.sso_login')}</text>
+
+            <view className="auth-portal-row">
+              <view className="auth-text-link-hit auth-portal-link" bindtap={handleOpenAccountPortal}>
+                <text className="auth-portal-link-text">{t('pages.login.accountPortal')}</text>
+                <NavIcon name="external-link" size={14} color={mutedIconColor} />
+              </view>
+            </view>
           </view>
 
           <view className="auth-footer-row">
@@ -440,13 +544,13 @@ export function LoginScreen() {
         <view className="card-surface auth-card profile-about-card" bindtap={openAbout}>
           <view className="profile-about-row">
             <view className="profile-about-icon">
-              <text className="profile-about-icon-text">ⓘ</text>
+              <NavIcon name="info" size={18} color={accentIconColor} />
             </view>
             <view className="profile-about-meta">
               <text className="profile-about-title">{t('pages.profile.systemAbout')}</text>
               <text className="profile-about-desc">{t('pages.profile.systemAboutDesc')}</text>
             </view>
-            <text className="profile-about-chevron">→</text>
+            <NavIcon name="chevron-right" size={18} color={accentIconColor} />
           </view>
         </view>
       </view>
@@ -482,16 +586,6 @@ export function CreateAccountScreen() {
   const [successBanner, setSuccessBanner] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [registered, setRegistered] = useState(false);
-
-  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (redirectTimerRef.current !== null) {
-        clearTimeout(redirectTimerRef.current);
-      }
-    };
-  }, []);
 
   const clearFieldError = useCallback((field: keyof RegisterFieldErrors) => {
     setFieldErrors((prev) => {
@@ -530,6 +624,10 @@ export function CreateAccountScreen() {
 
     if (!trimmedUsername) {
       nextErrors.username = requiredMsg;
+    } else if (!isValidUsername(trimmedUsername)) {
+      nextErrors.username = t('pages.register.usernameInvalid');
+    } else if (isReservedUsername(trimmedUsername)) {
+      nextErrors.username = t('pages.register.usernameReserved');
     }
     if (!trimmedFullName) {
       nextErrors.fullName = requiredMsg;
@@ -563,17 +661,19 @@ export function CreateAccountScreen() {
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
       const firstSpecificError =
-        nextErrors.password === t('pages.register.validation_password_length')
-          ? nextErrors.password
-          : nextErrors.confirmPassword === t('pages.register.validation_password_match')
-            ? nextErrors.confirmPassword
-            : nextErrors.dateOfBirth === t('pages.register.validation_dob')
-              ? nextErrors.dateOfBirth
-              : nextErrors.email === t('pages.register.validation_email')
-                ? nextErrors.email
-                : nextErrors.avatarImageUrl === t('pages.register.validation_avatar_url')
-                  ? nextErrors.avatarImageUrl
-                  : requiredMsg;
+        nextErrors.username && nextErrors.username !== requiredMsg
+          ? nextErrors.username
+          : nextErrors.password === t('pages.register.validation_password_length')
+            ? nextErrors.password
+            : nextErrors.confirmPassword === t('pages.register.validation_password_match')
+              ? nextErrors.confirmPassword
+              : nextErrors.dateOfBirth === t('pages.register.validation_dob')
+                ? nextErrors.dateOfBirth
+                : nextErrors.email === t('pages.register.validation_email')
+                  ? nextErrors.email
+                  : nextErrors.avatarImageUrl === t('pages.register.validation_avatar_url')
+                    ? nextErrors.avatarImageUrl
+                    : requiredMsg;
       setErrorBanner(firstSpecificError);
       return;
     }
@@ -596,12 +696,6 @@ export function CreateAccountScreen() {
 
       setRegistered(true);
       setSuccessBanner(t('pages.register.success_message'));
-      if (redirectTimerRef.current !== null) {
-        clearTimeout(redirectTimerRef.current);
-      }
-      redirectTimerRef.current = setTimeout(() => {
-        navigateReplace('login');
-      }, REGISTER_REDIRECT_DELAY_MS);
     } catch (err) {
       setErrorBanner(localizeAuthError(err, t, 'pages.register.failed_message', 'register'));
     } finally {
@@ -618,11 +712,15 @@ export function CreateAccountScreen() {
     password,
     confirmPassword,
     t,
-    navigateReplace,
   ]);
 
   const resolvedPreviewUrl = resolveMediaUrl(avatarImageUrl);
   const showAvatarImage = resolvedPreviewUrl.length > 0 && !avatarLoadError;
+  const normalizedUsername = username.trim().toLowerCase();
+  const usernamePreviewHelper =
+    normalizedUsername && isValidUsername(normalizedUsername) && !isReservedUsername(normalizedUsername)
+      ? t('pages.register.cvPreviewHint', { username: normalizedUsername })
+      : undefined;
 
   return (
     <scroll-view className="screen-scroll" scroll-orientation="vertical">
@@ -641,10 +739,15 @@ export function CreateAccountScreen() {
           )}
 
           {!!successBanner && (
-            <view className="status-banner status-banner--success">
+            <view className="status-banner status-banner--success auth-success-stack">
               <text className="status-banner-text status-banner-text--success">
                 {successBanner}
               </text>
+              {registered && (
+                <view className="btn-primary" bindtap={() => navigateReplace('login')}>
+                  <text className="btn-primary-text">{t('pages.register.signInNow')}</text>
+                </view>
+              )}
             </view>
           )}
 
@@ -670,6 +773,9 @@ export function CreateAccountScreen() {
               {AVATAR_PRESETS.map((preset) => {
                 const selected = avatarImageUrl.trim() === preset.url;
                 const presetSrc = resolveMediaUrl(preset.url);
+                const translatedLabel = t(preset.labelKey);
+                const presetLabel =
+                  translatedLabel === preset.labelKey ? preset.fallbackLabel : translatedLabel;
                 return (
                   <view
                     key={preset.id}
@@ -692,7 +798,7 @@ export function CreateAccountScreen() {
                     ) : (
                       <view className="auth-avatar-preset-img auth-avatar-preset-fallback">
                         <text className="auth-avatar-preset-fallback-text">
-                          {preset.label.slice(0, 2).toUpperCase()}
+                          {presetLabel.slice(0, 2).toUpperCase()}
                         </text>
                       </view>
                     )}
@@ -702,8 +808,9 @@ export function CreateAccountScreen() {
                           ? 'auth-avatar-preset-label auth-avatar-preset-label--active'
                           : 'auth-avatar-preset-label'
                       }
+                      text-maxline="1"
                     >
-                      {preset.label}
+                      {presetLabel}
                     </text>
                   </view>
                 );
@@ -718,7 +825,7 @@ export function CreateAccountScreen() {
               value={avatarImageUrl}
               onChange={handleAvatarUrlChange}
               error={fieldErrors.avatarImageUrl}
-              disabled={submitting}
+              disabled={submitting || registered}
               confirmType="next"
             />
 
@@ -731,7 +838,8 @@ export function CreateAccountScreen() {
                 clearFieldError('username');
               }}
               error={fieldErrors.username}
-              disabled={submitting}
+              helperText={usernamePreviewHelper}
+              disabled={submitting || registered}
               confirmType="next"
             />
 
@@ -744,7 +852,7 @@ export function CreateAccountScreen() {
                 clearFieldError('fullName');
               }}
               error={fieldErrors.fullName}
-              disabled={submitting}
+              disabled={submitting || registered}
               confirmType="next"
             />
 
@@ -758,7 +866,7 @@ export function CreateAccountScreen() {
                 clearFieldError('email');
               }}
               error={fieldErrors.email}
-              disabled={submitting}
+              disabled={submitting || registered}
               confirmType="next"
             />
 
@@ -771,7 +879,7 @@ export function CreateAccountScreen() {
                 clearFieldError('dateOfBirth');
               }}
               error={fieldErrors.dateOfBirth}
-              disabled={submitting}
+              disabled={submitting || registered}
               confirmType="next"
             />
 
@@ -779,6 +887,7 @@ export function CreateAccountScreen() {
               label={t('pages.register.password')}
               placeholder={t('pages.register.password')}
               type="password"
+              showPasswordToggle
               value={password}
               onChange={(val) => {
                 setPassword(val);
@@ -786,7 +895,7 @@ export function CreateAccountScreen() {
                 clearFieldError('confirmPassword');
               }}
               error={fieldErrors.password}
-              disabled={submitting}
+              disabled={submitting || registered}
               confirmType="next"
             />
 
@@ -794,31 +903,32 @@ export function CreateAccountScreen() {
               label={t('pages.register.confirmPassword')}
               placeholder={t('pages.register.confirmPassword')}
               type="password"
+              showPasswordToggle
               value={confirmPassword}
               onChange={(val) => {
                 setConfirmPassword(val);
                 clearFieldError('confirmPassword');
               }}
               error={fieldErrors.confirmPassword}
-              disabled={submitting}
+              disabled={submitting || registered}
               confirmType="done"
               onConfirm={() => {
                 void handleRegister();
               }}
             />
 
-            <view
-              className={
-                submitting || registered ? 'btn-primary btn-primary--disabled' : 'btn-primary'
-              }
-              bindtap={() => {
-                void handleRegister();
-              }}
-            >
-              <text className="btn-primary-text">
-                {submitting ? t('pages.register.submitting') : t('pages.register.submitBtn')}
-              </text>
-            </view>
+            {!registered && (
+              <view
+                className={submitting ? 'btn-primary btn-primary--disabled' : 'btn-primary'}
+                bindtap={() => {
+                  void handleRegister();
+                }}
+              >
+                <text className="btn-primary-text">
+                  {submitting ? t('pages.register.submitting') : t('pages.register.submitBtn')}
+                </text>
+              </view>
+            )}
           </view>
 
           <view className="auth-footer-row">
@@ -836,7 +946,7 @@ export function CreateAccountScreen() {
 }
 
 export function ForgotPasswordScreen() {
-  const { t, auth, navigateReplace } = useApp();
+  const { t, auth, navigateReplace, openExternalUrl } = useApp();
   const [ssoNotice, setSsoNotice] = useState('');
 
   const handleOpenSsoPortal = useCallback(async () => {
@@ -844,13 +954,16 @@ export function ForgotPasswordScreen() {
     try {
       const result = await auth.openRauthySso();
       if (!result.launched) {
-        const suffix = result.fallbackUrl ? `: ${result.fallbackUrl}` : `: ${RAUTHY_RECOVERY_URL}`;
-        setSsoNotice(`${t('pages.login.sso_unavailable')}${suffix}`);
+        const opened = openExternalUrl(RAUTHY_RECOVERY_URL);
+        if (!opened) {
+          const suffix = result.fallbackUrl ? `: ${result.fallbackUrl}` : `: ${RAUTHY_RECOVERY_URL}`;
+          setSsoNotice(`${t('pages.login.sso_unavailable')}${suffix}`);
+        }
       }
     } catch {
       setSsoNotice(`${t('pages.login.sso_unavailable')}: ${RAUTHY_RECOVERY_URL}`);
     }
-  }, [auth, t]);
+  }, [auth, openExternalUrl, t]);
 
   return (
     <scroll-view className="screen-scroll" scroll-orientation="vertical">
@@ -868,7 +981,10 @@ export function ForgotPasswordScreen() {
             </text>
           </view>
 
-          <view className="auth-recovery-url-box">
+          <view
+            className="auth-recovery-url-box"
+            bindtap={() => openExternalUrl(RAUTHY_RECOVERY_URL)}
+          >
             <text className="auth-recovery-url-label">
               {t('pages.forgotPassword.recoveryUrlLabel')}
             </text>
@@ -902,7 +1018,10 @@ export function ForgotPasswordScreen() {
 }
 
 export function ProfileScreen() {
-  const { t, auth, navigateAuth, navigateReplace, openAbout } = useApp();
+  const { t, auth, navigateAuth, navigateReplace, openAbout, openExternalUrl } = useApp();
+
+  const accentIconColor = 'var(--accent-ink)';
+  const mutedIconColor = 'var(--color-05)';
 
   const [refreshing, setRefreshing] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -978,13 +1097,15 @@ export function ProfileScreen() {
     }
   }, [loggingOut, auth, navigateReplace]);
 
+  const cleanUsername = auth.user?.username?.trim() || '';
+  const hasPublicCv = Boolean(cleanUsername && !isReservedUsername(cleanUsername));
   const displayName =
     auth.user?.fullName?.trim() ||
-    auth.user?.username?.trim() ||
+    cleanUsername ||
     (auth.userId !== null ? auth.userId : t('common.anonymous'));
-  const usernameHandle = auth.user?.username?.trim() ? `@${auth.user.username.trim()}` : '';
-  const emailValue = auth.user?.email?.trim() || '—';
-  const userIdValue = auth.user?.id || auth.userId || '—';
+  const usernameHandle = cleanUsername ? `@${cleanUsername}` : '';
+  const emailValue = auth.user?.email?.trim() || '-';
+  const userIdValue = auth.user?.id || auth.userId || '-';
 
   return (
     <scroll-view className="screen-scroll" scroll-orientation="vertical">
@@ -1036,10 +1157,6 @@ export function ProfileScreen() {
                 <text className="profile-email" text-maxline="1">
                   {emailValue}
                 </text>
-                <view className="profile-session-badge">
-                  <view className="profile-session-dot" />
-                  <text className="profile-session-text">{t('pages.profile.sessionActive')}</text>
-                </view>
               </view>
 
               <view
@@ -1048,11 +1165,23 @@ export function ProfileScreen() {
                     ? 'profile-refresh-btn profile-refresh-btn--loading'
                     : 'profile-refresh-btn'
                 }
+                accessibility-element
+                accessibility-label={t('pages.posts.refresh')}
                 bindtap={() => {
                   void handleRefreshProfile();
                 }}
               >
-                <text className="profile-refresh-icon">↻</text>
+                <NavIcon name="refresh" size={18} color={accentIconColor} />
+              </view>
+            </view>
+
+            {/* Full-width session status row placed below profile-hero so it never warps */}
+            <view className="profile-session-row">
+              <view className="profile-session-badge">
+                <view className="profile-session-dot" />
+                <text className="profile-session-text" text-maxline="1">
+                  {t('pages.profile.sessionActiveShort')}
+                </text>
               </view>
             </view>
 
@@ -1073,16 +1202,83 @@ export function ProfileScreen() {
 
         <PreferencesCard />
 
+        {/* Code & Cafe Web Ecosystem quick links when signed in */}
+        {auth.isLoggedIn && (
+          <view className="card-surface auth-card profile-ecosystem-card">
+            <text className="auth-pref-label">{t('pages.profile.webEcosystemTitle')}</text>
+
+            <view className="profile-ecosystem-list">
+              {hasPublicCv && (
+                <view
+                  className="profile-ecosystem-row"
+                  bindtap={() =>
+                    openExternalUrl(`${WEB_SITE_BASE_URL}/${encodeURIComponent(cleanUsername)}`)
+                  }
+                >
+                  <view className="profile-ecosystem-icon">
+                    <NavIcon name="account" size={18} color={accentIconColor} />
+                  </view>
+                  <view className="profile-about-meta">
+                    <text className="profile-about-title" text-maxline="1">
+                      {t('pages.profile.openMyCv')}
+                    </text>
+                    <text className="profile-about-desc" text-maxline="1">
+                      {`codeandcafe.com/${cleanUsername}`}
+                    </text>
+                  </view>
+                  <NavIcon name="external-link" size={16} color={mutedIconColor} />
+                </view>
+              )}
+
+              <view
+                className="profile-ecosystem-row"
+                bindtap={() => openExternalUrl(`${WEB_SITE_BASE_URL}/cv-studio`)}
+              >
+                <view className="profile-ecosystem-icon">
+                  <NavIcon name="edit" size={18} color={accentIconColor} />
+                </view>
+                <view className="profile-about-meta">
+                  <text className="profile-about-title" text-maxline="1">
+                    {t('pages.profile.openCvStudio')}
+                  </text>
+                  <text className="profile-about-desc" text-maxline="1">
+                    codeandcafe.com/cv-studio
+                  </text>
+                </view>
+                <NavIcon name="external-link" size={16} color={mutedIconColor} />
+              </view>
+
+              <view
+                className="profile-ecosystem-row"
+                bindtap={() => openExternalUrl(`${WEB_SITE_BASE_URL}/interviews`)}
+              >
+                <view className="profile-ecosystem-icon">
+                  <NavIcon name="globe" size={18} color={accentIconColor} />
+                </view>
+                <view className="profile-about-meta">
+                  <text className="profile-about-title" text-maxline="1">
+                    {t('pages.profile.openInterviews')}
+                  </text>
+                  <text className="profile-about-desc" text-maxline="1">
+                    codeandcafe.com/interviews
+                  </text>
+                </view>
+                <NavIcon name="external-link" size={16} color={mutedIconColor} />
+              </view>
+            </view>
+          </view>
+        )}
+
         <view className="card-surface auth-card profile-about-card" bindtap={openAbout}>
           <view className="profile-about-row">
             <view className="profile-about-icon">
-              <text className="profile-about-icon-text">ⓘ</text>
+              <NavIcon name="info" size={18} color={accentIconColor} />
             </view>
             <view className="profile-about-meta">
               <text className="profile-about-title">{t('pages.profile.systemAbout')}</text>
               <text className="profile-about-desc">{t('pages.profile.systemAboutDesc')}</text>
             </view>
-            <text className="profile-about-chevron">→</text>
+            <NavIcon name="chevron-right" size={18} color={accentIconColor} />
           </view>
         </view>
 

@@ -8,6 +8,7 @@ import { App } from '../App';
 import { BottomTabBar } from '../components/BottomTabBar';
 import { ForwardPostSheet } from '../components/ForwardPostSheet';
 import { HeaderBar } from '../components/HeaderBar';
+import { NotificationsSheet } from '../components/NotificationsSheet';
 import { LoginScreen, ProfileScreen } from '../screens/AuthScreens';
 import { ChatScreen } from '../screens/ChatScreen';
 import { HomeScreen } from '../screens/HomeScreen';
@@ -76,7 +77,7 @@ describe('CNC Blog Mobile Screens', () => {
     vi.restoreAllMocks();
   });
 
-  it('HomeScreen makes only one /api/posts call, renders each post once without THE BLOG bloat, filters by category, and navigates on post tap', async () => {
+  it('HomeScreen makes only one /api/posts call, renders THE BLOG masthead when not searching, filters by category, and navigates on post tap', async () => {
     let postsFetchCount = 0;
 
     globalThis.fetch = vi.fn().mockImplementation((url: string) => {
@@ -108,30 +109,41 @@ describe('CNC Blog Mobile Screens', () => {
       return <HomeScreen />;
     }
 
-    const { getByText, getAllByText, queryByText } = render(
-      <AppProvider initialRoute={{ name: 'home' }}>
+    const { container, getByText, getAllByText, queryByText } = render(
+      <AppProvider initialLocale="en" initialRoute={{ name: 'home' }}>
         <HomeHarness />
       </AppProvider>,
     );
 
-    expect(queryByText('THE BLOG')).toBeNull();
+    // Web-parity THE BLOG editorial masthead renders when not searching
+    expect(getByText('THE BLOG')).toBeTruthy();
 
     await waitFor(() => {
       expect(getAllByText('Rust Axum Backend Guide').length).toBe(1);
       expect(getAllByText('Lynx Mobile UI Architecture').length).toBe(1);
     });
 
-    // Only ONE paginated /api/posts call on mount and zero duplicated sections/cards
+    // Only ONE paginated /api/posts call on mount and clean section framing without card duplication
     expect(postsFetchCount).toBe(1);
-    expect(getByText('Latest articles')).toBeTruthy();
+    expect(getByText('Recent blog posts')).toBeTruthy();
+    expect(getByText('All blog posts')).toBeTruthy();
     expect(getAllByText('2 posts').length).toBe(1);
-    expect(queryByText('Recent blog posts')).toBeNull();
-    expect(queryByText('All blog posts')).toBeNull();
     // Pagination bar hidden when totalPage === 1
     expect(queryByText('Page 1 of 1')).toBeNull();
     // Action pills shown ONLY on the featured hero card, not duplicated on compact cards
     expect(getAllByText('Forward Group').length).toBe(1);
     expect(getAllByText('DM Author').length).toBe(1);
+
+    // Typing a search query collapses THE BLOG masthead to maximize search results space
+    const searchInput = findInputByPlaceholder(container, 'Search articles...');
+    triggerLynxInput(searchInput, 'Rust');
+    await waitFor(() => {
+      expect(queryByText('THE BLOG')).toBeNull();
+    });
+    triggerLynxInput(searchInput, '');
+    await waitFor(() => {
+      expect(getByText('THE BLOG')).toBeTruthy();
+    });
 
     // Filter by tapping the "Rust" category chip in the horizontal category strip
     const rustPills = getAllByText('Rust');
@@ -187,6 +199,7 @@ describe('CNC Blog Mobile Screens', () => {
 
     const { container, getAllByText, getByText, queryByText } = render(
       <AppProvider
+        initialLocale="en"
         initialRoute={{ name: 'post-detail', slugOrTitle: 'rust-axum-backend-guide' }}
       >
         <view>
@@ -196,8 +209,10 @@ describe('CNC Blog Mobile Screens', () => {
       </AppProvider>,
     );
 
-    // HeaderBar provides native ← Back + Article title without duplicate EN / ☀ / 💬 buttons
-    expect(getByText('← Back')).toBeTruthy();
+    // HeaderBar provides native icon Back button + Article title without duplicate EN / ☀ / 💬 buttons
+    const backBtn = container.querySelector('.header-back-btn');
+    expect(backBtn).not.toBeNull();
+    expect(backBtn?.getAttribute('accessibility-label')).toBe('Back');
     expect(getByText('Article')).toBeTruthy();
     expect(queryByText('Back to all posts')).toBeNull();
     expect(queryByText('EN')).toBeNull();
@@ -267,7 +282,7 @@ describe('CNC Blog Mobile Screens', () => {
     }
 
     const { container, getByText, queryByText } = render(
-      <AppProvider initialRoute={{ name: 'login' }}>
+      <AppProvider initialLocale="en" initialRoute={{ name: 'login' }}>
         <AuthHarness />
       </AppProvider>,
     );
@@ -286,6 +301,10 @@ describe('CNC Blog Mobile Screens', () => {
       expect(getByText('hieu@cnc.dev')).toBeTruthy();
       expect(getByText(MOCK_USER_UUID)).toBeTruthy();
       expect(getByText('About & System Status')).toBeTruthy();
+      expect(getByText('Code & Cafe Web Ecosystem')).toBeTruthy();
+      expect(getByText('My Public CV')).toBeTruthy();
+      expect(getByText('CV Studio')).toBeTruthy();
+      expect(getByText('Interviews Hub')).toBeTruthy();
     });
 
     // Redundant nav buttons removed from ProfileScreen
@@ -293,10 +312,10 @@ describe('CNC Blog Mobile Screens', () => {
     expect(queryByText('Browse Blog')).toBeNull();
   });
 
-  it('NewPostScreen shows sign-in gate when logged out and publishes with Bearer token when logged in', async () => {
+  it('NewPostScreen shows sign-in gate, requires 2-step confirmation to clear non-empty draft, and publishes with Bearer token', async () => {
     // 1. Logged out -> auth required gate
     const loggedOutView = render(
-      <AppProvider initialRoute={{ name: 'write' }}>
+      <AppProvider initialLocale="en" initialRoute={{ name: 'write' }}>
         <NewPostScreen />
       </AppProvider>,
     );
@@ -304,7 +323,7 @@ describe('CNC Blog Mobile Screens', () => {
     expect(loggedOutView.getByText('Sign in required')).toBeTruthy();
     expect(loggedOutView.getByText('Go to Sign In')).toBeTruthy();
 
-    // 2. Logged in -> compose and publish via POST /api/posts
+    // 2. Logged in -> verify 2-step draft wipe protection, then compose and publish via POST /api/posts
     let capturedAuthHeader = '';
     let capturedPayload: Record<string, unknown> | null = null;
     let navigatedRoute: ScreenRoute = { name: 'write' };
@@ -353,8 +372,8 @@ describe('CNC Blog Mobile Screens', () => {
       return <NewPostScreen />;
     }
 
-    const { container, getByText } = render(
-      <AppProvider initialRoute={{ name: 'write' }}>
+    const { container, getByText, queryByText } = render(
+      <AppProvider initialLocale="en" initialRoute={{ name: 'write' }}>
         <SignedInComposerHarness />
       </AppProvider>,
     );
@@ -363,10 +382,31 @@ describe('CNC Blog Mobile Screens', () => {
       expect(getByText('Write New Post')).toBeTruthy();
     });
 
-    triggerLynxInput(
-      findInputByPlaceholder(container, 'Enter a compelling title...'),
-      'Publishing from Lynx',
-    );
+    // Empty draft: tapping Clear Draft does NOT enter confirm state
+    fireEvent.tap(getByText('Clear Draft'));
+    expect(queryByText('Confirm clear?')).toBeNull();
+
+    // Non-empty draft: first tap asks confirmation without wiping
+    const titleInput = findInputByPlaceholder(container, 'Enter a post title...');
+    triggerLynxInput(titleInput, 'Unsaved draft title');
+    fireEvent.tap(getByText('Clear Draft'));
+    expect(getByText('Confirm clear?')).toBeTruthy();
+    expect(titleInput.getAttribute('value')).toBe('Unsaved draft title');
+
+    // Cancel keeps draft intact
+    fireEvent.tap(getByText('Cancel'));
+    expect(queryByText('Confirm clear?')).toBeNull();
+    expect(titleInput.getAttribute('value')).toBe('Unsaved draft title');
+
+    // Second confirmation actually clears the draft
+    fireEvent.tap(getByText('Clear Draft'));
+    fireEvent.tap(getByText('Confirm clear?'));
+    await waitFor(() => {
+      expect(titleInput.getAttribute('value')).toBe('');
+      expect(queryByText('Confirm clear?')).toBeNull();
+    });
+
+    triggerLynxInput(titleInput, 'Publishing from Lynx');
     triggerLynxInput(
       findInputByPlaceholder(container, 'Summarize what readers will learn...'),
       'End-to-end composer test',
@@ -382,7 +422,7 @@ describe('CNC Blog Mobile Screens', () => {
     fireEvent.tap(getByText('Add'));
 
     triggerLynxInput(
-      findInputByPlaceholder(container, '<p>Write your article here...</p>'),
+      findInputByPlaceholder(container, 'Write your article here...'),
       'Hello CNC Blog',
     );
 
@@ -401,7 +441,7 @@ describe('CNC Blog Mobile Screens', () => {
     });
   });
 
-  it('AboutScreen renders live backend status from mocked /health and /api/about', async () => {
+  it('AboutScreen renders all 3 equal engineers, 5-layer architecture, live telemetry, and zero personal CV/employer leaks', async () => {
     globalThis.fetch = vi.fn().mockImplementation((url: string) => {
       if (url.endsWith('/health')) {
         return Promise.resolve(
@@ -420,22 +460,48 @@ describe('CNC Blog Mobile Screens', () => {
           ),
         );
       }
+      if (url.includes('/api/cv/')) {
+        return Promise.resolve(new Response('{}', { status: 404 }));
+      }
       return Promise.resolve(new Response('{}', { status: 404 }));
     }) as unknown as typeof fetch;
 
-    const { getByText } = render(
-      <AppProvider initialRoute={{ name: 'about' }}>
+    const { container, getAllByText, getByText } = render(
+      <AppProvider initialLocale="vi" initialRoute={{ name: 'about' }}>
         <AboutScreen />
       </AppProvider>,
     );
 
-    expect(getByText('Welcome to Code & Cafe!')).toBeTruthy();
+    // 3 strictly equal engineers with canonical roles
+    expect(getByText('Hồ Thanh Phước')).toBeTruthy();
+    expect(getByText('UI/UX & Frontend chính')).toBeTruthy();
+    expect(getByText('Nguyễn Đắc Khôi Nguyên')).toBeTruthy();
+    expect(getByText('Core / Backend & Systems chính')).toBeTruthy();
+    expect(getByText('Lương Minh Hiếu')).toBeTruthy();
+    expect(getByText('Full-Stack & Tech Lead')).toBeTruthy();
 
+    // 5-layer architecture chips L1..L5 + interactive switch
+    expect(getAllByText('L1').length).toBeGreaterThanOrEqual(1);
+    expect(getByText('L2')).toBeTruthy();
+    expect(getByText('L3')).toBeTruthy();
+    expect(getByText('L4')).toBeTruthy();
+    expect(getByText('L5')).toBeTruthy();
+
+    fireEvent.tap(getByText('L3'));
     await waitFor(() => {
-      expect(getByText('Online')).toBeTruthy();
-      expect(getByText('CNC Blog Backend API')).toBeTruthy();
+      expect(getByText('API lõi Rust Axum')).toBeTruthy();
+    });
+
+    // Live Rust API telemetry normalized from CNC Blog Backend API -> Code & Cafe Rust API
+    await waitFor(() => {
+      expect(getByText('Đang hoạt động')).toBeTruthy();
+      expect(getByText('Code & Cafe Rust API')).toBeTruthy();
       expect(getByText('1h 1m 5s')).toBeTruthy();
     });
+
+    // Zero personal CV / employer / penguin leakage
+    const renderedText = container.textContent ?? '';
+    expect(renderedText).not.toMatch(/hypertek|fpt|ugotechs|duy\s*tan|penguin/i);
   });
 
   it('PostDetailScreen renders comments/replies, auto-inserts @username on Reply, submits with parentId+replyToCommentId, and toggles likes', async () => {
@@ -601,6 +667,7 @@ describe('CNC Blog Mobile Screens', () => {
 
     const { container, getAllByText, getByText } = render(
       <AppProvider
+        initialLocale="en"
         initialRoute={{ name: 'post-detail', slugOrTitle: 'rust-axum-backend-guide' }}
       >
         <SignedInDetailHarness />
@@ -648,7 +715,7 @@ describe('CNC Blog Mobile Screens', () => {
     });
   });
 
-  it('HeaderBar displays unread notification badge, opens panel, marks item read on tap, and navigates to post', async () => {
+  it('HeaderBar triggers root-level NotificationsSheet (never inline .header-notif-panel), filters All/Unread, enforces mutual exclusion with ForwardPostSheet, and marks items read', async () => {
     const NOTIF_1_UUID = '550e8400-e29b-41d4-a716-446655440301';
     const NOTIF_2_UUID = '550e8400-e29b-41d4-a716-446655440302';
     const COMMENT_UUID = '550e8400-e29b-41d4-a716-446655440401';
@@ -657,6 +724,7 @@ describe('CNC Blog Mobile Screens', () => {
     let markedReadId = '';
     let markedAllRead = false;
     let observedRoute: ScreenRoute = { name: 'home' };
+    let triggerOpenForward: (() => void) | null = null;
 
     globalThis.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
       if (url.includes(`/api/notifications/${NOTIF_1_UUID}/read`) && init?.method === 'PATCH') {
@@ -718,6 +786,14 @@ describe('CNC Blog Mobile Screens', () => {
           ),
         );
       }
+      if (url.includes('/api/chat/users?')) {
+        return Promise.resolve(new Response(JSON.stringify({ users: [] }), { status: 200 }));
+      }
+      if (url.includes('/api/chat/conversations?')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ totalUnread: 0, conversations: [] }), { status: 200 }),
+        );
+      }
       return Promise.resolve(new Response('{}', { status: 404 }));
     }) as unknown as typeof fetch;
 
@@ -729,38 +805,84 @@ describe('CNC Blog Mobile Screens', () => {
     };
 
     function HeaderHarness() {
-      const { auth, route } = useApp();
+      const { auth, route, openForwardPost } = useApp();
       observedRoute = route;
+      triggerOpenForward = () => openForwardPost(MOCK_POSTS[0]);
       useEffect(() => {
         if (!auth.isLoggedIn) {
           auth.setSession('notif-jwt-token', MOCK_USER_UUID, mockUser);
         }
       }, [auth]);
-      return <HeaderBar />;
+      return (
+        <view>
+          <HeaderBar />
+          <NotificationsSheet />
+          <ForwardPostSheet />
+        </view>
+      );
     }
 
-    const { getByText, queryByText } = render(
-      <AppProvider initialRoute={{ name: 'home' }}>
+    const { container, getAllByText, getByText, queryByText } = render(
+      <AppProvider initialLocale="en" initialRoute={{ name: 'home' }}>
         <HeaderHarness />
       </AppProvider>,
     );
 
     await waitFor(() => {
-      expect(getByText('🔔')).toBeTruthy();
+      expect(container.querySelector('.header-notif-btn')).not.toBeNull();
       expect(getByText('2')).toBeTruthy();
     });
 
-    // Open notification panel
-    fireEvent.tap(getByText('🔔'));
+    // HeaderBar never mounts .header-notif-panel inline
+    expect(container.querySelector('.header-notif-panel')).toBeNull();
+
+    // Tap bell -> opens root-level NotificationsSheet with backdrop scrim and All/Unread tabs
+    fireEvent.tap(container.querySelector('.header-notif-btn')!);
 
     await waitFor(() => {
+      expect(container.querySelector('.header-notif-panel')).toBeNull();
+      expect(container.querySelector('.notif-sheet-overlay')).not.toBeNull();
+      expect(container.querySelector('.notif-sheet-backdrop')).not.toBeNull();
       expect(getByText('Notifications')).toBeTruthy();
+      expect(getByText('All')).toBeTruthy();
+      expect(getByText('Unread')).toBeTruthy();
       expect(getByText('Alice Nguyen replied to your comment')).toBeTruthy();
       expect(getByText('@hieu Thanks for this guide!')).toBeTruthy();
       expect(getByText('Mark all read')).toBeTruthy();
     });
 
-    // Tap first notification -> marks read, closes panel, opens post
+    // Switch to Unread tab -> both unread notifications remain visible
+    fireEvent.tap(getByText('Unread'));
+    expect(getByText('Alice Nguyen replied to your comment')).toBeTruthy();
+    expect(getByText('Alice Nguyen mentioned you')).toBeTruthy();
+    fireEvent.tap(getByText('All'));
+
+    // Mutual exclusion: opening ForwardPostSheet closes NotificationsSheet, and vice versa
+    act(() => {
+      triggerOpenForward?.();
+    });
+    await waitFor(() => {
+      expect(container.querySelector('.notif-sheet-overlay')).toBeNull();
+      expect(container.querySelector('.forward-sheet-overlay')).not.toBeNull();
+    });
+
+    fireEvent.tap(container.querySelector('.header-notif-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.forward-sheet-overlay')).toBeNull();
+      expect(container.querySelector('.notif-sheet-overlay')).not.toBeNull();
+    });
+
+    // Backdrop tap closes NotificationsSheet cleanly
+    fireEvent.tap(container.querySelector('.notif-sheet-backdrop')!);
+    await waitFor(() => {
+      expect(container.querySelector('.notif-sheet-overlay')).toBeNull();
+    });
+
+    // Re-open and tap first notification -> marks read, closes sheet, opens post
+    fireEvent.tap(container.querySelector('.header-notif-btn')!);
+    await waitFor(() => {
+      expect(getByText('Alice Nguyen replied to your comment')).toBeTruthy();
+    });
     fireEvent.tap(getByText('Alice Nguyen replied to your comment'));
 
     await waitFor(() => {
@@ -774,11 +896,16 @@ describe('CNC Blog Mobile Screens', () => {
       expect(getByText('1')).toBeTruthy();
     });
 
-    // Re-open panel and mark all read
-    fireEvent.tap(getByText('🔔'));
-
+    // Re-open sheet, verify Unread tab filters out read item, then mark all read
+    fireEvent.tap(container.querySelector('.header-notif-btn')!);
     await waitFor(() => {
       expect(getByText('Mark all read')).toBeTruthy();
+      expect(getAllByText('1').length).toBeGreaterThanOrEqual(1);
+    });
+    fireEvent.tap(getByText('Unread'));
+    await waitFor(() => {
+      expect(queryByText('Alice Nguyen replied to your comment')).toBeNull();
+      expect(getByText('Alice Nguyen mentioned you')).toBeTruthy();
     });
 
     fireEvent.tap(getByText('Mark all read'));
@@ -859,6 +986,7 @@ describe('CNC Blog Mobile Screens', () => {
     try {
       const { getAllByText, getByText, unmount } = render(
         <AppProvider
+          initialLocale="en"
           initialRoute={{ name: 'post-detail', slugOrTitle: 'rust-axum-backend-guide' }}
         >
           <PostDetailScreen slugOrTitle="rust-axum-backend-guide" />
@@ -1018,6 +1146,7 @@ describe('CNC Blog Mobile Screens', () => {
 
     const { container, getByText } = render(
       <AppProvider
+        initialLocale="en"
         initialRoute={{
           name: 'post-detail',
           slugOrTitle: 'rust-axum-backend-guide',
@@ -1056,7 +1185,7 @@ describe('CNC Blog Mobile Screens', () => {
 
     // 1. Logged-out auth gate
     const loggedOut = render(
-      <AppProvider initialRoute={{ name: 'chat' }}>
+      <AppProvider initialLocale="en" initialRoute={{ name: 'chat' }}>
         <ChatScreen />
       </AppProvider>,
     );
@@ -1260,7 +1389,7 @@ describe('CNC Blog Mobile Screens', () => {
 
     try {
       const { container, getAllByText, getByText, unmount } = render(
-        <AppProvider initialRoute={{ name: 'chat' }}>
+        <AppProvider initialLocale="en" initialRoute={{ name: 'chat' }}>
           <ChatHarness />
         </AppProvider>,
       );
@@ -1278,7 +1407,6 @@ describe('CNC Blog Mobile Screens', () => {
         expect(getByText('Check out this guide!')).toBeTruthy();
         expect(getByText('Shared Post')).toBeTruthy();
         expect(getByText('Rust Axum Backend Guide')).toBeTruthy();
-        expect(getByText('Emoji & file sharing coming soon')).toBeTruthy();
       });
 
       // Send a plain-text message
@@ -1355,10 +1483,23 @@ describe('CNC Blog Mobile Screens', () => {
         }
       });
 
-      // Tap back to conversation list, then re-open thread: history merge must keep live SSE message chronologically
-      fireEvent.tap(getByText('← Chats'));
+      // Tap icon-only Back button to conversation list, verify New Group floating sheet, then re-open thread
+      const backToListBtn = container.querySelector('.chat-back-btn');
+      expect(backToListBtn).not.toBeNull();
+      fireEvent.tap(backToListBtn!);
       await waitFor(() => {
-        expect(getByText('+ New Group')).toBeTruthy();
+        expect(container.querySelector('.chat-toolbar-primary-btn')).not.toBeNull();
+      });
+
+      // Open New Group floating sheet -> verify overlay + backdrop dismiss
+      fireEvent.tap(container.querySelector('.chat-toolbar-primary-btn')!);
+      await waitFor(() => {
+        expect(container.querySelector('.chat-sheet-overlay')).not.toBeNull();
+        expect(getAllByText('Create Group').length).toBeGreaterThanOrEqual(1);
+      });
+      fireEvent.tap(container.querySelector('.chat-sheet-backdrop')!);
+      await waitFor(() => {
+        expect(container.querySelector('.chat-sheet-overlay')).toBeNull();
       });
 
       fireEvent.tap(getByText('Cộng đồng CNC Tech'));
@@ -1521,7 +1662,7 @@ describe('CNC Blog Mobile Screens', () => {
     }
 
     const { container, getAllByText, getByText } = render(
-      <AppProvider initialRoute={{ name: 'home' }}>
+      <AppProvider initialLocale="en" initialRoute={{ name: 'home' }}>
         <ForwardHarness />
       </AppProvider>,
     );
@@ -1701,6 +1842,7 @@ describe('CNC Blog Mobile Screens', () => {
 
     const { getAllByText, getByText } = render(
       <AppProvider
+        initialLocale="en"
         initialRoute={{ name: 'post-detail', slugOrTitle: 'rust-axum-backend-guide' }}
       >
         <DmAuthorHarness />
@@ -1727,7 +1869,7 @@ describe('CNC Blog Mobile Screens', () => {
     });
   });
 
-  it('App shell has clean 4-tab BottomTabBar with Chat unread badge, no right-edge dock tag, Profile->About navigation, and hides chrome inside active chat thread', async () => {
+  it('App shell launches in default vi locale, has clean 4-tab BottomTabBar with Chat unread badge, Profile->About navigation, and hides chrome inside active chat thread', async () => {
     const GROUP_UUID = 'c0c0a111-0001-4000-8000-000000000201';
     const MINH_UUID = '550e8400-e29b-41d4-a716-446655440209';
     const MSG_1_UUID = '550e8400-e29b-41d4-a716-446655440955';
@@ -1869,75 +2011,87 @@ describe('CNC Blog Mobile Screens', () => {
 
     const { container, getAllByText, getByText, queryByText } = render(<App />);
 
-    // 1. No obstructing floating right-edge dock tag
+    // 1. No obstructing floating right-edge dock tag and Web-parity THE BLOG masthead renders on Home
     expect(container.querySelector('.chat-right-dock-tag')).toBeNull();
+    expect(getByText('THE BLOG')).toBeTruthy();
 
-    // 2. BottomTabBar has exactly Home, Chat, Write, Account (no About tab)
-    expect(getByText('Home')).toBeTruthy();
-    expect(getByText('Chat')).toBeTruthy();
-    expect(getByText('Write')).toBeTruthy();
-    expect(getByText('Account')).toBeTruthy();
-    expect(queryByText('About')).toBeNull();
+    // 2. BottomTabBar launches in Vietnamese ('vi') with 4 tabs (no About tab)
+    expect(getByText('Trang chủ')).toBeTruthy();
+    expect(getByText('Tin nhắn')).toBeTruthy();
+    expect(getByText('Viết bài')).toBeTruthy();
+    expect(getByText('Tài khoản')).toBeTruthy();
+    expect(queryByText('Giới thiệu')).toBeNull();
 
-    // 3. HeaderBar has no duplicate EN / ☀ / 💬 buttons
+    // 3. HeaderBar has no duplicate EN / ☀ / 💬 buttons and no inline .header-notif-panel
     const headerBar = container.querySelector('.header-bar');
     expect(headerBar).not.toBeNull();
+    expect(container.querySelector('.header-notif-panel')).toBeNull();
     expect(headerBar?.textContent).not.toContain('EN');
     expect(headerBar?.textContent).not.toContain('☀');
     expect(headerBar?.textContent).not.toContain('💬');
 
-    // 4. Sign in via Account tab -> LoginScreen includes Dark/Light theme switcher for guests -> lands on ProfileScreen
-    fireEvent.tap(getByText('Account'));
+    // 4. Sign in via Account tab -> LoginScreen includes System/Light/Dark switcher -> lands on ProfileScreen
+    fireEvent.tap(getByText('Tài khoản'));
     await waitFor(() => {
-      expect(getByText('Sign in to your account')).toBeTruthy();
-      expect(getByText('☾ Dark mode')).toBeTruthy();
-      expect(getByText('☀ Light mode')).toBeTruthy();
+      expect(getByText('Đăng nhập vào tài khoản của bạn')).toBeTruthy();
+      expect(getAllByText('Hệ thống').length).toBeGreaterThanOrEqual(1);
+      expect(getByText('Tối')).toBeTruthy();
+      expect(getByText('Sáng')).toBeTruthy();
     });
 
-    triggerLynxInput(findInputByPlaceholder(container, 'Username'), 'hieulm');
-    triggerLynxInput(findInputByPlaceholder(container, 'Password'), 'secret123');
-    fireEvent.tap(getAllByText('Sign In')[0]);
+    triggerLynxInput(findInputByPlaceholder(container, 'Tên đăng nhập'), 'hieulm');
+    triggerLynxInput(findInputByPlaceholder(container, 'Mật khẩu'), 'secret123');
+    fireEvent.tap(getAllByText('Đăng nhập')[0]);
 
     await waitFor(() => {
       expect(getByText('Hiếu Lương Minh')).toBeTruthy();
       expect(getByText('@hieulm')).toBeTruthy();
-      expect(getByText('About & System Status')).toBeTruthy();
+      expect(getByText('Giới thiệu & Trạng thái hệ thống')).toBeTruthy();
+      expect(getByText('Tính năng Web Code & Cafe')).toBeTruthy();
       const chatBadge = container.querySelector('.bottom-tab-badge');
       expect(chatBadge).not.toBeNull();
       expect(chatBadge?.textContent).toBe('3');
     });
 
-    // 5. ProfileScreen opens AboutScreen via "About & System Status" and About has no duplicate account card
-    fireEvent.tap(getByText('About & System Status'));
+    // 5. ProfileScreen opens AboutScreen -> hides BottomTabBar on child route, shows 3 engineers + live telemetry
+    fireEvent.tap(getByText('Giới thiệu & Trạng thái hệ thống'));
     await waitFor(() => {
-      expect(getByText('Welcome to Code & Cafe!')).toBeTruthy();
-      expect(getByText('← Back')).toBeTruthy();
-      expect(getByText('Online')).toBeTruthy();
-      expect(queryByText('Account Info')).toBeNull();
+      expect(getByText('Hồ Thanh Phước')).toBeTruthy();
+      expect(getByText('Nguyễn Đắc Khôi Nguyên')).toBeTruthy();
+      expect(getByText('Lương Minh Hiếu')).toBeTruthy();
+      expect(getByText('Đang hoạt động')).toBeTruthy();
+      expect(container.querySelector('.header-back-btn')).not.toBeNull();
+      expect(container.querySelector('.bottom-tab-bar')).toBeNull();
     });
 
-    // 6. Navigate to Chat tab -> root list shows HeaderBar + BottomTabBar and NO redundant ← Back
-    fireEvent.tap(getByText('Chat'));
+    // Return to ProfileScreen -> restores BottomTabBar, then navigate to Chat tab
+    fireEvent.tap(container.querySelector('.header-back-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.bottom-tab-bar')).not.toBeNull();
+    });
+
+    // 6. Navigate to Chat tab -> root list shows HeaderBar + BottomTabBar and NO redundant back button
+    fireEvent.tap(getByText('Tin nhắn'));
     await waitFor(() => {
       expect(getByText('Cộng đồng CNC Tech')).toBeTruthy();
       expect(container.querySelector('.header-bar')).not.toBeNull();
       expect(container.querySelector('.bottom-tab-bar')).not.toBeNull();
-      expect(queryByText('← Back')).toBeNull();
+      expect(container.querySelector('.header-back-btn')).toBeNull();
     });
 
     // 7. Open active chat thread -> hides BOTH HeaderBar and BottomTabBar cleanly!
     fireEvent.tap(getByText('Cộng đồng CNC Tech'));
     await waitFor(() => {
       expect(getByText('Hello thread!')).toBeTruthy();
-      expect(getByText('← Chats')).toBeTruthy();
+      expect(container.querySelector('.chat-back-btn')).not.toBeNull();
       expect(container.querySelector('.header-bar')).toBeNull();
       expect(container.querySelector('.bottom-tab-bar')).toBeNull();
     });
 
     // 8. Return to conversation list -> restores HeaderBar and BottomTabBar
-    fireEvent.tap(getByText('← Chats'));
+    fireEvent.tap(container.querySelector('.chat-back-btn')!);
     await waitFor(() => {
-      expect(getByText('+ New Group')).toBeTruthy();
+      expect(container.querySelector('.chat-toolbar-primary-btn')).not.toBeNull();
       expect(container.querySelector('.header-bar')).not.toBeNull();
       expect(container.querySelector('.bottom-tab-bar')).not.toBeNull();
     });
@@ -1976,7 +2130,7 @@ describe('CNC Blog Mobile Screens', () => {
     }
 
     const { container, getByText } = render(
-      <AppProvider initialRoute={{ name: 'home' }}>
+      <AppProvider initialLocale="en" initialRoute={{ name: 'home' }}>
         <TabHarness />
       </AppProvider>,
     );

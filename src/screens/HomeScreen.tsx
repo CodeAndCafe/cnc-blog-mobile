@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from '@lynx-js/react';
 import { ApiError, getCategories, getPosts } from '../api/client';
 import { CategoryTag } from '../components/CategoryTag';
 import { LynxInput } from '../components/LynxInput';
+import { NavIcon } from '../components/NavIcons';
 import { PostCard } from '../components/PostCard';
 import { useApp } from '../store/AppContext';
 import type { IPostItem } from '../types/models';
@@ -10,6 +11,29 @@ import './HomeScreen.scss';
 
 const POSTS_PAGE_SIZE = 6;
 const CATEGORY_DEBOUNCE_MS = 250;
+
+type PageToken = number | 'ellipsis-left' | 'ellipsis-right';
+
+function buildPaginationWindow(current: number, total: number): PageToken[] {
+  if (total <= 5) {
+    return Array.from({ length: total }, (_, idx) => idx + 1);
+  }
+  const tokens: PageToken[] = [1];
+  const windowStart = Math.max(2, current - 1);
+  const windowEnd = Math.min(total - 1, current + 1);
+
+  if (windowStart > 2) {
+    tokens.push('ellipsis-left');
+  }
+  for (let p = windowStart; p <= windowEnd; p += 1) {
+    tokens.push(p);
+  }
+  if (windowEnd < total - 1) {
+    tokens.push('ellipsis-right');
+  }
+  tokens.push(total);
+  return tokens;
+}
 
 function getPostKey(post: IPostItem, fallbackIndex: number): string {
   return post._id || (post.id ? String(post.id) : '') || post.slug || `${post.title}-${fallbackIndex}`;
@@ -74,6 +98,9 @@ export function HomeScreen() {
   const [categorySuggestions, setCategorySuggestions] = useState<string[]>([]);
   const [isSearchingCategories, setIsSearchingCategories] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+
+  const accentIconColor = 'var(--accent-ink)';
+  const primaryIconColor = 'var(--color-01)';
 
   // Single paginated posts request (page, 6)
   useEffect(() => {
@@ -238,6 +265,11 @@ export function HomeScreen() {
   const isNextDisabled = loading || page >= totalPage;
   const isDefaultHeroMode = page === 1 && !isFilterActive;
 
+  const pageTokens = useMemo(
+    () => (totalPage > 1 ? buildPaginationWindow(page, totalPage) : []),
+    [page, totalPage],
+  );
+
   const handleOpenPost = useCallback(
     (post: IPostItem) => {
       openPost(getCanonicalPostRef(post), post);
@@ -283,10 +315,6 @@ export function HomeScreen() {
     [mergedSuggestions],
   );
 
-  const handleClearSearchInput = useCallback(() => {
-    setSearchQuery('');
-  }, []);
-
   const handleClearFilter = useCallback(() => {
     setSelectedCategory(null);
     setSearchQuery('');
@@ -306,12 +334,37 @@ export function HomeScreen() {
     setPage((prev) => Math.min(totalPage, prev + 1));
   }, [loading, page, totalPage]);
 
+  const handleGoToPage = useCallback(
+    (targetPage: number) => {
+      if (loading || targetPage === page || targetPage < 1 || targetPage > totalPage) {
+        return;
+      }
+      setPage(targetPage);
+    },
+    [loading, page, totalPage],
+  );
+
   const heroPost = isDefaultHeroMode ? displayedPosts[0] : undefined;
   const secondaryPosts = isDefaultHeroMode ? displayedPosts.slice(1) : displayedPosts;
 
   return (
     <scroll-view className="screen-scroll" scroll-orientation="vertical">
       <view className="screen-container home-screen">
+        {/* Web-parity editorial THE BLOG masthead when not actively searching */}
+        {!trimmedSearch && (
+          <view className="home-masthead">
+            <view className="home-masthead-rule-row">
+              <view className="home-masthead-rule" />
+              <view className="home-masthead-accent" />
+              <view className="home-masthead-rule" />
+            </view>
+            <text className="home-masthead-title" text-maxline="1">
+              {t('common.blogHero')}
+            </text>
+            <view className="home-masthead-rule" />
+          </view>
+        )}
+
         {/* Compact search + refresh bar & single-row horizontal category strip */}
         <view className="home-controls">
           <view className="home-search-bar">
@@ -322,23 +375,22 @@ export function HomeScreen() {
                 onChange={setSearchQuery}
                 placeholder={t('pages.posts.search_placeholder')}
                 confirmType="search"
+                clearable
                 onConfirm={handleSearchConfirm}
               />
             </view>
 
-            {searchQuery.length > 0 && (
-              <view className="home-icon-btn" bindtap={handleClearSearchInput}>
-                <text className="home-icon-btn-text">×</text>
-              </view>
-            )}
-
             <view
               className={
-                loading ? 'home-icon-btn home-icon-btn--loading' : 'home-icon-btn'
+                loading
+                  ? 'home-icon-btn home-refresh-btn home-icon-btn--loading'
+                  : 'home-icon-btn home-refresh-btn'
               }
+              accessibility-element
+              accessibility-label={t('pages.posts.refresh')}
               bindtap={handleRefresh}
             >
-              <text className="home-refresh-icon">↻</text>
+              <NavIcon name="refresh" size={18} color={accentIconColor} />
             </view>
           </view>
 
@@ -400,7 +452,7 @@ export function HomeScreen() {
             )
           )}
 
-          {/* Slim active filter strip (only shown while filtered) */}
+          {/* Slim active filter strip (only shown while filtered by category) */}
           {selectedCategory !== null && (
             <view className="home-active-filter">
               <view className="home-active-filter-info">
@@ -455,20 +507,25 @@ export function HomeScreen() {
         ) : (
           <view className="home-feed">
             {heroPost && (
-              <PostCard
-                key={getPostKey(heroPost, 0)}
-                post={heroPost}
-                variant="featured"
-                showActions={true}
-                onTap={handleOpenPost}
-              />
+              <view className="home-section">
+                <view className="home-section-header">
+                  <text className="home-section-title">{t('pages.posts.recentHeading')}</text>
+                </view>
+                <PostCard
+                  key={getPostKey(heroPost, 0)}
+                  post={heroPost}
+                  variant="featured"
+                  showActions={true}
+                  onTap={handleOpenPost}
+                />
+              </view>
             )}
 
             {secondaryPosts.length > 0 && (
               <view className="home-section">
                 {!isFilterActive && (
                   <view className="home-section-header">
-                    <text className="home-section-title">{t('pages.posts.latest_feed')}</text>
+                    <text className="home-section-title">{t('pages.posts.allHeading')}</text>
                     <view className="home-section-badge">
                       <text className="home-section-badge-text">
                         {t('pages.posts.total_posts', { count: totalPosts })}
@@ -493,36 +550,68 @@ export function HomeScreen() {
           </view>
         )}
 
-        {/* Pagination bar (only shown when multiple pages exist and filtered list is non-empty) */}
-        {!loading && error === null && totalPage > 1 && displayedPosts.length > 0 && (
+        {/* Pagination bar (kept visible whenever totalPage > 1, even if current page filter has 0 matches) */}
+        {!loading && error === null && totalPage > 1 && (
           <view className="home-pagination">
-            <view
-              className={
-                isPrevDisabled
-                  ? 'home-page-btn home-page-btn--disabled'
-                  : 'home-page-btn'
-              }
-              bindtap={handlePrevPage}
-            >
-              <text className="home-page-btn-text">{`← ${t('pages.posts.prev')}`}</text>
+            <view className="home-pagination-nav">
+              <view
+                className={
+                  isPrevDisabled ? 'home-page-btn home-page-btn--disabled' : 'home-page-btn'
+                }
+                bindtap={handlePrevPage}
+              >
+                <NavIcon name="back" size={14} color={primaryIconColor} />
+                <text className="home-page-btn-text">{t('pages.posts.prev')}</text>
+              </view>
+
+              <view className="home-page-status">
+                <text className="home-page-indicator" text-maxline="1">
+                  {t('pages.posts.page_of', { current: page, total: totalPage })}
+                </text>
+              </view>
+
+              <view
+                className={
+                  isNextDisabled ? 'home-page-btn home-page-btn--disabled' : 'home-page-btn'
+                }
+                bindtap={handleNextPage}
+              >
+                <text className="home-page-btn-text">{t('pages.posts.next')}</text>
+                <NavIcon name="chevron-right" size={14} color={primaryIconColor} />
+              </view>
             </view>
 
-            <view className="home-page-status">
-              <text className="home-page-indicator">
-                {t('pages.posts.page_of', { current: page, total: totalPage })}
-              </text>
-            </view>
-
-            <view
-              className={
-                isNextDisabled
-                  ? 'home-page-btn home-page-btn--disabled'
-                  : 'home-page-btn'
-              }
-              bindtap={handleNextPage}
-            >
-              <text className="home-page-btn-text">{`${t('pages.posts.next')} →`}</text>
-            </view>
+            {pageTokens.length > 0 && (
+              <view className="home-page-numbers">
+                {pageTokens.map((token) =>
+                  typeof token === 'number' ? (
+                    <view
+                      key={`page-${token}`}
+                      className={
+                        token === page
+                          ? 'home-page-num home-page-num--active'
+                          : 'home-page-num'
+                      }
+                      bindtap={() => handleGoToPage(token)}
+                    >
+                      <text
+                        className={
+                          token === page
+                            ? 'home-page-num-text home-page-num-text--active'
+                            : 'home-page-num-text'
+                        }
+                      >
+                        {String(token)}
+                      </text>
+                    </view>
+                  ) : (
+                    <text key={token} className="home-page-ellipsis">
+                      …
+                    </text>
+                  ),
+                )}
+              </view>
+            )}
           </view>
         )}
       </view>

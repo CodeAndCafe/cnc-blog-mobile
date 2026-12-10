@@ -1,5 +1,6 @@
 package com.codeandcafe.blog.bridge
 
+import android.net.Uri
 import android.webkit.JavascriptInterface
 import com.codeandcafe.blog.SecurePrefsVault
 import org.json.JSONObject
@@ -11,18 +12,31 @@ import org.json.JSONObject
 class AndroidBridge(
     private val vault: SecurePrefsVault,
     private val apiBaseUrl: String,
+    private val getSystemTheme: () -> String,
     private val onCanGoBackChanged: (Boolean) -> Unit,
     private val onThemeChanged: (String) -> Unit,
+    private val onThemePreferenceChanged: (String) -> Unit,
     private val onOpenRauthySso: (String) -> Unit,
+    private val onOpenExternalUrl: (String) -> Boolean,
 ) {
 
     @JavascriptInterface
     fun getInitialPropsJson(): String {
+        val themePreference = vault.getThemePreference()
+        val systemTheme = if (getSystemTheme() == "light") "light" else "dark"
+        val resolvedTheme = when (themePreference) {
+            "light" -> "light"
+            "dark" -> "dark"
+            else -> systemTheme
+        }
+
         val json = JSONObject()
         json.put("apiBaseUrl", apiBaseUrl)
         vault.getToken()?.takeIf { it.isNotBlank() }?.let { json.put("token", it) }
         vault.getUserId()?.takeIf { it.isNotBlank() }?.let { json.put("userId", it) }
-        json.put("theme", vault.getTheme())
+        json.put("theme", resolvedTheme)
+        json.put("themePreference", themePreference)
+        json.put("systemTheme", systemTheme)
         json.put("locale", vault.getLocale())
         json.put("platform", "android")
         json.put("ssoSupported", true)
@@ -37,7 +51,7 @@ class AndroidBridge(
         if (cleanKey.isEmpty() || value == null) return
         vault.setValue(cleanKey, value)
         if (cleanKey == SecurePrefsVault.KEY_THEME) {
-            onThemeChanged(SecurePrefsVault.normalizeTheme(value))
+            onThemePreferenceChanged(SecurePrefsVault.normalizeThemePreference(value))
         }
     }
 
@@ -55,9 +69,20 @@ class AndroidBridge(
 
     @JavascriptInterface
     fun setTheme(theme: String?) {
-        val normalized = SecurePrefsVault.normalizeTheme(theme)
-        vault.setTheme(normalized)
-        onThemeChanged(normalized)
+        val trimmed = theme?.trim().orEmpty()
+        if (trimmed == "system") {
+            setThemePreference("system")
+            return
+        }
+        val resolved = if (trimmed == "light") "light" else "dark"
+        onThemeChanged(resolved)
+    }
+
+    @JavascriptInterface
+    fun setThemePreference(pref: String?) {
+        val normalized = SecurePrefsVault.normalizeThemePreference(pref)
+        vault.setThemePreference(normalized)
+        onThemePreferenceChanged(normalized)
     }
 
     @JavascriptInterface
@@ -65,5 +90,20 @@ class AndroidBridge(
         val trimmed = url?.trim().orEmpty()
         if (trimmed.isEmpty()) return
         onOpenRauthySso(trimmed)
+    }
+
+    @JavascriptInterface
+    fun openExternalUrl(url: String?): Boolean {
+        val trimmed = url?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        val uri = try {
+            Uri.parse(trimmed)
+        } catch (_: Throwable) {
+            return false
+        }
+        if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) {
+            return false
+        }
+        return onOpenExternalUrl(trimmed)
     }
 }

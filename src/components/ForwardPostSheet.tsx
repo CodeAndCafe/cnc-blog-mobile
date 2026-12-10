@@ -1,12 +1,36 @@
-import { useCallback, useEffect, useMemo, useState } from '@lynx-js/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from '@lynx-js/react';
 
 import { createGroupChat, forwardPostToChat, getChatUsers, resolveMediaUrl } from '../api/client';
 import { useApp } from '../store/AppContext';
 import type { IChatUserDirectory } from '../types/models';
+import { BrandLogo } from './BrandLogo';
 import { LynxInput } from './LynxInput';
+import { NavIcon } from './NavIcons';
 import './ForwardPostSheet.scss';
 
 type TargetTab = 'groups' | 'direct';
+
+const DISMISS_SWIPE_THRESHOLD_PX = 72;
+
+interface TouchLikeEvent {
+  touches?: Array<{ clientY?: number; pageY?: number }>;
+  changedTouches?: Array<{ clientY?: number; pageY?: number }>;
+  detail?: { y?: number };
+}
+
+function getTouchY(e: TouchLikeEvent): number | null {
+  const firstTouch = e.touches?.[0] ?? e.changedTouches?.[0];
+  if (typeof firstTouch?.clientY === 'number' && Number.isFinite(firstTouch.clientY)) {
+    return firstTouch.clientY;
+  }
+  if (typeof firstTouch?.pageY === 'number' && Number.isFinite(firstTouch.pageY)) {
+    return firstTouch.pageY;
+  }
+  if (typeof e.detail?.y === 'number' && Number.isFinite(e.detail.y)) {
+    return e.detail.y;
+  }
+  return null;
+}
 
 export function ForwardPostSheet() {
   const {
@@ -29,6 +53,10 @@ export function ForwardPostSheet() {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [thumbError, setThumbError] = useState<boolean>(false);
+  const [dragOffsetY, setDragOffsetY] = useState<number>(0);
+
+  const dragStartYRef = useRef<number | null>(null);
+  const dragOffsetRef = useRef<number>(0);
 
   // Directory & inline group creator
   const [users, setUsers] = useState<IChatUserDirectory[]>([]);
@@ -43,6 +71,9 @@ export function ForwardPostSheet() {
 
   useEffect(() => {
     if (!post || !auth.isLoggedIn) {
+      setDragOffsetY(0);
+      dragStartYRef.current = null;
+      dragOffsetRef.current = 0;
       return;
     }
     return registerBackHandler('forward-post-sheet', 30, () => {
@@ -65,6 +96,9 @@ export function ForwardPostSheet() {
     setNewGroupTitle('');
     setNewGroupMemberIds([]);
     setCreateGroupError(null);
+    setDragOffsetY(0);
+    dragStartYRef.current = null;
+    dragOffsetRef.current = 0;
 
     let cancelled = false;
     setUsersLoading(true);
@@ -114,6 +148,38 @@ export function ForwardPostSheet() {
       prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId],
     );
   }, []);
+
+  const handleGrabberTouchStart = useCallback((e: TouchLikeEvent) => {
+    const y = getTouchY(e);
+    if (y !== null) {
+      dragStartYRef.current = y;
+      dragOffsetRef.current = 0;
+      setDragOffsetY(0);
+    }
+  }, []);
+
+  const handleGrabberTouchMove = useCallback((e: TouchLikeEvent) => {
+    if (dragStartYRef.current === null) {
+      return;
+    }
+    const y = getTouchY(e);
+    if (y === null) {
+      return;
+    }
+    const delta = Math.max(0, y - dragStartYRef.current);
+    dragOffsetRef.current = delta;
+    setDragOffsetY(delta);
+  }, []);
+
+  const handleGrabberTouchEnd = useCallback(() => {
+    const shouldDismiss = dragOffsetRef.current > DISMISS_SWIPE_THRESHOLD_PX;
+    dragStartYRef.current = null;
+    dragOffsetRef.current = 0;
+    setDragOffsetY(0);
+    if (shouldDismiss) {
+      closeForwardPost();
+    }
+  }, [closeForwardPost]);
 
   const handleInlineCreateGroup = useCallback(async () => {
     if (!auth.token || creatingGroup) {
@@ -216,15 +282,49 @@ export function ForwardPostSheet() {
   const authorDisplay =
     post.authorProfile?.fullName || post.authorProfile?.username || post.author || '';
   const resolvedThumb = resolveMediaUrl(post.image);
+  const closeIconColor = 'var(--color-01)';
 
   return (
     <view className="forward-sheet-overlay">
-      <view className="forward-sheet-backdrop" bindtap={closeForwardPost} />
-      <view className="forward-sheet-card" catchtap={() => {}}>
+      <view
+        className="forward-sheet-backdrop"
+        accessibility-element={true}
+        accessibility-label={t('header.close')}
+        accessibility-traits="button"
+        bindtap={closeForwardPost}
+      />
+
+      <view
+        className="forward-sheet-card"
+        style={
+          dragOffsetY > 0
+            ? { transform: `translateY(${Math.min(dragOffsetY, 320)}px)` }
+            : undefined
+        }
+        catchtap={() => {}}
+      >
+        <view
+          className="forward-sheet-grabber-hit"
+          bindtouchstart={handleGrabberTouchStart}
+          bindtouchmove={handleGrabberTouchMove}
+          bindtouchend={handleGrabberTouchEnd}
+          bindtouchcancel={handleGrabberTouchEnd}
+        >
+          <view className="forward-sheet-grabber" />
+        </view>
+
         <view className="forward-sheet-header">
-          <text className="forward-sheet-title">{t('chat.forwardTitle')}</text>
-          <view className="forward-sheet-close" bindtap={closeForwardPost}>
-            <text className="forward-sheet-close-text">×</text>
+          <text className="forward-sheet-title" text-maxline="1">
+            {t('chat.forwardTitle')}
+          </text>
+          <view
+            className="forward-sheet-close"
+            accessibility-element={true}
+            accessibility-label={t('header.close')}
+            accessibility-traits="button"
+            bindtap={closeForwardPost}
+          >
+            <NavIcon name="close" size={18} color={closeIconColor} />
           </view>
         </view>
 
@@ -246,7 +346,7 @@ export function ForwardPostSheet() {
                 />
               ) : (
                 <view className="forward-post-thumb forward-post-thumb--fallback">
-                  <text className="forward-post-thumb-fallback-text">C&amp;C</text>
+                  <BrandLogo variant="badge" compact />
                 </view>
               )}
               <view className="forward-post-preview-meta">
@@ -259,7 +359,9 @@ export function ForwardPostSheet() {
                   </text>
                 )}
                 {!!authorDisplay && (
-                  <text className="forward-post-preview-author">{authorDisplay}</text>
+                  <text className="forward-post-preview-author" text-maxline="1">
+                    {authorDisplay}
+                  </text>
                 )}
               </view>
             </view>
@@ -271,6 +373,9 @@ export function ForwardPostSheet() {
                     ? 'forward-tab-pill forward-tab-pill--active'
                     : 'forward-tab-pill'
                 }
+                accessibility-element={true}
+                accessibility-label={`${t('chat.groups')} (${groupConversations.length})`}
+                accessibility-traits={activeTab === 'groups' ? 'selected' : 'button'}
                 bindtap={() => setActiveTab('groups')}
               >
                 <text
@@ -279,6 +384,7 @@ export function ForwardPostSheet() {
                       ? 'forward-tab-text forward-tab-text--active'
                       : 'forward-tab-text'
                   }
+                  text-maxline="1"
                 >
                   {`${t('chat.groups')} (${groupConversations.length})`}
                 </text>
@@ -290,6 +396,9 @@ export function ForwardPostSheet() {
                     ? 'forward-tab-pill forward-tab-pill--active'
                     : 'forward-tab-pill'
                 }
+                accessibility-element={true}
+                accessibility-label={t('chat.direct')}
+                accessibility-traits={activeTab === 'direct' ? 'selected' : 'button'}
                 bindtap={() => setActiveTab('direct')}
               >
                 <text
@@ -298,6 +407,7 @@ export function ForwardPostSheet() {
                       ? 'forward-tab-text forward-tab-text--active'
                       : 'forward-tab-text'
                   }
+                  text-maxline="1"
                 >
                   {t('chat.direct')}
                 </text>
@@ -320,16 +430,25 @@ export function ForwardPostSheet() {
                               ? 'forward-target-row forward-target-row--checked'
                               : 'forward-target-row'
                           }
+                          accessibility-element={true}
+                          accessibility-label={group.title}
+                          accessibility-traits={checked ? 'selected' : 'button'}
                           bindtap={() => toggleGroup(group.id)}
                         >
-                          <text className="forward-target-checkbox">
-                            {checked ? '☑' : '☐'}
-                          </text>
+                          <view
+                            className={
+                              checked
+                                ? 'forward-target-check forward-target-check--checked'
+                                : 'forward-target-check'
+                            }
+                          >
+                            {checked && <NavIcon name="check" size={13} color="#ffffff" />}
+                          </view>
                           <view className="forward-target-info">
                             <text className="forward-target-name" text-maxline="1">
                               {group.title}
                             </text>
-                            <text className="forward-target-sub">
+                            <text className="forward-target-sub" text-maxline="1">
                               {t('chat.membersCount', { count: group.memberCount })}
                             </text>
                           </view>
@@ -341,6 +460,9 @@ export function ForwardPostSheet() {
 
                 <view
                   className="forward-new-group-toggle"
+                  accessibility-element={true}
+                  accessibility-label={t('chat.newGroup')}
+                  accessibility-traits="button"
                   bindtap={() => {
                     setCreatingGroupOpen((prev) => !prev);
                     setCreateGroupError(null);
@@ -357,6 +479,7 @@ export function ForwardPostSheet() {
                       onChange={setNewGroupTitle}
                       placeholder={t('chat.groupNamePlaceholder')}
                       maxLength={80}
+                      clearable
                     />
 
                     <text className="forward-field-label">{t('chat.selectMembers')}</text>
@@ -367,6 +490,7 @@ export function ForwardPostSheet() {
                       <view className="forward-member-chips">
                         {users.map((u) => {
                           const picked = newGroupMemberIds.includes(u.id);
+                          const displayName = u.fullName || `@${u.username}`;
                           return (
                             <view
                               key={u.id}
@@ -375,13 +499,22 @@ export function ForwardPostSheet() {
                                   ? 'forward-member-chip forward-member-chip--picked'
                                   : 'forward-member-chip'
                               }
+                              accessibility-element={true}
+                              accessibility-label={displayName}
+                              accessibility-traits={picked ? 'selected' : 'button'}
                               bindtap={() => toggleNewGroupMember(u.id)}
                             >
-                              <text className="forward-target-checkbox">
-                                {picked ? '☑' : '☐'}
-                              </text>
-                              <text className="forward-member-chip-text">
-                                {u.fullName || `@${u.username}`}
+                              <view
+                                className={
+                                  picked
+                                    ? 'forward-chip-check forward-chip-check--picked'
+                                    : 'forward-chip-check'
+                                }
+                              >
+                                {picked && <NavIcon name="check" size={11} color="#ffffff" />}
+                              </view>
+                              <text className="forward-member-chip-text" text-maxline="1">
+                                {displayName}
                               </text>
                             </view>
                           );
@@ -403,6 +536,9 @@ export function ForwardPostSheet() {
                           ? 'btn-primary forward-create-btn btn-primary--disabled'
                           : 'btn-primary forward-create-btn'
                       }
+                      accessibility-element={true}
+                      accessibility-label={t('chat.createGroup')}
+                      accessibility-traits={creatingGroup ? 'disabled' : 'button'}
                       bindtap={() => {
                         void handleInlineCreateGroup();
                       }}
@@ -424,6 +560,7 @@ export function ForwardPostSheet() {
                   <view className="forward-target-list">
                     {users.map((user) => {
                       const checked = selectedUserIds.includes(user.id);
+                      const displayName = user.fullName || user.username;
                       return (
                         <view
                           key={user.id}
@@ -432,16 +569,27 @@ export function ForwardPostSheet() {
                               ? 'forward-target-row forward-target-row--checked'
                               : 'forward-target-row'
                           }
+                          accessibility-element={true}
+                          accessibility-label={displayName}
+                          accessibility-traits={checked ? 'selected' : 'button'}
                           bindtap={() => toggleUser(user.id)}
                         >
-                          <text className="forward-target-checkbox">
-                            {checked ? '☑' : '☐'}
-                          </text>
+                          <view
+                            className={
+                              checked
+                                ? 'forward-target-check forward-target-check--checked'
+                                : 'forward-target-check'
+                            }
+                          >
+                            {checked && <NavIcon name="check" size={13} color="#ffffff" />}
+                          </view>
                           <view className="forward-target-info">
                             <text className="forward-target-name" text-maxline="1">
-                              {user.fullName || user.username}
+                              {displayName}
                             </text>
-                            <text className="forward-target-sub">{`@${user.username}`}</text>
+                            <text className="forward-target-sub" text-maxline="1">
+                              {`@${user.username}`}
+                            </text>
                           </view>
                         </view>
                       );
@@ -457,6 +605,7 @@ export function ForwardPostSheet() {
               onChange={setCaption}
               placeholder={t('chat.forwardHintPlaceholder')}
               maxLength={1000}
+              clearable
             />
 
             {!!submitError && (
@@ -468,7 +617,13 @@ export function ForwardPostSheet() {
         </scroll-view>
 
         <view className="forward-sheet-footer">
-          <view className="btn-outline forward-cancel-btn" bindtap={closeForwardPost}>
+          <view
+            className="btn-outline forward-cancel-btn"
+            accessibility-element={true}
+            accessibility-label={t('common.cancel')}
+            accessibility-traits="button"
+            bindtap={closeForwardPost}
+          >
             <text className="btn-outline-text">{t('common.cancel')}</text>
           </view>
 
@@ -478,6 +633,9 @@ export function ForwardPostSheet() {
                 ? 'btn-primary forward-submit-btn btn-primary--disabled'
                 : 'btn-primary forward-submit-btn'
             }
+            accessibility-element={true}
+            accessibility-label={t('chat.forwardSend')}
+            accessibility-traits={totalSelected === 0 || submitting ? 'disabled' : 'button'}
             bindtap={() => {
               void handleSubmitForward();
             }}

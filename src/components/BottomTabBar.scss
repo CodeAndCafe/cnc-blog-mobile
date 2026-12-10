@@ -1,36 +1,80 @@
+.bottom-tab-wrapper {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: var(--z-chrome, 20);
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 12px 12px calc(10px + max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px))) 12px;
+  background-color: transparent;
+  overflow: visible;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+.bottom-tab-scroll-fade {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: calc(92px + max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  background-color: transparent;
+  background: var(--scroll-edge-bottom);
+  pointer-events: none;
+}
+
 .bottom-tab-bar {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: row;
   align-items: stretch;
   justify-content: space-around;
+  gap: 4px;
   width: 100%;
-  height: 62px;
-  padding: 0 6px 6px 6px;
-  background-color: var(--color-11);
-  border-top: 1px solid var(--border-subtle);
+  min-height: 60px;
+  padding: 5px 6px;
+  border-radius: var(--radius-capsule, 999px);
+  background-color: var(--surface-glass-regular);
+  -webkit-backdrop-filter: blur(26px) saturate(1.45);
+  backdrop-filter: blur(26px) saturate(1.45);
+  border: 1px solid var(--glass-specular-border);
+  box-shadow: var(--shadow-glass), var(--glass-specular-inset);
   flex-shrink: 0;
+  pointer-events: auto;
+  box-sizing: border-box;
+  overflow: hidden;
 }
 
 .bottom-tab-item {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   flex: 1;
-  gap: 2px;
-  position: relative;
-}
-
-.bottom-tab-indicator {
-  width: 28px;
-  height: 3px;
-  border-radius: 999px;
+  min-width: 0;
+  min-height: 50px;
+  padding: 4px 4px;
+  gap: 3px;
+  border-radius: var(--radius-capsule, 999px);
+  border: 1px solid transparent;
   background-color: transparent;
-  margin-bottom: 3px;
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: opacity 0.14s ease, transform 0.14s ease;
 }
 
-.bottom-tab-indicator--active {
-  background-color: var(--color-02);
+.bottom-tab-item:active {
+  opacity: 0.74;
+  transform: scale(0.96);
+}
+
+.bottom-tab-item--active {
+  background-color: var(--surface-tab-active);
+  border-color: var(--border-subtle);
 }
 
 .bottom-tab-icon-wrap {
@@ -39,53 +83,51 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  min-width: 28px;
-  height: 22px;
-}
-
-.bottom-tab-icon {
-  font-size: 17px;
-  line-height: 20px;
-  color: var(--color-05);
-}
-
-.bottom-tab-icon--active {
-  color: var(--color-02);
+  width: 44px;
+  height: 24px;
+  overflow: visible;
+  flex-shrink: 0;
 }
 
 .bottom-tab-badge {
   position: absolute;
-  top: -4px;
-  right: -10px;
+  top: -3px;
+  right: 2px;
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
+  min-width: 18px;
+  min-height: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-capsule, 999px);
   background-color: var(--color-09);
-  border: 1px solid var(--color-11);
+  border: 1.5px solid var(--canvas-bg);
+  box-sizing: border-box;
 }
 
 .bottom-tab-badge-text {
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 700;
-  line-height: 12px;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
   color: #ffffff;
   white-space: nowrap;
 }
 
 .bottom-tab-label {
+  max-width: 100%;
   font-size: 11px;
   font-weight: 500;
   line-height: 14px;
   color: var(--color-05);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .bottom-tab-label--active {
   font-weight: 700;
-  color: var(--color-02);
+  color: var(--accent-ink);
 }

@@ -7,6 +7,7 @@ export type BrandLogoVariant = 'header' | 'auth' | 'badge';
 
 export interface BrandLogoProps {
   variant?: BrandLogoVariant;
+  compact?: boolean;
   showTagline?: boolean;
   tagline?: string;
 }
@@ -15,12 +16,32 @@ const DEFAULT_TAGLINE = 'Brewing Ideas. Building Futures.';
 
 export function BrandLogo({
   variant = 'header',
+  compact = false,
   showTagline = false,
   tagline = DEFAULT_TAGLINE,
 }: BrandLogoProps) {
   const [imgError, setImgError] = useState(false);
 
   if (variant === 'badge') {
+    if (compact) {
+      return (
+        <view className="brand-logo brand-logo--badge brand-logo--badge-compact">
+          {!imgError ? (
+            <image
+              className="brand-logo-mark brand-logo-mark--badge-compact"
+              src={brandLogoMark}
+              mode="aspectFit"
+              binderror={() => setImgError(true)}
+            />
+          ) : (
+            <view className="brand-logo-fallback brand-logo-fallback--badge-compact">
+              <text className="brand-logo-fallback-text">C&amp;C</text>
+            </view>
+          )}
+        </view>
+      );
+    }
+
     return (
       <view className="brand-logo brand-logo--badge">
         {!imgError ? (

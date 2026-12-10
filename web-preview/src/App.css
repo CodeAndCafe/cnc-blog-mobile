@@ -11,12 +11,14 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
-  background-color: #050814;
-  color: #f4f6fb;
+  background-color: #070a17;
+  color: #f5f7fb;
   font-family:
-    Inter,
     -apple-system,
     BlinkMacSystemFont,
+    'SF Pro Text',
+    'SF Pro Display',
+    'Inter',
     'Segoe UI',
     Roboto,
     sans-serif;
@@ -28,7 +30,18 @@ body,
   width: 100%;
   height: 100vh;
   overflow: hidden;
-  background: radial-gradient(circle at top center, #141c3d 0%, #050814 65%);
+  background: radial-gradient(circle at top center, #141b36 0%, #070a17 68%);
+  color: #f5f7fb;
+}
+
+.preview-root--light {
+  background: radial-gradient(circle at top center, #f3f2ee 0%, #faf9f6 68%);
+  color: #11131a;
+}
+
+.preview-root--dark {
+  background: radial-gradient(circle at top center, #141b36 0%, #070a17 68%);
+  color: #f5f7fb;
 }
 
 .preview-header {
@@ -37,12 +50,27 @@ body,
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 54px;
-  padding: 8px 18px;
-  background-color: rgba(9, 13, 31, 0.92);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(8px);
+  min-height: 56px;
+  padding: 10px 18px;
+  background-color: rgba(14, 19, 40, 0.82);
+  border-bottom: 1px solid rgba(245, 247, 251, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 16px 40px rgba(0, 0, 0, 0.52),
+    0 2px 10px rgba(0, 0, 0, 0.3);
+  -webkit-backdrop-filter: blur(26px) saturate(1.45);
+  backdrop-filter: blur(26px) saturate(1.45);
   flex-shrink: 0;
+  z-index: 20;
+}
+
+.preview-root--light .preview-header {
+  background-color: rgba(252, 251, 248, 0.8);
+  border-bottom: 1px solid rgba(17, 19, 26, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 12px 32px rgba(17, 19, 26, 0.12),
+    0 2px 8px rgba(17, 19, 26, 0.06);
 }
 
 .preview-brand {
@@ -55,8 +83,13 @@ body,
   width: 10px;
   height: 10px;
   border-radius: 999px;
-  background: linear-gradient(135deg, #6941c6 0%, #f59e0b 100%);
-  box-shadow: 0 0 12px rgba(245, 158, 11, 0.7);
+  background: linear-gradient(135deg, #6941c6 0%, #d9823b 100%);
+  box-shadow: 0 0 12px rgba(217, 130, 59, 0.55);
+}
+
+.preview-root--light .preview-dot {
+  background: linear-gradient(135deg, #6941c6 0%, #a85218 100%);
+  box-shadow: 0 0 10px rgba(168, 82, 24, 0.4);
 }
 
 .preview-title {
@@ -66,17 +99,27 @@ body,
 }
 
 .preview-amp {
-  color: #f59e0b;
+  color: #d9823b;
+}
+
+.preview-root--light .preview-amp {
+  color: #a85218;
 }
 
 .preview-badge {
   font-size: 11px;
   font-weight: 600;
-  padding: 3px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
-  color: #d6c8ff;
-  background-color: rgba(105, 65, 198, 0.25);
-  border: 1px solid rgba(105, 65, 198, 0.55);
+  color: #b692f6;
+  background-color: rgba(182, 146, 246, 0.18);
+  border: 1px solid rgba(182, 146, 246, 0.36);
+}
+
+.preview-root--light .preview-badge {
+  color: #5b34b5;
+  background-color: rgba(91, 52, 181, 0.1);
+  border: 1px solid rgba(91, 52, 181, 0.24);
 }
 
 .preview-status-group {
@@ -93,33 +136,57 @@ body,
   font-size: 12px;
   padding: 4px 10px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background-color: rgba(255, 255, 255, 0.04);
-  color: #c0c5d0;
+  border: 1px solid rgba(245, 247, 251, 0.14);
+  background-color: rgba(245, 247, 251, 0.06);
+  color: #c2c8d6;
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-root--light .preview-status {
+  border: 1px solid rgba(17, 19, 26, 0.12);
+  background-color: rgba(17, 19, 26, 0.05);
+  color: #4b5563;
 }
 
 .preview-status-dot {
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  background-color: #9ca3af;
+  background-color: #9ba4b8;
 }
 
 .preview-status--ready .preview-status-dot {
-  background-color: #12b76a;
+  background-color: #6ce9a6;
+}
+
+.preview-root--light .preview-status--ready .preview-status-dot {
+  background-color: #026b40;
 }
 
 .preview-status--loading .preview-status-dot {
-  background-color: #f79009;
+  background-color: #d9823b;
+}
+
+.preview-root--light .preview-status--loading .preview-status-dot {
+  background-color: #a85218;
 }
 
 .preview-status--error {
-  border-color: rgba(192, 16, 72, 0.65);
-  color: #fda29b;
+  border-color: rgba(253, 164, 175, 0.55);
+  color: #fda4af;
+}
+
+.preview-root--light .preview-status--error {
+  border-color: rgba(180, 35, 24, 0.45);
+  color: #b42318;
 }
 
 .preview-status--error .preview-status-dot {
-  background-color: #f04438;
+  background-color: #fda4af;
+}
+
+.preview-root--light .preview-status--error .preview-status-dot {
+  background-color: #b42318;
 }
 
 .preview-proxy-pill {
@@ -127,35 +194,67 @@ body,
   font-weight: 600;
   padding: 4px 9px;
   border-radius: 999px;
-  color: #93c5fd;
-  background-color: rgba(2, 106, 162, 0.2);
-  border: 1px solid rgba(2, 106, 162, 0.45);
+  color: #7cd4fd;
+  background-color: rgba(2, 93, 142, 0.22);
+  border: 1px solid rgba(124, 212, 253, 0.35);
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-root--light .preview-proxy-pill {
+  color: #025d8e;
+  background-color: rgba(2, 93, 142, 0.1);
+  border: 1px solid rgba(2, 93, 142, 0.28);
 }
 
 .preview-btn {
   appearance: none;
   cursor: pointer;
-  height: 32px;
+  min-height: 36px;
   padding: 0 12px;
-  border-radius: 8px;
+  border-radius: 10px;
   font-size: 12px;
   font-weight: 600;
-  color: #f4f6fb;
-  background-color: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  color: #f5f7fb;
+  background-color: rgba(245, 247, 251, 0.1);
+  border: 1px solid rgba(245, 247, 251, 0.18);
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    transform 0.15s ease;
+}
+
+.preview-root--light .preview-btn {
+  color: #11131a;
+  background-color: rgba(17, 19, 26, 0.06);
+  border: 1px solid rgba(17, 19, 26, 0.14);
 }
 
 .preview-btn:hover {
-  background-color: rgba(255, 255, 255, 0.14);
+  background-color: rgba(245, 247, 251, 0.16);
+}
+
+.preview-root--light .preview-btn:hover {
+  background-color: rgba(17, 19, 26, 0.11);
+}
+
+.preview-btn:active {
+  transform: scale(0.98);
 }
 
 .preview-btn--primary {
+  color: #ffffff;
   background-color: #6941c6;
   border-color: #7f56d9;
 }
 
-.preview-btn--primary:hover {
+.preview-root--light .preview-btn--primary {
+  color: #ffffff;
+  background-color: #6941c6;
+  border-color: #5b34b5;
+}
+
+.preview-btn--primary:hover,
+.preview-root--light .preview-btn--primary:hover {
   background-color: #7f56d9;
 }
 
@@ -183,15 +282,22 @@ body,
   width: 390px;
   height: 844px;
   max-width: 100%;
-  max-height: calc(100vh - 94px);
+  max-height: calc(100vh - 96px);
   border-radius: 40px;
   padding: 12px;
-  background: linear-gradient(160deg, #1f2747 0%, #0d1226 100%);
-  border: 2px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(160deg, #1a2244 0%, #070a17 100%);
+  border: 2px solid rgba(245, 247, 251, 0.18);
   box-shadow:
-    0 32px 80px rgba(0, 0, 0, 0.65),
+    0 32px 80px rgba(0, 0, 0, 0.62),
     0 0 0 1px rgba(105, 65, 198, 0.28);
   overflow: hidden;
+}
+
+.preview-root--light .phone-bezel {
+  border-color: rgba(17, 19, 26, 0.22);
+  box-shadow:
+    0 24px 60px rgba(17, 19, 26, 0.24),
+    0 0 0 1px rgba(17, 19, 26, 0.08);
 }
 
 .phone-notch-bar {
@@ -206,8 +312,8 @@ body,
   width: 96px;
   height: 12px;
   border-radius: 999px;
-  background-color: #050814;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background-color: #070a17;
+  border: 1px solid rgba(245, 247, 251, 0.1);
 }
 
 .fullscreen-frame {
@@ -223,9 +329,66 @@ body,
   min-height: 0;
   width: 100%;
   overflow: hidden;
-  background-color: #090d1f;
+  background-color: #070a17;
+}
+
+.preview-root--light .lynx-viewport {
+  background-color: #faf9f6;
 }
 
 .phone-bezel .lynx-viewport {
   border-radius: 28px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .preview-header {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background-color: #10152b;
+    border-bottom-color: rgba(245, 247, 251, 0.24);
+  }
+
+  .preview-root--light .preview-header {
+    background-color: #ffffff;
+    border-bottom-color: rgba(17, 19, 26, 0.16);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preview-btn,
+  .preview-btn:active,
+  .preview-header,
+  .preview-status-dot {
+    transition: none;
+    animation: none;
+    transform: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .preview-header {
+    border-bottom-color: rgba(245, 247, 251, 0.52);
+  }
+
+  .preview-root--light .preview-header {
+    border-bottom-color: rgba(17, 19, 26, 0.52);
+  }
+
+  .preview-status {
+    border-color: rgba(245, 247, 251, 0.45);
+    color: #e2e8f0;
+  }
+
+  .preview-root--light .preview-status {
+    border-color: rgba(17, 19, 26, 0.45);
+    color: #2d3442;
+  }
+
+  .preview-btn {
+    border-color: rgba(245, 247, 251, 0.52);
+  }
+
+  .preview-root--light .preview-btn {
+    border-color: rgba(17, 19, 26, 0.52);
+  }
 }

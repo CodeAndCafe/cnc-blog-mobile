@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Code &amp; Cafe</string>
-    <string name="sso_dialog_title">Sign in — Code &amp; Cafe</string>
+    <string name="sso_dialog_title">Sign in · Code &amp; Cafe</string>
     <string name="sso_close_desc">Close sign-in window</string>
     <string name="error_title">Unable to load Code &amp; Cafe</string>
     <string name="error_webview_unavailable">Android System WebView is unavailable or disabled on this device. Please enable or update Android System WebView and try again.</string>

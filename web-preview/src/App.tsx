@@ -4,6 +4,7 @@ import type { LynxViewElement } from '@lynx-js/web-core/client';
 type ViewportMode = 'mobile' | 'fullscreen';
 type BundleStatus = 'loading' | 'ready' | 'error';
 type ThemeMode = 'dark' | 'light';
+type ThemePreference = 'system' | 'dark' | 'light';
 type LocaleCode = 'en' | 'vi' | 'ja';
 
 type HostGlobalProps = {
@@ -11,11 +12,22 @@ type HostGlobalProps = {
   token?: string;
   userId?: string;
   theme: ThemeMode;
+  themePreference: ThemePreference;
+  systemTheme: ThemeMode;
   locale: LocaleCode;
   platform: 'web-preview';
   ssoSupported: boolean;
   safeAreaTop: number;
   safeAreaBottom: number;
+  reduceTransparency: boolean;
+  reduceMotion: boolean;
+  moreContrast: boolean;
+};
+
+type A11yFlags = {
+  reduceTransparency: boolean;
+  reduceMotion: boolean;
+  moreContrast: boolean;
 };
 
 const BUNDLE_PATH = '/main.web.bundle';
@@ -26,7 +38,38 @@ declare global {
   interface Window {
     __cncAndroidBack?: () => void;
     __cncSsoSession?: (token: string, userId: string) => void;
+    __cncSystemThemeChanged?: (theme: ThemeMode) => void;
   }
+}
+
+function detectSystemTheme(): ThemeMode {
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+  } catch {
+    // Fall back to dark when matchMedia is unavailable.
+  }
+  return 'dark';
+}
+
+function detectA11yFlags(): A11yFlags {
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return {
+        reduceTransparency: window.matchMedia('(prefers-reduced-transparency: reduce)').matches,
+        reduceMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        moreContrast: window.matchMedia('(prefers-contrast: more)').matches,
+      };
+    }
+  } catch {
+    // Fall back to false when matchMedia is unavailable.
+  }
+  return {
+    reduceTransparency: false,
+    reduceMotion: false,
+    moreContrast: false,
+  };
 }
 
 function safeGetStorage(key: string): string | undefined {
@@ -57,13 +100,33 @@ function safeRemoveStorage(key: string): void {
   }
 }
 
-function normalizeTheme(raw?: string): ThemeMode {
+function normalizeThemeMode(raw?: string): ThemeMode {
   return raw === 'light' ? 'light' : 'dark';
 }
 
+function normalizeThemePreference(raw?: string): ThemePreference {
+  if (raw === 'light' || raw === 'dark' || raw === 'system') {
+    return raw;
+  }
+  return 'system';
+}
+
+function resolveTheme(preference: ThemePreference, systemTheme: ThemeMode): ThemeMode {
+  return preference === 'system' ? systemTheme : preference;
+}
+
 function normalizeLocale(raw?: string): LocaleCode {
-  if (raw === 'vi' || raw === 'ja') return raw;
-  return 'en';
+  if (raw === 'en' || raw === 'ja') return raw;
+  return 'vi';
+}
+
+function isSafeHttpsUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 function consumeSsoQueryParams(): { token?: string; userId?: string } {
@@ -93,7 +156,9 @@ function readInitialGlobalProps(): HostGlobalProps {
   const sso = consumeSsoQueryParams();
   const token = sso.token ?? safeGetStorage('token');
   const userId = sso.userId ?? safeGetStorage('userId');
-  const theme = normalizeTheme(safeGetStorage('theme'));
+  const systemTheme = detectSystemTheme();
+  const themePreference = normalizeThemePreference(safeGetStorage('theme'));
+  const theme = resolveTheme(themePreference, systemTheme);
   const locale = normalizeLocale(safeGetStorage('locale'));
   const host = window.location.hostname;
   const isLocalDev = host === 'localhost' || host === '127.0.0.1';
@@ -103,26 +168,29 @@ function readInitialGlobalProps(): HostGlobalProps {
     ...(token ? { token } : {}),
     ...(userId ? { userId } : {}),
     theme,
+    themePreference,
+    systemTheme,
     locale,
     platform: 'web-preview',
     ssoSupported: true,
     safeAreaTop: 0,
     safeAreaBottom: 0,
+    ...detectA11yFlags(),
   };
 }
 
 function extractErrorMessage(evt: Event): string {
   const detail = (evt as CustomEvent<{ message?: string; error?: unknown }>).detail;
   if (typeof detail?.message === 'string' && detail.message.trim()) {
-    return detail.message;
+    return detail.message.trim();
   }
   if (detail?.error instanceof Error && detail.error.message) {
     return detail.error.message;
   }
   if (typeof detail?.error === 'string' && detail.error.trim()) {
-    return detail.error;
+    return detail.error.trim();
   }
-  return 'Failed to load /main.web.bundle — run `npm run build` first.';
+  return 'Failed to load /main.web.bundle. Run `npm run build` first.';
 }
 
 export function App() {
@@ -131,13 +199,19 @@ export function App() {
   const [statusDetail, setStatusDetail] = useState<string>('Mounting main.web.bundle…');
   const [reloadKey, setReloadKey] = useState<number>(0);
   const [canGoBack, setCanGoBack] = useState<boolean>(false);
-  const [viewportTheme, setViewportTheme] = useState<ThemeMode>(() =>
-    normalizeTheme(safeGetStorage('theme')),
-  );
   const lynxViewRef = useRef<LynxViewElement | null>(null);
 
   const initialProps = useMemo(() => readInitialGlobalProps(), [reloadKey]);
   const initialPropsJson = useMemo(() => JSON.stringify(initialProps), [initialProps]);
+  const [viewportTheme, setViewportTheme] = useState<ThemeMode>(initialProps.theme);
+  const themePreferenceRef = useRef<ThemePreference>(initialProps.themePreference);
+  const systemThemeRef = useRef<ThemeMode>(initialProps.systemTheme);
+
+  useLayoutEffect(() => {
+    themePreferenceRef.current = initialProps.themePreference;
+    systemThemeRef.current = initialProps.systemTheme;
+    setViewportTheme(initialProps.theme);
+  }, [initialProps.theme, initialProps.themePreference, initialProps.systemTheme]);
 
   const handleNativeModulesCall = useCallback(
     (name: string, data: Record<string, unknown> | undefined, moduleName: string) => {
@@ -149,6 +223,11 @@ export function App() {
           const value = typeof data?.value === 'string' ? data.value : String(data?.value ?? '');
           if (key) {
             safeSetStorage(key, value);
+            if (key === 'theme') {
+              const pref = normalizeThemePreference(value);
+              themePreferenceRef.current = pref;
+              setViewportTheme(resolveTheme(pref, systemThemeRef.current));
+            }
           }
           return { ok: true };
         }
@@ -171,13 +250,28 @@ export function App() {
           }
           return { launched: false };
         }
+        case 'browser.openUrl': {
+          const url = typeof data?.url === 'string' ? data.url.trim() : '';
+          if (!url || !isSafeHttpsUrl(url)) {
+            return { opened: false };
+          }
+          window.open(url, '_blank', 'noopener,noreferrer');
+          return { opened: true };
+        }
         case 'nav.canGoBack': {
           setCanGoBack(Boolean(data?.canGoBack));
           return { ok: true };
         }
         case 'theme.set': {
-          const nextTheme = normalizeTheme(typeof data?.theme === 'string' ? data.theme : undefined);
-          safeSetStorage('theme', nextTheme);
+          const rawPref = data?.themePreference;
+          if (rawPref === 'system' || rawPref === 'light' || rawPref === 'dark') {
+            themePreferenceRef.current = rawPref;
+            safeSetStorage('theme', rawPref);
+          }
+          const nextTheme: ThemeMode =
+            data?.theme === 'light' || data?.theme === 'dark'
+              ? data.theme
+              : resolveTheme(themePreferenceRef.current, systemThemeRef.current);
           setViewportTheme(nextTheme);
           return { ok: true };
         }
@@ -211,6 +305,15 @@ export function App() {
       return trimmed;
     };
 
+    const dispatchSystemTheme = (resolvedSystemTheme: ThemeMode) => {
+      const normalized = normalizeThemeMode(resolvedSystemTheme);
+      systemThemeRef.current = normalized;
+      if (themePreferenceRef.current === 'system') {
+        setViewportTheme(normalized);
+      }
+      lynxViewRef.current?.sendGlobalEvent('systemThemeChanged', [{ theme: normalized }]);
+    };
+
     window.__cncAndroidBack = () => {
       lynxViewRef.current?.sendGlobalEvent('androidBack', []);
     };
@@ -221,10 +324,59 @@ export function App() {
       }
       lynxViewRef.current?.sendGlobalEvent('ssoSession', [{ token, userId }]);
     };
+    window.__cncSystemThemeChanged = (nextSystemTheme: ThemeMode) => {
+      dispatchSystemTheme(nextSystemTheme);
+    };
+
+    let mediaQuery: MediaQueryList | null = null;
+    const handleMediaChange = (evt: MediaQueryListEvent) => {
+      dispatchSystemTheme(evt.matches ? 'dark' : 'light');
+    };
+    const a11yQueries: MediaQueryList[] = [];
+    const handleA11yChange = () => {
+      const nextFlags = detectA11yFlags();
+      if (lynxViewRef.current) {
+        lynxViewRef.current.globalProps = {
+          ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+          ...nextFlags,
+        };
+        lynxViewRef.current.sendGlobalEvent('a11yChanged', [nextFlags]);
+      }
+    };
+    try {
+      if (typeof window.matchMedia === 'function') {
+        mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+        mediaQuery.addEventListener?.('change', handleMediaChange);
+        for (const query of [
+          '(prefers-reduced-transparency: reduce)',
+          '(prefers-reduced-motion: reduce)',
+          '(prefers-contrast: more)',
+        ]) {
+          const mq = window.matchMedia(query);
+          if (typeof mq.addEventListener === 'function') {
+            mq.addEventListener('change', handleA11yChange);
+          } else if (typeof mq.addListener === 'function') {
+            mq.addListener(handleA11yChange);
+          }
+          a11yQueries.push(mq);
+        }
+      }
+    } catch {
+      // Ignore matchMedia errors.
+    }
 
     return () => {
       delete window.__cncAndroidBack;
       delete window.__cncSsoSession;
+      delete window.__cncSystemThemeChanged;
+      mediaQuery?.removeEventListener?.('change', handleMediaChange);
+      for (const mq of a11yQueries) {
+        if (typeof mq.removeEventListener === 'function') {
+          mq.removeEventListener('change', handleA11yChange);
+        } else if (typeof mq.removeListener === 'function') {
+          mq.removeListener(handleA11yChange);
+        }
+      }
     };
   }, [initialProps, handleNativeModulesCall, reloadKey]);
 
@@ -255,7 +407,7 @@ export function App() {
           setStatusDetail(`main.web.bundle${kbLabel}`);
         } else {
           setStatus('error');
-          setStatusDetail(`HTTP ${res.status} loading /main.web.bundle — run npm run build`);
+          setStatusDetail(`HTTP ${res.status} loading /main.web.bundle. Run npm run build.`);
         }
       })
       .catch((err: unknown) => {
@@ -280,7 +432,7 @@ export function App() {
   };
 
   return (
-    <div className="preview-root">
+    <div className={`preview-root preview-root--${viewportTheme}`}>
       <header className="preview-header">
         <div className="preview-brand">
           <span className="preview-dot" />
@@ -328,7 +480,7 @@ export function App() {
 
           <div
             className="lynx-viewport"
-            style={{ backgroundColor: viewportTheme === 'light' ? '#ffffff' : '#090d1f' }}
+            style={{ backgroundColor: viewportTheme === 'light' ? '#faf9f6' : '#070a17' }}
           >
             <lynx-view
               key={reloadKey}

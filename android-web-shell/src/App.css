@@ -12,23 +12,47 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
-  background-color: #090d1f;
-  color: #f4f6fb;
+  background-color: #070a17;
+  color: #f5f7fb;
   font-family:
     -apple-system,
     BlinkMacSystemFont,
+    'SF Pro Text',
+    'SF Pro Display',
+    'Inter',
     'Segoe UI',
     Roboto,
     sans-serif;
+}
+
+@media (prefers-color-scheme: light) {
+  html,
+  body,
+  #root {
+    background-color: #faf9f6;
+    color: #11131a;
+  }
 }
 
 .shell-root {
   position: relative;
   width: 100%;
   height: 100%;
+  height: 100dvh;
   overflow: hidden;
+}
+
+.shell-root--dark {
+  background-color: #070a17;
+  color: #f5f7fb;
+}
+
+.shell-root--light {
+  background-color: #faf9f6;
+  color: #11131a;
 }
 
 .shell-overlay {
@@ -40,11 +64,22 @@ body,
   align-items: center;
   justify-content: center;
   gap: 18px;
-  padding: 28px;
-  background: radial-gradient(circle at 50% 35%, #161d3d 0%, #090d1f 70%);
-  color: #f4f6fb;
+  padding: calc(28px + env(safe-area-inset-top, 0px))
+    calc(28px + env(safe-area-inset-right, 0px))
+    calc(28px + env(safe-area-inset-bottom, 0px))
+    calc(28px + env(safe-area-inset-left, 0px));
   text-align: center;
   transition: opacity 0.22s ease;
+}
+
+.shell-overlay--dark {
+  background: radial-gradient(circle at 50% 35%, #141b36 0%, #070a17 70%);
+  color: #f5f7fb;
+}
+
+.shell-overlay--light {
+  background: radial-gradient(circle at 50% 35%, #f3f2ee 0%, #faf9f6 70%);
+  color: #11131a;
 }
 
 .shell-overlay--hidden {
@@ -56,12 +91,29 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 76px;
-  height: 76px;
+  width: 78px;
+  height: 78px;
   border-radius: 22px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(245, 158, 11, 0.28);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+  -webkit-backdrop-filter: blur(26px) saturate(1.45);
+  backdrop-filter: blur(26px) saturate(1.45);
+}
+
+.shell-overlay--dark .shell-logo-badge {
+  background-color: rgba(18, 24, 50, 0.88);
+  border: 1px solid rgba(245, 247, 251, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 16px 40px rgba(0, 0, 0, 0.52),
+    0 2px 10px rgba(0, 0, 0, 0.3);
+}
+
+.shell-overlay--light .shell-logo-badge {
+  background-color: rgba(255, 255, 255, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    0 12px 32px rgba(17, 19, 26, 0.12),
+    0 2px 8px rgba(17, 19, 26, 0.06);
 }
 
 .shell-wordmark {
@@ -69,26 +121,52 @@ body,
   font-size: 24px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  color: #ffffff;
+}
+
+.shell-overlay--dark .shell-wordmark {
+  color: #f5f7fb;
+}
+
+.shell-overlay--light .shell-wordmark {
+  color: #11131a;
 }
 
 .shell-wordmark-amp {
   color: #d9823b;
 }
 
+.shell-overlay--light .shell-wordmark-amp {
+  color: #a85218;
+}
+
 .shell-tagline {
   margin: -10px 0 0;
   font-size: 13px;
-  color: #9ca3af;
+}
+
+.shell-overlay--dark .shell-tagline {
+  color: #c2c8d6;
+}
+
+.shell-overlay--light .shell-tagline {
+  color: #4b5563;
 }
 
 .shell-spinner {
   width: 26px;
   height: 26px;
   border-radius: 999px;
-  border: 2.5px solid rgba(255, 255, 255, 0.14);
-  border-top-color: #f59e0b;
   animation: shell-spin 0.85s linear infinite;
+}
+
+.shell-overlay--dark .shell-spinner {
+  border: 2.5px solid rgba(245, 247, 251, 0.14);
+  border-top-color: #b692f6;
+}
+
+.shell-overlay--light .shell-spinner {
+  border: 2.5px solid rgba(17, 19, 26, 0.12);
+  border-top-color: #5b34b5;
 }
 
 @keyframes shell-spin {
@@ -101,7 +179,14 @@ body,
   margin: 0;
   font-size: 18px;
   font-weight: 700;
-  color: #ffffff;
+}
+
+.shell-overlay--dark .shell-error-title {
+  color: #f5f7fb;
+}
+
+.shell-overlay--light .shell-error-title {
+  color: #11131a;
 }
 
 .shell-error-message {
@@ -109,22 +194,85 @@ body,
   max-width: 320px;
   font-size: 13px;
   line-height: 1.5;
-  color: #cbd5e1;
   word-break: break-word;
+}
+
+.shell-overlay--dark .shell-error-message {
+  color: #c2c8d6;
+}
+
+.shell-overlay--light .shell-error-message {
+  color: #4b5563;
 }
 
 .shell-reload-btn {
   appearance: none;
-  border: 1px solid rgba(245, 158, 11, 0.65);
-  border-radius: 12px;
+  min-height: 44px;
+  border: 1px solid #6941c6;
+  border-radius: 14px;
   padding: 11px 26px;
   font-size: 14px;
   font-weight: 600;
-  color: #090d1f;
-  background: linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%);
+  color: #ffffff;
+  background-color: #6941c6;
   cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.15s ease;
 }
 
 .shell-reload-btn:active {
+  opacity: 0.82;
   transform: scale(0.98);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .shell-logo-badge {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .shell-overlay--dark .shell-logo-badge {
+    background-color: #10152b;
+    border-color: rgba(245, 247, 251, 0.24);
+  }
+
+  .shell-overlay--light .shell-logo-badge {
+    background-color: #ffffff;
+    border-color: rgba(17, 19, 26, 0.16);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-overlay {
+    transition: none;
+  }
+
+  .shell-spinner {
+    animation: none;
+  }
+
+  .shell-reload-btn,
+  .shell-reload-btn:active {
+    transition: none;
+    transform: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .shell-overlay--dark .shell-logo-badge {
+    border-color: rgba(245, 247, 251, 0.52);
+  }
+
+  .shell-overlay--light .shell-logo-badge {
+    border-color: rgba(17, 19, 26, 0.52);
+  }
+
+  .shell-overlay--dark .shell-tagline,
+  .shell-overlay--dark .shell-error-message {
+    color: #e2e8f0;
+  }
+
+  .shell-overlay--light .shell-tagline,
+  .shell-overlay--light .shell-error-message {
+    color: #2d3442;
+  }
 }

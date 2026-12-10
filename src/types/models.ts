@@ -2,6 +2,8 @@ export type LanguageCode = 'en' | 'vi' | 'ja';
 
 export type ThemeMode = 'dark' | 'light';
 
+export type ThemePreference = 'system' | 'dark' | 'light';
+
 export type TabKey = 'home' | 'chat' | 'write' | 'account';
 
 export type AuthScreenName = 'login' | 'register' | 'forgot-password' | 'profile';
@@ -15,6 +17,8 @@ export interface LynxGlobalProps {
   token?: string;
   userId?: string;
   theme?: ThemeMode;
+  themePreference?: ThemePreference;
+  systemTheme?: ThemeMode;
   locale?: LanguageCode;
   platform?: HostPlatform;
   ssoSupported?: boolean;
@@ -47,6 +51,65 @@ export interface IMyCvResponse {
   isCustomized?: boolean;
   isOwner?: boolean;
   updatedAt?: string;
+}
+
+export interface IPublicCvUser {
+  id: string;
+  username: string;
+  fullName: string;
+  avatarImageUrl: string;
+  createdAt?: string;
+}
+
+export interface IPublicCvSocialLink {
+  id?: string;
+  platform?: string;
+  label?: string;
+  url?: string;
+}
+
+export interface IPublicCvBlock {
+  id?: string;
+  type?: string;
+  title?: string;
+  subtitle?: string;
+  visible?: boolean;
+  span?: string;
+  styleVariant?: string;
+  data?: Record<string, unknown>;
+}
+
+export interface IPublicCvData {
+  isPublished?: boolean;
+  fullName?: string;
+  headline?: string;
+  tagline?: string;
+  bio?: string;
+  location?: string;
+  availability?: string;
+  avatarUrl?: string;
+  publicEmail?: string;
+  phone?: string;
+  website?: string;
+  resumePdfUrl?: string;
+  theme?: Record<string, unknown>;
+  socialLinks?: IPublicCvSocialLink[];
+  blocks?: IPublicCvBlock[];
+}
+
+export interface IPublicCvResponse {
+  user: IPublicCvUser;
+  cv: IPublicCvData;
+  posts?: IPostItem[];
+  isCustomized?: boolean;
+  isOwner?: boolean;
+  updatedAt?: string;
+}
+
+export interface IUploadImageResponse {
+  message?: string;
+  filePath: string;
+  url?: string;
 }
 
 export interface IPostAuthorProfile {

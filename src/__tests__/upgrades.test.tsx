@@ -20,6 +20,10 @@ import {
 } from '../components/HtmlRichContent';
 import { LynxInput } from '../components/LynxInput';
 import { PostCard } from '../components/PostCard';
+import {
+  ABOUT_ARCHITECTURE_LAYERS,
+  ABOUT_TEAM_MEMBERS,
+} from '../data/aboutTeam';
 import enLocale from '../locales/en.json';
 import jaLocale from '../locales/ja.json';
 import viLocale from '../locales/vi.json';
@@ -299,7 +303,7 @@ describe('LynxInput pre-filled mount sync & IME composition safety', () => {
     expect(execMock).toHaveBeenCalledTimes(1);
 
     const inputEl = findInputByPlaceholder(container, 'Type here');
-    expect(inputEl.getAttribute('placeholder-color')).toBe('var(--color-05)');
+    expect(inputEl.getAttribute('placeholder-color')).toBe('#c0c5d0');
 
     // While composing (Vietnamese Telex/VNI IME), rerendering with updated value must NOT call native setValue
     triggerLynxInput(inputEl, 'Xin chao a', { isComposing: true });
@@ -331,6 +335,37 @@ describe('LynxInput pre-filled mount sync & IME composition safety', () => {
       params: { value: '' },
     });
   });
+
+  it('uses concrete theme hex placeholder-color for dark (#c0c5d0) and light (#667085) modes', () => {
+    const darkView = render(
+      <AppProvider initialTheme="dark" initialLocale="en">
+        <LynxInput id="dark-ph-input" value="" onChange={vi.fn()} placeholder="Dark placeholder" />
+      </AppProvider>,
+    );
+    expect(
+      findInputByPlaceholder(darkView.container, 'Dark placeholder').getAttribute(
+        'placeholder-color',
+      ),
+    ).toBe('#c0c5d0');
+    darkView.unmount();
+
+    const lightView = render(
+      <AppProvider initialTheme="light" initialLocale="en">
+        <LynxInput
+          id="light-ph-input"
+          value=""
+          onChange={vi.fn()}
+          placeholder="Light placeholder"
+        />
+      </AppProvider>,
+    );
+    expect(
+      findInputByPlaceholder(lightView.container, 'Light placeholder').getAttribute(
+        'placeholder-color',
+      ),
+    ).toBe('#667085');
+    lightView.unmount();
+  });
 });
 
 describe('ChatScreen group member roster, Admin badge, and visible error handling', () => {
@@ -348,7 +383,7 @@ describe('ChatScreen group member roster, Admin badge, and visible error handlin
     vi.restoreAllMocks();
   });
 
-  it('renders collapsible Group Members panel with Admin badge and surfaces errors on addMembers / messages failure', async () => {
+  it('renders floating Group Info / Members sheet with Admin badge, retained selected chips, and visible error banners', async () => {
     const groupConversation = {
       id: GROUP_UUID,
       kind: 'group',
@@ -424,17 +459,20 @@ describe('ChatScreen group member roster, Admin badge, and visible error handlin
         );
       }
       if (url.includes('/api/chat/users?')) {
+        const isFilteredOut = url.includes('q=nobody');
         return Promise.resolve(
           new Response(
             JSON.stringify({
-              users: [
-                {
-                  id: EXTRA_USER_UUID,
-                  username: 'lanqa',
-                  fullName: 'Lan QA',
-                  avatarUrl: '',
-                },
-              ],
+              users: isFilteredOut
+                ? []
+                : [
+                    {
+                      id: EXTRA_USER_UUID,
+                      username: 'lanqa',
+                      fullName: 'Lan QA',
+                      avatarUrl: '',
+                    },
+                  ],
             }),
             { status: 200 },
           ),
@@ -465,8 +503,8 @@ describe('ChatScreen group member roster, Admin badge, and visible error handlin
       return <ChatScreen initialConversationId={GROUP_UUID} />;
     }
 
-    const { getByText } = render(
-      <AppProvider initialRoute={{ name: 'chat', conversationId: GROUP_UUID }}>
+    const { container, getAllByText, getByText } = render(
+      <AppProvider initialLocale="en" initialRoute={{ name: 'chat', conversationId: GROUP_UUID }}>
         <ChatHarness />
       </AppProvider>,
     );
@@ -474,13 +512,16 @@ describe('ChatScreen group member roster, Admin badge, and visible error handlin
     // 1. Failed getChatMessages surfaces visible error banner (not silent swallow)
     await waitFor(() => {
       expect(getByText('Messages temporarily unavailable')).toBeTruthy();
-      expect(getByText('Members')).toBeTruthy();
+      expect(container.querySelector('.chat-header-icon-btn')).not.toBeNull();
     });
 
-    // 2. Open collapsible Group Members panel -> shows roster + Admin badge
-    fireEvent.tap(getByText('Members'));
+    // 2. Open floating Chat Info / Group Members bottom sheet -> shows roster + Admin badge
+    fireEvent.tap(container.querySelector('.chat-header-icon-btn')!);
 
     await waitFor(() => {
+      expect(container.querySelector('.chat-sheet-overlay')).not.toBeNull();
+      expect(container.querySelector('.chat-sheet-backdrop')).not.toBeNull();
+      expect(getByText('Chat Info')).toBeTruthy();
       expect(getByText('Group Members (2)')).toBeTruthy();
       expect(getByText('Lead Admin')).toBeTruthy();
       expect(getByText('@adminuser')).toBeTruthy();
@@ -489,15 +530,31 @@ describe('ChatScreen group member roster, Admin badge, and visible error handlin
       expect(getByText('@minhdev')).toBeTruthy();
     });
 
-    // 3. Open + Add Members, select Lan QA, submit -> failed request shows visible error banner
-    fireEvent.tap(getByText('+ Add Members'));
+    // 3. Open Add Members, select Lan QA, verify chip retained across search, submit -> visible error
+    fireEvent.tap(getByText('Add Members'));
 
     await waitFor(() => {
       expect(getByText('Lan QA')).toBeTruthy();
     });
 
     fireEvent.tap(getByText('Lan QA'));
-    fireEvent.tap(getByText('Add Selected'));
+
+    await waitFor(() => {
+      expect(container.querySelector('.chat-selected-chips-strip')).not.toBeNull();
+      expect(getByText('Add Selected (1)')).toBeTruthy();
+    });
+
+    // Change search query so candidate list empties -> selected chip stays retained
+    const searchAddInput = container.querySelector('#chat-add-members-search');
+    expect(searchAddInput).not.toBeNull();
+    triggerLynxInput(searchAddInput!, 'nobody');
+
+    await waitFor(() => {
+      expect(container.querySelector('.chat-selected-chips-strip')).not.toBeNull();
+      expect(getAllByText('Lan QA').length).toBeGreaterThanOrEqual(1);
+    });
+
+    fireEvent.tap(getByText('Add Selected (1)'));
 
     await waitFor(() => {
       expect(getByText('Forbidden to add members')).toBeTruthy();
@@ -660,7 +717,10 @@ describe('PostDetailScreen comment editing, two-tap delete, and empty recent-pos
     }
 
     const { container, getByText, queryByText } = render(
-      <AppProvider initialRoute={{ name: 'post-detail', slugOrTitle: 'solo-article' }}>
+      <AppProvider
+        initialLocale="en"
+        initialRoute={{ name: 'post-detail', slugOrTitle: 'solo-article' }}
+      >
         <DetailHarness />
       </AppProvider>,
     );
@@ -728,7 +788,7 @@ describe('AuthScreens & NewPostScreen security / validation', () => {
     expect(isValidIsoDate('01-01-2000')).toBe(false);
 
     const { container, getAllByText, getByText } = render(
-      <AppProvider initialRoute={{ name: 'register' }}>
+      <AppProvider initialLocale="en" initialRoute={{ name: 'register' }}>
         <CreateAccountScreen />
       </AppProvider>,
     );
@@ -750,7 +810,7 @@ describe('AuthScreens & NewPostScreen security / validation', () => {
 
   it('ForgotPasswordScreen guides users to Rauthy SSO recovery without fake reset email banner', () => {
     const { getByText, queryByText } = render(
-      <AppProvider initialRoute={{ name: 'forgot-password' }}>
+      <AppProvider initialLocale="en" initialRoute={{ name: 'forgot-password' }}>
         <ForgotPasswordScreen />
       </AppProvider>,
     );
@@ -764,19 +824,30 @@ describe('AuthScreens & NewPostScreen security / validation', () => {
     setApiBaseUrl(DEFAULT_PRODUCTION_API_URL);
 
     const { getByText } = render(
-      <AppProvider initialRoute={{ name: 'login' }}>
+      <AppProvider initialLocale="en" initialRoute={{ name: 'login' }}>
         <LoginScreen />
       </AppProvider>,
     );
     expect(getByText('Welcome back to Code & Cafe')).toBeTruthy();
     expect(getByText('Sign in with Rauthy SSO')).toBeTruthy();
 
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify({ status: 'ok', uptime: 60 }), { status: 200 }),
-    ) as unknown as typeof fetch;
+    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.endsWith('/health')) {
+        return Promise.resolve(new Response(JSON.stringify({ status: 'ok', uptime: 60 }), { status: 200 }));
+      }
+      if (url.endsWith('/api/about')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ status: 'ok', name: 'CNC Blog Backend API', timestamp: '2026-12-03T04:00:00.000Z' }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    }) as unknown as typeof fetch;
 
     const aboutView = render(
-      <AppProvider initialRoute={{ name: 'about' }}>
+      <AppProvider initialLocale="en" initialRoute={{ name: 'about' }}>
         <AboutScreen />
       </AppProvider>,
     );
@@ -804,13 +875,28 @@ describe('i18n locale parity across en.json, vi.json, and ja.json', () => {
     expect(viLocale.common.tagline).toBe('Brewing Ideas. Building Futures.');
     expect(jaLocale.common.tagline).toBe('Brewing Ideas. Building Futures.');
 
+    const forbiddenLeakRe = /hypertek|fpt\s*software|\bfpt\b|ugotechs|duy\s*tan|penguin/i;
+
     for (const localeObj of [enLocale, viLocale, jaLocale]) {
       const values = collectLeafValues(localeObj as Record<string, unknown>);
       for (const value of values) {
         expect(value.trim().length).toBeGreaterThan(0);
         expect(value).not.toMatch(/cnc\s*blog/i);
         expect(value).not.toContain('/svg?');
+        expect(value).not.toMatch(/[—–]/);
+        expect(value).not.toMatch(forbiddenLeakRe);
       }
+    }
+
+    for (const lang of ['vi', 'en', 'ja'] as const) {
+      expect(ABOUT_TEAM_MEMBERS[lang].length).toBe(3);
+      expect(ABOUT_ARCHITECTURE_LAYERS[lang].length).toBe(5);
+      const serialized = JSON.stringify({
+        team: ABOUT_TEAM_MEMBERS[lang],
+        layers: ABOUT_ARCHITECTURE_LAYERS[lang],
+      });
+      expect(serialized).not.toMatch(/[—–]/);
+      expect(serialized).not.toMatch(forbiddenLeakRe);
     }
   });
 });

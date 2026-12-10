@@ -2,14 +2,24 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  border-radius: 16px;
+  box-sizing: border-box;
+  border-radius: var(--radius-card, 22px);
   padding: 14px;
-  gap: 10px;
+  gap: 12px;
   background-color: var(--surface-card);
   border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+
+  &:active {
+    opacity: 0.92;
+    transform: scale(0.992);
+  }
 }
 
 .post-card--compact {
+  border-radius: var(--radius-card-compact, 18px);
   padding: 12px;
   gap: 10px;
 }
@@ -18,7 +28,10 @@
   display: flex;
   flex-direction: column;
   width: 100%;
+  min-width: 0;
   gap: 12px;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .post-card-main--compact {
@@ -29,16 +42,17 @@
 
 .post-card-image {
   width: 100%;
-  height: 180px;
-  border-radius: 12px;
+  height: 188px;
+  border-radius: var(--radius-media, 12px);
   background-color: var(--surface-input);
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .post-card-image--compact {
   width: 104px;
   height: 86px;
-  border-radius: 10px;
+  border-radius: var(--radius-media-compact, 10px);
 }
 
 .post-card-image-fallback {
@@ -47,24 +61,20 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  height: 180px;
-  border-radius: 12px;
-  background-color: #6941c6;
-  background: linear-gradient(135deg, #6941c6, #3538cd);
+  height: 188px;
+  border-radius: var(--radius-media, 12px);
+  background-color: var(--brand-code-start);
+  background: linear-gradient(135deg, var(--brand-code-start), var(--brand-cafe-start));
   flex-shrink: 0;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .post-card-image-fallback--compact {
   width: 104px;
   height: 86px;
-  border-radius: 10px;
-}
-
-.post-card-fallback-label {
-  color: #ffffff;
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 1px;
+  border-radius: var(--radius-media-compact, 10px);
+  overflow: hidden;
 }
 
 .post-card-body {
@@ -73,28 +83,52 @@
   flex: 1;
   min-width: 0;
   gap: 6px;
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .post-card-meta-row {
   display: flex;
   flex-direction: row;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
+  width: 100%;
+  min-width: 0;
   gap: 6px;
-}
-
-.post-card-date {
-  color: var(--color-02);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 18px;
+  overflow: hidden;
 }
 
 .post-card-author {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 56%;
   color: var(--color-05);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
   line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.post-card-meta-dot {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.post-card-date {
+  flex-shrink: 1;
+  min-width: 0;
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .post-card-title-row {
@@ -102,16 +136,22 @@
   flex-direction: row;
   align-items: flex-start;
   justify-content: space-between;
+  width: 100%;
+  min-width: 0;
   gap: 8px;
 }
 
 .post-card-title {
   flex: 1;
+  width: 100%;
   min-width: 0;
-  font-size: 18px;
+  font-size: 19px;
   font-weight: 700;
-  line-height: 24px;
+  line-height: 25px;
+  letter-spacing: -0.25px;
   color: var(--color-01);
+  overflow-wrap: anywhere;
+  word-break: break-word;
   text-overflow: ellipsis;
   overflow: hidden;
 }
@@ -119,31 +159,67 @@
 .post-card-title--compact {
   font-size: 15px;
   line-height: 21px;
+  letter-spacing: -0.15px;
 }
 
 .post-card-arrow {
   font-size: 16px;
   font-weight: 700;
-  line-height: 22px;
-  color: var(--color-01);
+  line-height: 24px;
+  color: var(--ink-muted);
   flex-shrink: 0;
 }
 
 .post-card-description {
+  width: 100%;
+  min-width: 0;
   font-size: 14px;
   font-weight: 400;
-  line-height: 20px;
+  line-height: 21px;
   color: var(--color-05);
+  overflow-wrap: anywhere;
+  word-break: break-word;
   text-overflow: ellipsis;
   overflow: hidden;
+}
+
+.post-card-description--compact {
+  font-size: 13px;
+  line-height: 19px;
 }
 
 .post-card-tags {
   display: flex;
   flex-direction: row;
   flex-wrap: wrap;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
   gap: 6px;
   margin-top: 4px;
+  overflow: hidden;
+}
+
+.post-card-more-tag {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 26px;
+  padding: 2px 9px;
+  border-radius: var(--radius-capsule, 999px);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface-input);
+  flex-shrink: 0;
+}
+
+.post-card-more-tag-text {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-05);
+  white-space: nowrap;
 }
 
 .post-card-actions {
@@ -151,8 +227,10 @@
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding-top: 8px;
+  width: 100%;
+  min-width: 0;
+  gap: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
 }
 
@@ -161,24 +239,34 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  height: 28px;
-  padding: 0 11px;
-  border-radius: 999px;
+  min-height: 40px;
+  padding: 0 14px;
+  gap: 6px;
+  border-radius: var(--radius-capsule, 999px);
   border: 1px solid var(--border-subtle);
   background-color: var(--surface-input);
+  box-sizing: border-box;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+
+  &:active {
+    opacity: 0.78;
+    transform: scale(0.97);
+  }
 }
 
 .post-card-action-pill--primary {
-  border-color: var(--color-02);
+  border-color: var(--border-strong);
   background-color: var(--surface-pill);
 }
 
 .post-card-action-text {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
+  line-height: 16px;
   color: var(--color-01);
+  white-space: nowrap;
 }
 
 .post-card-action-text--primary {
-  color: var(--color-02);
+  color: var(--accent-ink);
 }

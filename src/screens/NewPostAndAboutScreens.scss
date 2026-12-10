@@ -5,14 +5,29 @@
 }
 
 /* ============================================================
-   NewPostScreen — Auth Gate
+   NewPostScreen - Shell & Auth Gate
    ============================================================ */
+.compose-screen-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background-color: var(--color-11);
+  overflow: hidden;
+}
+
+.compose-scroll-container {
+  padding-top: calc(14px + var(--chrome-top, 0px));
+  padding-bottom: 20px;
+}
+
 .compose-gate-screen {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding-top: 48px;
+  padding-top: calc(48px + var(--chrome-top, 0px));
 }
 
 .compose-gate-card {
@@ -22,6 +37,7 @@
   width: 100%;
   gap: 12px;
   padding: 28px 20px;
+  border-radius: var(--radius-card, 22px);
 }
 
 .compose-gate-badge {
@@ -33,13 +49,7 @@
   height: 56px;
   border-radius: 28px;
   background-color: var(--surface-pill);
-  border: 1px solid rgba(105, 65, 198, 0.35);
-}
-
-.compose-gate-badge-text {
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--color-02);
+  border: 1px solid var(--accent-ink);
 }
 
 .compose-gate-title {
@@ -63,7 +73,7 @@
 }
 
 /* ============================================================
-   NewPostScreen — Composer Header & Segmented Toggle
+   NewPostScreen - Composer Header & Segmented Toggle
    ============================================================ */
 .compose-header {
   display: flex;
@@ -78,20 +88,28 @@
   width: 100%;
   padding: 4px;
   gap: 6px;
-  border-radius: 14px;
+  border-radius: var(--radius-control, 14px);
   background-color: var(--surface-input);
   border: 1px solid var(--border-subtle);
+  box-sizing: border-box;
 }
 
-.compose-segment {
+.compose-segment,
+.compose-mode-tab {
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: center;
   flex: 1;
-  height: 38px;
-  border-radius: 10px;
+  min-height: 44px;
+  border-radius: var(--radius-control-inner, 10px);
   background-color: transparent;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+
+  &:active {
+    opacity: 0.78;
+    transform: scale(0.985);
+  }
 }
 
 .compose-segment--active {
@@ -109,7 +127,7 @@
 }
 
 /* ============================================================
-   NewPostScreen — Form & Sections
+   NewPostScreen - Form & Sections
    ============================================================ */
 .compose-form {
   display: flex;
@@ -123,11 +141,13 @@
   flex-direction: column;
   width: 100%;
   gap: 12px;
+  overflow: hidden;
 }
 
 .compose-section-header {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   width: 100%;
@@ -144,10 +164,11 @@
 .compose-section-meta {
   font-size: 12px;
   line-height: 16px;
+  font-variant-numeric: tabular-nums;
   color: var(--color-05);
 }
 
-/* Cover image presets + 16:9 preview */
+/* Cover image presets, upload helper & 16:9 preview */
 .cover-presets-row {
   display: flex;
   flex-direction: row;
@@ -167,10 +188,16 @@
   border-radius: 12px;
   border: 2px solid var(--border-subtle);
   background-color: var(--surface-input);
+  overflow: hidden;
+
+  &:active {
+    opacity: 0.78;
+    transform: scale(0.98);
+  }
 }
 
 .cover-preset-btn--active {
-  border-color: var(--color-02);
+  border-color: var(--accent-ink);
   background-color: var(--surface-pill);
 }
 
@@ -186,10 +213,28 @@
   font-weight: 600;
   line-height: 16px;
   color: var(--color-05);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
 }
 
 .cover-preset-label--active {
-  color: var(--color-02);
+  color: var(--accent-ink);
+}
+
+.cover-upload-btn {
+  width: 100%;
+  min-height: 44px;
+  gap: 8px;
+  border-color: var(--accent-ink);
+  background-color: var(--surface-pill);
+}
+
+.cover-upload-btn-text {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent-ink);
 }
 
 .cover-preview-frame {
@@ -204,7 +249,8 @@
 
 .cover-preview-image {
   width: 100%;
-  height: 180px;
+  aspect-ratio: 16 / 9;
+  height: auto;
 }
 
 .cover-preview-placeholder {
@@ -213,11 +259,19 @@
   align-items: center;
   justify-content: center;
   width: 100%;
-  height: 180px;
+  aspect-ratio: 16 / 9;
+  height: auto;
+  min-height: 150px;
   padding: 16px;
+  box-sizing: border-box;
   border-radius: 12px;
   border: 1px dashed var(--border-strong);
   background-color: var(--surface-input);
+}
+
+.cover-preview-placeholder--error {
+  border-color: var(--danger-ink);
+  background-color: var(--danger-bg);
 }
 
 .cover-preview-placeholder-text {
@@ -225,6 +279,16 @@
   line-height: 19px;
   color: var(--color-05);
   text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.cover-preview-error-text {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 19px;
+  color: var(--danger-ink);
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
 /* Categories input, suggestions, and selected chips */
@@ -244,6 +308,7 @@
 }
 
 .category-add-btn {
+  min-height: 44px;
   height: 44px;
   padding: 0 16px;
   flex-shrink: 0;
@@ -251,6 +316,16 @@
 
 .category-add-btn--disabled {
   opacity: 0.45;
+}
+
+.compose-field-error {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--danger-ink);
+  width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .compose-helper-note {
@@ -268,6 +343,7 @@
   border-radius: 12px;
   background-color: var(--surface-input);
   border: 1px solid var(--border-subtle);
+  overflow: hidden;
 }
 
 .category-chips-wrap {
@@ -298,10 +374,32 @@
   font-weight: 700;
   line-height: 16px;
   letter-spacing: 0.8px;
-  color: var(--color-02);
+  color: var(--accent-ink);
 }
 
-/* Action bar */
+/* Fixed Docked Bottom Action Bar (Opaque Content-Layer Surface - NO Glass) */
+.compose-docked-footer {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 8px;
+  flex-shrink: 0;
+  border-top: 1px solid var(--border-subtle);
+  background-color: var(--surface-card);
+  margin-bottom: var(--chrome-bottom, 0px);
+  padding: 12px 16px;
+  box-sizing: border-box;
+}
+
+.compose-docked-error {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--danger-ink);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .compose-actions-row {
   display: flex;
   flex-direction: row;
@@ -311,16 +409,32 @@
 }
 
 .compose-reset-btn {
+  min-height: 46px;
   height: 46px;
   padding: 0 18px;
+  flex-shrink: 0;
 }
 
 .compose-publish-btn {
   flex: 1;
+  min-height: 46px;
+}
+
+.compose-confirm-reset-btn {
+  flex: 1;
+  min-height: 46px;
+  height: 46px;
+}
+
+.compose-cancel-reset-btn {
+  min-height: 46px;
+  height: 46px;
+  padding: 0 18px;
+  flex-shrink: 0;
 }
 
 /* ============================================================
-   AboutScreen — Editorial Header & Blockquote
+   AboutScreen - Code & Cafe Brand Hero
    ============================================================ */
 .about-hero {
   display: flex;
@@ -328,7 +442,7 @@
   align-items: center;
   width: 100%;
   gap: 10px;
-  padding: 8px 4px 14px 4px;
+  padding: 8px 4px 16px 4px;
   border-bottom: 1px solid var(--border-subtle);
 }
 
@@ -340,65 +454,445 @@
   padding: 4px 12px;
   border-radius: 999px;
   background-color: var(--surface-pill);
-  border: 1px solid rgba(105, 65, 198, 0.3);
+  border: 1px solid var(--accent-ink);
 }
 
 .about-eyebrow-text {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   line-height: 16px;
-  color: var(--color-02);
+  color: var(--accent-ink);
 }
 
 .about-hero-title {
-  font-size: 26px;
+  font-size: 24px;
   font-weight: 700;
-  line-height: 34px;
+  line-height: 32px;
   color: var(--color-01);
   text-align: center;
 }
 
 .about-hero-subtitle {
-  font-size: 15px;
-  line-height: 23px;
+  font-size: 14px;
+  line-height: 22px;
   color: var(--color-05);
   text-align: center;
 }
 
-.about-quote-card {
+/* ============================================================
+   AboutScreen - Equal 3-Engineer Team Cards
+   ============================================================ */
+.about-section {
   display: flex;
   flex-direction: column;
   width: 100%;
-  padding: 14px 16px;
-  border-left: 3px solid var(--color-02);
-  border-radius: 10px;
-  background-color: var(--surface-card);
-  border-top: 1px solid var(--border-subtle);
-  border-right: 1px solid var(--border-subtle);
-  border-bottom: 1px solid var(--border-subtle);
+  gap: 12px;
 }
 
-.about-quote-text {
+.about-section-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.about-team-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 12px;
+}
+
+.about-member-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.about-member-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.about-member-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background-color: var(--surface-input);
+}
+
+.about-member-avatar--fallback {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.about-member-avatar-text {
   font-size: 16px;
-  font-style: italic;
-  font-weight: 500;
-  line-height: 24px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.about-member-identity {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.about-member-name {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 22px;
   color: var(--color-01);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.about-member-handle {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--color-05);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.about-member-role-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface-input);
+  overflow: hidden;
+}
+
+.about-member-role-text {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.about-member-focus {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-01);
+  overflow-wrap: anywhere;
+}
+
+.about-member-skills {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+
+.about-skill-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background-color: var(--surface-input);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.about-skill-chip-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-05);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.about-member-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.about-member-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 12px;
+  gap: 6px;
+  border-radius: 12px;
+  overflow: hidden;
+
+  &:active {
+    opacity: 0.78;
+    transform: scale(0.985);
+  }
+}
+
+.about-member-btn--dm {
+  border: 1px solid var(--accent-ink);
+  background-color: var(--surface-pill);
+}
+
+.about-member-btn--cv {
+  border: 1px solid var(--border-strong);
+  background-color: transparent;
+}
+
+.about-member-btn-text {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-01);
+  white-space: nowrap;
+}
+
+.about-member-btn-text--accent {
+  color: var(--accent-ink);
 }
 
 /* ============================================================
-   AboutScreen — Live Rust API Status Card
+   AboutScreen - Interactive 5-Layer Architecture Selector
+   ============================================================ */
+.about-arch-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 12px;
+  overflow: hidden;
+}
+
+.about-arch-selector {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.about-arch-chip,
+.about-arch-tab {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  border-radius: var(--radius-control, 14px);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--surface-input);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+
+  &:active {
+    opacity: 0.78;
+    transform: scale(0.97);
+  }
+}
+
+.about-arch-chip--active {
+  border-color: var(--color-02);
+  background-color: var(--color-02);
+}
+
+.about-arch-chip-text {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-05);
+}
+
+.about-arch-chip-text--active {
+  color: #ffffff;
+}
+
+.about-arch-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 12px;
+  background-color: var(--surface-input);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.about-arch-detail-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.about-arch-code-badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background-color: var(--color-02);
+  flex-shrink: 0;
+}
+
+.about-arch-code-badge-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.about-arch-layer-title {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 21px;
+  color: var(--color-01);
+  flex: 1;
+  min-width: 0;
+}
+
+.about-arch-layer-sub {
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--color-05);
+  overflow-wrap: anywhere;
+}
+
+.about-arch-protocol-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.about-arch-protocol-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--info-ink);
+  overflow-wrap: anywhere;
+}
+
+.about-arch-decision {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-01);
+  overflow-wrap: anywhere;
+}
+
+.about-arch-owners {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.about-arch-owner-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--surface-card);
+}
+
+.about-arch-owner-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.about-arch-owner-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-01);
+}
+
+.about-stack-badges {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 6px;
+}
+
+.about-stack-badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background-color: var(--surface-pill);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.about-stack-badge-text {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--accent-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* ============================================================
+   AboutScreen - Live Rust API Telemetry Card
    ============================================================ */
 .about-status-card {
   display: flex;
   flex-direction: column;
   width: 100%;
   gap: 14px;
+  overflow: hidden;
 }
 
 .about-status-header {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   width: 100%;
@@ -424,12 +918,12 @@
 
 .about-status-pill--online {
   background-color: var(--success-bg);
-  border-color: rgba(2, 122, 72, 0.45);
+  border-color: var(--success-ink);
 }
 
 .about-status-pill--offline {
   background-color: var(--danger-bg);
-  border-color: rgba(192, 16, 72, 0.45);
+  border-color: var(--danger-ink);
 }
 
 .about-status-pill--checking {
@@ -443,14 +937,15 @@
   width: 8px;
   height: 8px;
   border-radius: 4px;
+  flex-shrink: 0;
 }
 
 .about-status-dot--online {
-  background-color: var(--color-08);
+  background-color: var(--success-ink);
 }
 
 .about-status-dot--offline {
-  background-color: var(--color-09);
+  background-color: var(--danger-ink);
 }
 
 .about-status-dot--checking {
@@ -464,11 +959,11 @@
 }
 
 .about-status-pill-text--online {
-  color: var(--color-08);
+  color: var(--success-ink);
 }
 
 .about-status-pill-text--offline {
-  color: var(--color-09);
+  color: var(--danger-ink);
 }
 
 .about-status-pill-text--checking {
@@ -484,6 +979,8 @@
   border-radius: 12px;
   background-color: var(--surface-input);
   border: 1px solid var(--border-subtle);
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .about-kv-row {
@@ -493,6 +990,13 @@
   justify-content: space-between;
   width: 100%;
   gap: 12px;
+  min-width: 0;
+}
+
+.about-kv-row--stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
 }
 
 .about-kv-label {
@@ -507,59 +1011,40 @@
   font-size: 13px;
   font-weight: 600;
   line-height: 18px;
+  font-variant-numeric: tabular-nums;
   color: var(--color-01);
   text-align: right;
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.about-kv-value--stacked {
+  text-align: left;
+  width: 100%;
+  flex: none;
+  word-break: break-all;
 }
 
 .about-kv-value--mono {
-  color: var(--color-02);
+  color: var(--accent-ink);
 }
 
-.about-refresh-btn {
-  width: 100%;
-}
-
-/* ============================================================
-   AboutScreen — Tech Stack Card & Back CTA
-   ============================================================ */
-.about-stack-card {
+.about-telemetry-actions {
   display: flex;
   flex-direction: column;
   width: 100%;
   gap: 10px;
 }
 
-.about-stack-headline {
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
-  color: var(--color-02);
-}
-
-.about-stack-badges {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
+.about-refresh-btn {
   width: 100%;
+  min-height: 44px;
   gap: 8px;
-  margin-top: 2px;
 }
 
-.about-stack-badge {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background-color: var(--surface-pill);
-  border: 1px solid rgba(105, 65, 198, 0.28);
-}
-
-.about-stack-badge-text {
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 16px;
-  color: var(--color-02);
+.about-web-link-btn {
+  width: 100%;
+  min-height: 46px;
+  gap: 8px;
 }

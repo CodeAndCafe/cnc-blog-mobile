@@ -13,10 +13,12 @@ import {
   API_ENDPOINTS,
   DEFAULT_PRODUCTION_API_URL,
   clearOnUnauthorized,
+  createDirectConversation,
   forwardPostToChat,
   getApiBaseUrl,
   getChatConversations,
   getChatMessages,
+  getChatUsers,
   getLynxRuntime,
   getMyCv,
   getNativeModulesRuntime,
@@ -50,6 +52,7 @@ import type {
   SsoSessionEventPayload,
   TabKey,
   ThemeMode,
+  ThemePreference,
 } from '../types/models';
 
 export type BackHandler = () => boolean;
@@ -69,6 +72,8 @@ export interface AuthState {
 
 export interface AppContextValue {
   theme: ThemeMode;
+  themePreference: ThemePreference;
+  setThemePreference: (pref: ThemePreference) => void;
   setTheme: (mode: ThemeMode) => void;
   toggleTheme: () => void;
   locale: LanguageCode;
@@ -97,6 +102,14 @@ export interface AppContextValue {
   notifications: INotificationItem[];
   unreadNotifications: number;
   notificationsLoading: boolean;
+  notificationsOpen: boolean;
+  openNotifications: () => void;
+  closeNotifications: () => void;
+  toggleNotifications: () => void;
+  notificationsConnected: boolean;
+  isMarkingAllNotifications: boolean;
+  latestNotificationToast: INotificationItem | null;
+  dismissNotificationToast: () => void;
   refreshNotifications: () => Promise<void>;
   markNotificationAsRead: (id: string) => Promise<void>;
   markAllNotificationsAsRead: () => Promise<void>;
@@ -115,9 +128,14 @@ export interface AppContextValue {
   closeForwardPost: () => void;
   dmPostAuthor: (post: IPostItem) => Promise<void>;
   markChatRead: (conversationId: string) => Promise<void>;
+  openExternalUrl: (url: string) => boolean;
+  openDirectChatByUsername: (username: string) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
+
+const NOTIFICATION_TOAST_DURATION_MS = 5_000;
+const FALLBACK_STORAGE_PREFIX = 'codeandcafe_mobile_';
 
 interface NativeBridgeLike {
   call?: (
@@ -136,6 +154,20 @@ interface RegisteredBackHandler {
   id: string;
   priority: number;
   handler: BackHandler;
+}
+
+interface SystemThemeWindowLike {
+  __cncSystemThemeChanged?: (theme: ThemeMode) => void;
+  matchMedia?: (query: string) => {
+    matches: boolean;
+    addEventListener?: (type: string, listener: (evt: { matches: boolean }) => void) => void;
+    removeEventListener?: (type: string, listener: (evt: { matches: boolean }) => void) => void;
+    addListener?: (listener: (evt: { matches: boolean }) => void) => void;
+    removeListener?: (listener: (evt: { matches: boolean }) => void) => void;
+  };
+  localStorage?: Storage;
+  open?: (url?: string | URL, target?: string, features?: string) => Window | null;
+  location?: Location;
 }
 
 function readGlobalProps(): LynxGlobalProps {
@@ -157,6 +189,18 @@ function readGlobalProps(): LynxGlobalProps {
     }
     if (obj.theme === 'dark' || obj.theme === 'light') {
       result.theme = obj.theme;
+    }
+    if (
+      obj.themePreference === 'system' ||
+      obj.themePreference === 'dark' ||
+      obj.themePreference === 'light'
+    ) {
+      result.themePreference = obj.themePreference;
+    } else if (obj.theme === 'system') {
+      result.themePreference = 'system';
+    }
+    if (obj.systemTheme === 'dark' || obj.systemTheme === 'light') {
+      result.systemTheme = obj.systemTheme;
     }
     if (obj.locale === 'en' || obj.locale === 'vi' || obj.locale === 'ja') {
       result.locale = obj.locale;
@@ -189,6 +233,66 @@ function readGlobalProps(): LynxGlobalProps {
   } catch {
     return {};
   }
+}
+
+function readPersistedFallback(key: PersistedStorageKey): string | undefined {
+  try {
+    const win =
+      typeof window !== 'undefined' ? (window as unknown as SystemThemeWindowLike) : undefined;
+    const val = win?.localStorage?.getItem(`${FALLBACK_STORAGE_PREFIX}${key}`);
+    return typeof val === 'string' && val.trim().length > 0 ? val.trim() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readPersistedLocale(): LanguageCode | undefined {
+  const saved = readPersistedFallback('locale');
+  if (saved === 'en' || saved === 'vi' || saved === 'ja') {
+    return saved;
+  }
+  return undefined;
+}
+
+function readPersistedThemePreference(): ThemePreference | undefined {
+  const saved = readPersistedFallback('theme');
+  if (saved === 'system' || saved === 'dark' || saved === 'light') {
+    return saved;
+  }
+  return undefined;
+}
+
+function detectInitialSystemTheme(bootSystemTheme?: ThemeMode): ThemeMode {
+  if (bootSystemTheme === 'dark' || bootSystemTheme === 'light') {
+    return bootSystemTheme;
+  }
+  try {
+    const win =
+      typeof window !== 'undefined' ? (window as unknown as SystemThemeWindowLike) : undefined;
+    if (win && typeof win.matchMedia === 'function') {
+      return win.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+  } catch {
+    // ignore matchMedia failures in non-browser runtimes
+  }
+  return 'dark';
+}
+
+function extractThemeModeFromPayload(raw: unknown): ThemeMode | null {
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  if (first === 'dark' || first === 'light') {
+    return first;
+  }
+  if (first && typeof first === 'object') {
+    const record = first as { theme?: unknown; systemTheme?: unknown };
+    if (record.theme === 'dark' || record.theme === 'light') {
+      return record.theme;
+    }
+    if (record.systemTheme === 'dark' || record.systemTheme === 'light') {
+      return record.systemTheme;
+    }
+  }
+  return null;
 }
 
 function getNativeBridge(): NativeBridgeLike | null {
@@ -328,9 +432,55 @@ function routeToTab(route: ScreenRoute): TabKey {
   }
 }
 
+function rootRouteForTab(tab: TabKey, loggedIn: boolean): ScreenRoute {
+  switch (tab) {
+    case 'home':
+      return { name: 'home' };
+    case 'chat':
+      return { name: 'chat' };
+    case 'write':
+      return { name: 'write' };
+    case 'account':
+      return loggedIn ? { name: 'profile' } : { name: 'login' };
+  }
+}
+
+function createInitialTabStacks(
+  initialRoute: ScreenRoute,
+  loggedIn: boolean,
+): Record<TabKey, ScreenRoute[]> {
+  const initialTab = routeToTab(initialRoute);
+  return {
+    home: initialTab === 'home' ? [initialRoute] : [{ name: 'home' }],
+    chat: initialTab === 'chat' ? [initialRoute] : [{ name: 'chat' }],
+    write: initialTab === 'write' ? [initialRoute] : [{ name: 'write' }],
+    account:
+      initialTab === 'account'
+        ? [initialRoute]
+        : [rootRouteForTab('account', loggedIn)],
+  };
+}
+
+function isValidHttpsUrl(raw: string): string | null {
+  const trimmed = typeof raw === 'string' ? raw.trim() : '';
+  if (!trimmed || !/^https:\/\/[^\s]+$/i.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:') {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 export interface AppProviderProps {
   children: ReactNode;
   initialTheme?: ThemeMode;
+  initialThemePreference?: ThemePreference;
   initialLocale?: LanguageCode;
   initialRoute?: ScreenRoute;
 }
@@ -338,6 +488,7 @@ export interface AppProviderProps {
 export function AppProvider({
   children,
   initialTheme,
+  initialThemePreference,
   initialLocale,
   initialRoute = { name: 'home' },
 }: AppProviderProps) {
@@ -354,23 +505,58 @@ export function AppProvider({
     return props;
   });
 
-  const [theme, setThemeState] = useState<ThemeMode>(
-    () => initialTheme ?? bootProps.theme ?? 'dark',
+  const [themePreference, setThemePreferenceState] = useState<ThemePreference>(
+    () =>
+      initialTheme ??
+      initialThemePreference ??
+      bootProps.themePreference ??
+      bootProps.theme ??
+      readPersistedThemePreference() ??
+      'system',
   );
+  const [systemTheme, setSystemTheme] = useState<ThemeMode>(() =>
+    detectInitialSystemTheme(bootProps.systemTheme),
+  );
+  const systemThemeRef = useRef<ThemeMode>(systemTheme);
+  systemThemeRef.current = systemTheme;
+
+  const theme: ThemeMode = themePreference === 'system' ? systemTheme : themePreference;
+  const themeRef = useRef<ThemeMode>(theme);
+  themeRef.current = theme;
+
   const [locale, setLocaleState] = useState<LanguageCode>(
-    () => initialLocale ?? bootProps.locale ?? 'en',
+    () => initialLocale ?? bootProps.locale ?? readPersistedLocale() ?? 'vi',
   );
   const [token, setToken] = useState<string | null>(() => bootProps.token ?? null);
   const [userId, setUserId] = useState<string | null>(() => bootProps.userId ?? null);
   const [user, setUser] = useState<IUserProfile | null>(null);
   const [sessionExpired, setSessionExpired] = useState<boolean>(false);
-  const [routeStack, setRouteStack] = useState<ScreenRoute[]>([initialRoute]);
+
+  const [activeTab, setActiveTab] = useState<TabKey>(() => routeToTab(initialRoute));
+  const [tabStacks, setTabStacks] = useState<Record<TabKey, ScreenRoute[]>>(() =>
+    createInitialTabStacks(initialRoute, Boolean(bootProps.token)),
+  );
+
   const [postsVersion, setPostsVersion] = useState<number>(0);
+
   const [notifications, setNotifications] = useState<INotificationItem[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState<number>(0);
   const [notificationsLoading, setNotificationsLoading] = useState<boolean>(false);
+  const [notificationsOpen, setNotificationsOpen] = useState<boolean>(false);
+  const [notificationsConnected, setNotificationsConnected] = useState<boolean>(false);
+  const [isMarkingAllNotifications, setIsMarkingAllNotifications] = useState<boolean>(false);
+  const [latestNotificationToast, setLatestNotificationToast] =
+    useState<INotificationItem | null>(null);
+
   const notificationsRef = useRef<INotificationItem[]>(notifications);
   notificationsRef.current = notifications;
+  const unreadNotificationsRef = useRef<number>(unreadNotifications);
+  unreadNotificationsRef.current = unreadNotifications;
+  const notificationsOpenRef = useRef<boolean>(notificationsOpen);
+  notificationsOpenRef.current = notificationsOpen;
+  const isMarkingAllNotificationsRef = useRef<boolean>(isMarkingAllNotifications);
+  isMarkingAllNotificationsRef.current = isMarkingAllNotifications;
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [chatConversations, setChatConversations] = useState<IChatConversation[]>([]);
   const [totalUnreadChat, setTotalUnreadChat] = useState<number>(0);
@@ -394,20 +580,42 @@ export function AppProvider({
   tokenRef.current = token;
   const userIdRef = useRef<string | null>(userId);
   userIdRef.current = userId;
-  const routeStackRef = useRef<ScreenRoute[]>(routeStack);
-  routeStackRef.current = routeStack;
-
-  const route = routeStack[routeStack.length - 1] ?? { name: 'home' };
-  const activeTab = routeToTab(route);
+  const userRef = useRef<IUserProfile | null>(user);
+  userRef.current = user;
   const activeTabRef = useRef<TabKey>(activeTab);
   activeTabRef.current = activeTab;
+  const tabStacksRef = useRef<Record<TabKey, ScreenRoute[]>>(tabStacks);
+  tabStacksRef.current = tabStacks;
 
   const isLoggedIn = Boolean(token);
+  const isLoggedInRef = useRef<boolean>(isLoggedIn);
+  isLoggedInRef.current = isLoggedIn;
+
+  const currentStack = tabStacks[activeTab] ?? [rootRouteForTab(activeTab, isLoggedIn)];
+  const route = currentStack[currentStack.length - 1] ?? rootRouteForTab(activeTab, isLoggedIn);
   const isChatThreadActive = route.name === 'chat' && chatThreadActiveState;
-  const canGoBack = routeStack.length > 1;
+  const canGoBack = currentStack.length > 1;
   const canHandleBack = backHandlerCount > 0 || canGoBack || activeTab !== 'home';
   const safeAreaTop = bootProps.safeAreaTop ?? 0;
   const safeAreaBottom = bootProps.safeAreaBottom ?? 0;
+
+  const clearToastTimer = useCallback(() => {
+    if (toastTimerRef.current !== null) {
+      clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
+
+  const dismissNotificationToast = useCallback(() => {
+    clearToastTimer();
+    setLatestNotificationToast(null);
+  }, [clearToastTimer]);
+
+  useEffect(() => {
+    return () => {
+      clearToastTimer();
+    };
+  }, [clearToastTimer]);
 
   useEffect(() => {
     if (route.name !== 'chat') {
@@ -415,10 +623,90 @@ export function AppProvider({
     }
   }, [route.name]);
 
-  // Keep host chrome background/status-bar synced with theme
+  // Listen for OS system dark/light theme changes across matchMedia, window hook, and GlobalEventEmitter
   useEffect(() => {
-    callNativeBridge('theme.set', { theme });
-  }, [theme]);
+    const cleanups: Array<() => void> = [];
+    const applySystemTheme = (next: ThemeMode) => {
+      systemThemeRef.current = next;
+      setSystemTheme(next);
+    };
+
+    try {
+      const win =
+        typeof window !== 'undefined' ? (window as unknown as SystemThemeWindowLike) : undefined;
+      if (win && typeof win.matchMedia === 'function') {
+        const mediaQuery = win.matchMedia('(prefers-color-scheme: dark)');
+        const onMediaChange = (evt: { matches: boolean }) => {
+          applySystemTheme(evt.matches ? 'dark' : 'light');
+        };
+        if (typeof mediaQuery.addEventListener === 'function') {
+          mediaQuery.addEventListener('change', onMediaChange);
+          cleanups.push(() => mediaQuery.removeEventListener?.('change', onMediaChange));
+        } else if (typeof mediaQuery.addListener === 'function') {
+          mediaQuery.addListener(onMediaChange);
+          cleanups.push(() => mediaQuery.removeListener?.(onMediaChange));
+        }
+      }
+
+      if (win) {
+        const previousHook = win.__cncSystemThemeChanged;
+        const wrappedHook = (next: ThemeMode) => {
+          const parsed = extractThemeModeFromPayload(next);
+          if (parsed) {
+            applySystemTheme(parsed);
+          }
+          if (typeof previousHook === 'function') {
+            previousHook(next);
+          }
+        };
+        win.__cncSystemThemeChanged = wrappedHook;
+        cleanups.push(() => {
+          if (win.__cncSystemThemeChanged === wrappedHook) {
+            if (previousHook) {
+              win.__cncSystemThemeChanged = previousHook;
+            } else {
+              delete win.__cncSystemThemeChanged;
+            }
+          }
+        });
+      }
+    } catch {
+      // ignore non-DOM runtime differences
+    }
+
+    const emitter = getGlobalEventEmitter();
+    if (emitter && typeof emitter.addListener === 'function') {
+      const onSystemThemeEvent = (...args: unknown[]) => {
+        const parsed = extractThemeModeFromPayload(args[0]);
+        if (parsed) {
+          applySystemTheme(parsed);
+        }
+      };
+      emitter.addListener('systemThemeChanged', onSystemThemeEvent);
+      cleanups.push(() => {
+        try {
+          emitter.removeListener?.('systemThemeChanged', onSystemThemeEvent);
+        } catch {
+          // ignore cleanup errors
+        }
+      });
+    }
+
+    return () => {
+      for (const cleanup of cleanups) {
+        try {
+          cleanup();
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+    };
+  }, []);
+
+  // Keep host chrome background/status-bar synced with resolved theme & preference
+  useEffect(() => {
+    callNativeBridge('theme.set', { theme, themePreference });
+  }, [theme, themePreference]);
 
   // Keep Android OnBackPressedCallback synced with back-navigation availability
   useEffect(() => {
@@ -429,20 +717,25 @@ export function AppProvider({
     setChatThreadActiveState(active);
   }, []);
 
-  const setTheme = useCallback((mode: ThemeMode) => {
-    setThemeState(mode);
-    persistStorageKey('theme', mode);
-    callNativeBridge('theme.set', { theme: mode });
+  const setThemePreference = useCallback((pref: ThemePreference) => {
+    setThemePreferenceState(pref);
+    persistStorageKey('theme', pref);
+    const resolved: ThemeMode = pref === 'system' ? systemThemeRef.current : pref;
+    themeRef.current = resolved;
+    callNativeBridge('theme.set', { theme: resolved, themePreference: pref });
   }, []);
 
+  const setTheme = useCallback(
+    (mode: ThemeMode) => {
+      setThemePreference(mode);
+    },
+    [setThemePreference],
+  );
+
   const toggleTheme = useCallback(() => {
-    setThemeState((prev) => {
-      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
-      persistStorageKey('theme', next);
-      callNativeBridge('theme.set', { theme: next });
-      return next;
-    });
-  }, []);
+    const next: ThemeMode = themeRef.current === 'dark' ? 'light' : 'dark';
+    setThemePreference(next);
+  }, [setThemePreference]);
 
   const setLocale = useCallback((lang: LanguageCode) => {
     setLocaleState(lang);
@@ -470,7 +763,9 @@ export function AppProvider({
     (nextToken: string, nextUserId: string, nextUser: IUserProfile | null = null) => {
       setAuthToken(nextToken);
       tokenRef.current = nextToken;
+      isLoggedInRef.current = true;
       userIdRef.current = nextUserId;
+      userRef.current = nextUser;
       setToken(nextToken);
       setUserId(nextUserId);
       setUser(nextUser);
@@ -479,20 +774,38 @@ export function AppProvider({
       if (nextUserId) {
         persistStorageKey('userId', nextUserId);
       }
+      if (activeTabRef.current !== 'account') {
+        setTabStacks((prev) => {
+          const accountStack = prev.account;
+          const top = accountStack[accountStack.length - 1];
+          if (accountStack.length === 1 && isAuthFlowRoute(top?.name)) {
+            return { ...prev, account: [{ name: 'profile' }] };
+          }
+          return prev;
+        });
+      }
     },
     [],
   );
 
   const clearSession = useCallback(() => {
+    clearToastTimer();
     setAuthToken(null);
     tokenRef.current = null;
+    isLoggedInRef.current = false;
     userIdRef.current = null;
+    userRef.current = null;
     setToken(null);
     setUserId(null);
     setUser(null);
     setNotifications([]);
     setUnreadNotifications(0);
     setNotificationsLoading(false);
+    setNotificationsOpen(false);
+    setNotificationsConnected(false);
+    setIsMarkingAllNotifications(false);
+    isMarkingAllNotificationsRef.current = false;
+    setLatestNotificationToast(null);
     setChatConversations([]);
     setTotalUnreadChat(0);
     setChatConnected(false);
@@ -501,9 +814,16 @@ export function AppProvider({
     setForwardModalPost(null);
     setForwardModalHint(null);
     setChatThreadActiveState(false);
+    setTabStacks((prev) => {
+      const accountTop = prev.account[prev.account.length - 1];
+      if (accountTop?.name === 'profile') {
+        return { ...prev, account: [{ name: 'login' }] };
+      }
+      return prev;
+    });
     removeStorageKey('token');
     removeStorageKey('userId');
-  }, []);
+  }, [clearToastTimer]);
 
   const refreshProfileInternal = useCallback(
     async (overrideToken?: string): Promise<IUserProfile | null> => {
@@ -536,6 +856,7 @@ export function AppProvider({
         return null;
       }
 
+      userRef.current = enriched;
       setUser(enriched);
       if (typeof enriched.id === 'string' && enriched.id) {
         userIdRef.current = enriched.id;
@@ -609,36 +930,121 @@ export function AppProvider({
     return { launched: false, fallbackUrl: url };
   }, [bootProps.ssoSupported]);
 
-  const navigateTab = useCallback(
-    (tab: TabKey) => {
-      let target: ScreenRoute;
-      switch (tab) {
-        case 'home':
-          target = { name: 'home' };
-          break;
-        case 'chat':
-          target = { name: 'chat' };
-          break;
-        case 'write':
-          target = { name: 'write' };
-          break;
-        case 'account':
-          target = isLoggedIn ? { name: 'profile' } : { name: 'login' };
-          break;
+  const openExternalUrl = useCallback((url: string): boolean => {
+    const safeUrl = isValidHttpsUrl(url);
+    if (!safeUrl) {
+      return false;
+    }
+
+    if (callNativeBridge('browser.openUrl', { url: safeUrl })) {
+      return true;
+    }
+
+    try {
+      const win =
+        typeof window !== 'undefined' ? (window as unknown as SystemThemeWindowLike) : undefined;
+      if (win && typeof win.open === 'function') {
+        win.open(safeUrl, '_blank', 'noopener,noreferrer');
+        return true;
       }
-      setRouteStack([target]);
-    },
-    [isLoggedIn],
-  );
+    } catch {
+      // ignore popup/window errors
+    }
+
+    return false;
+  }, []);
+
+  const navigateTab = useCallback((tab: TabKey) => {
+    setNotificationsOpen(false);
+    const currentTab = activeTabRef.current;
+    const loggedIn = isLoggedInRef.current;
+
+    if (tab === currentTab) {
+      setTabStacks((prev) => {
+        const nextRoot = rootRouteForTab(tab, loggedIn);
+        const existing = prev[tab];
+        if (existing.length === 1 && existing[0]?.name === nextRoot.name) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [tab]: [nextRoot],
+        };
+      });
+      return;
+    }
+
+    activeTabRef.current = tab;
+    setActiveTab(tab);
+
+    if (tab === 'account') {
+      setTabStacks((prev) => {
+        const stack = prev.account;
+        const top = stack[stack.length - 1];
+        if (loggedIn && isAuthFlowRoute(top?.name)) {
+          return { ...prev, account: [{ name: 'profile' }] };
+        }
+        if (!loggedIn && top?.name === 'profile') {
+          return { ...prev, account: [{ name: 'login' }] };
+        }
+        return prev;
+      });
+    }
+  }, []);
 
   const navigateReplace = useCallback((target: ReplaceableRoute) => {
+    setNotificationsOpen(false);
     const nextRoute: ScreenRoute =
       typeof target === 'string' ? ({ name: target } as ScreenRoute) : target;
-    setRouteStack((prev) => {
-      if (prev.length <= 1) {
-        return [nextRoute];
+
+    const currentTab = activeTabRef.current;
+
+    if (nextRoute.name === 'profile' && currentTab !== 'account') {
+      setTabStacks((prev) => {
+        const cur = prev[currentTab];
+        let trimIdx = cur.length;
+        while (trimIdx > 0 && isAuthFlowRoute(cur[trimIdx - 1]?.name)) {
+          trimIdx -= 1;
+        }
+        const cleanedCurrent =
+          trimIdx > 0 ? cur.slice(0, trimIdx) : [rootRouteForTab(currentTab, isLoggedInRef.current)];
+        return {
+          ...prev,
+          [currentTab]: cleanedCurrent,
+          account: [{ name: 'profile' }],
+        };
+      });
+      activeTabRef.current = 'account';
+      setActiveTab('account');
+      return;
+    }
+
+    if (nextRoute.name === 'login' && currentTab !== 'account') {
+      setTabStacks((prev) => {
+        const cur = prev[currentTab];
+        let trimIdx = cur.length;
+        while (trimIdx > 0 && isAuthFlowRoute(cur[trimIdx - 1]?.name)) {
+          trimIdx -= 1;
+        }
+        const cleanedCurrent =
+          trimIdx > 0 ? cur.slice(0, trimIdx) : [rootRouteForTab(currentTab, false)];
+        return {
+          ...prev,
+          [currentTab]: cleanedCurrent,
+          account: [{ name: 'login' }],
+        };
+      });
+      activeTabRef.current = 'account';
+      setActiveTab('account');
+      return;
+    }
+
+    setTabStacks((prev) => {
+      const stack = prev[currentTab] ?? [rootRouteForTab(currentTab, isLoggedInRef.current)];
+      if (stack.length <= 1) {
+        return { ...prev, [currentTab]: [nextRoute] };
       }
-      const base = prev.slice(0, -1);
+      const base = stack.slice(0, -1);
       const newTop = base[base.length - 1];
       if (
         newTop &&
@@ -646,66 +1052,106 @@ export function AppProvider({
         nextRoute.name !== 'post-detail' &&
         nextRoute.name !== 'chat'
       ) {
-        return base;
+        return { ...prev, [currentTab]: base };
       }
       if (nextRoute.name === 'profile') {
         let trimIdx = base.length;
         while (trimIdx > 0 && isAuthFlowRoute(base[trimIdx - 1]?.name)) {
           trimIdx -= 1;
         }
-        return [...base.slice(0, trimIdx), nextRoute];
+        return { ...prev, [currentTab]: [...base.slice(0, trimIdx), nextRoute] };
       }
-      return [...base, nextRoute];
+      return { ...prev, [currentTab]: [...base, nextRoute] };
     });
   }, []);
 
   const openPost = useCallback(
     (slugOrTitle: string, post?: IPostItem, highlightCommentId?: string) => {
-      setRouteStack((prev) => [
-        ...prev,
-        { name: 'post-detail', slugOrTitle, initialPost: post, highlightCommentId },
-      ]);
+      setNotificationsOpen(false);
+      const tab = activeTabRef.current;
+      setTabStacks((prev) => {
+        const stack = prev[tab] ?? [rootRouteForTab(tab, isLoggedInRef.current)];
+        return {
+          ...prev,
+          [tab]: [
+            ...stack,
+            { name: 'post-detail', slugOrTitle, initialPost: post, highlightCommentId },
+          ],
+        };
+      });
     },
     [],
   );
 
   const openChat = useCallback((conversationId?: string) => {
-    setRouteStack((prev) => {
-      const top = prev[prev.length - 1];
-      if (top && top.name === 'chat') {
-        return [...prev.slice(0, -1), { name: 'chat', conversationId }];
-      }
-      return [...prev, { name: 'chat', conversationId }];
-    });
+    setNotificationsOpen(false);
+    activeTabRef.current = 'chat';
+    setActiveTab('chat');
+    setTabStacks((prev) => ({
+      ...prev,
+      chat: [{ name: 'chat', conversationId }],
+    }));
   }, []);
 
   const openAbout = useCallback(() => {
-    setRouteStack((prev) => {
-      const top = prev[prev.length - 1];
+    setNotificationsOpen(false);
+    const tab = activeTabRef.current;
+    setTabStacks((prev) => {
+      const stack = prev[tab] ?? [rootRouteForTab(tab, isLoggedInRef.current)];
+      const top = stack[stack.length - 1];
       if (top && top.name === 'about') {
         return prev;
       }
-      return [...prev, { name: 'about' }];
+      return {
+        ...prev,
+        [tab]: [...stack, { name: 'about' }],
+      };
     });
   }, []);
 
   const navigateAuth = useCallback((screen: AuthScreenName) => {
-    setRouteStack((prev) => {
-      const top = prev[prev.length - 1];
+    setNotificationsOpen(false);
+    const tab = activeTabRef.current;
+    setTabStacks((prev) => {
+      const stack = prev[tab] ?? [rootRouteForTab(tab, isLoggedInRef.current)];
+      const top = stack[stack.length - 1];
       if (top && top.name === screen) {
         return prev;
       }
-      return [...prev, { name: screen }];
+      return {
+        ...prev,
+        [tab]: [...stack, { name: screen }],
+      };
     });
   }, []);
 
   const goBack = useCallback(() => {
-    setRouteStack((prev) => {
-      if (prev.length <= 1) {
-        return [{ name: 'home' }];
-      }
-      return prev.slice(0, -1);
-    });
+    const tab = activeTabRef.current;
+    const stack = tabStacksRef.current[tab] ?? [];
+    if (stack.length > 1) {
+      setTabStacks((prev) => {
+        const cur = prev[tab] ?? [];
+        if (cur.length <= 1) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [tab]: cur.slice(0, -1),
+        };
+      });
+      return;
+    }
+
+    if (tab !== 'home') {
+      activeTabRef.current = 'home';
+      setActiveTab('home');
+      return;
+    }
+
+    setTabStacks((prev) => ({
+      ...prev,
+      home: [{ name: 'home' }],
+    }));
   }, []);
 
   const registerBackHandler = useCallback(
@@ -770,12 +1216,15 @@ export function AppProvider({
           // Continue to next handler if a back handler throws
         }
       }
-      if (routeStackRef.current.length > 1) {
+      const curTab = activeTabRef.current;
+      const curStack = tabStacksRef.current[curTab] ?? [];
+      if (curStack.length > 1) {
         goBack();
         return;
       }
-      if (activeTabRef.current !== 'home') {
-        setRouteStack([{ name: 'home' }]);
+      if (curTab !== 'home') {
+        activeTabRef.current = 'home';
+        setActiveTab('home');
       }
     };
 
@@ -797,21 +1246,35 @@ export function AppProvider({
         // Keep session active even if profile refresh hits a transient network error
       });
 
-      setRouteStack((prev) => {
-        const top = prev[prev.length - 1];
-        if (!top || !isAuthFlowRoute(top.name)) {
-          return prev;
-        }
-        let trimIdx = prev.length;
-        while (trimIdx > 0 && isAuthFlowRoute(prev[trimIdx - 1]?.name)) {
-          trimIdx -= 1;
-        }
-        const below = prev.slice(0, trimIdx);
-        if (below.length > 0 && below[below.length - 1]?.name !== 'home') {
-          return below;
-        }
-        return [...below, { name: 'profile' }];
-      });
+      const curTab = activeTabRef.current;
+      const curStack = tabStacksRef.current[curTab] ?? [];
+      const top = curStack[curStack.length - 1];
+      if (!top || !isAuthFlowRoute(top.name)) {
+        return;
+      }
+
+      let trimIdx = curStack.length;
+      while (trimIdx > 0 && isAuthFlowRoute(curStack[trimIdx - 1]?.name)) {
+        trimIdx -= 1;
+      }
+      const below = curStack.slice(0, trimIdx);
+      if (below.length > 0 && below[below.length - 1]?.name !== 'home') {
+        setTabStacks((prev) => ({
+          ...prev,
+          [curTab]: below,
+        }));
+        return;
+      }
+
+      setTabStacks((prev) => ({
+        ...prev,
+        ...(curTab !== 'account'
+          ? { [curTab]: below.length > 0 ? below : [rootRouteForTab(curTab, true)] }
+          : {}),
+        account: [{ name: 'profile' }],
+      }));
+      activeTabRef.current = 'account';
+      setActiveTab('account');
     };
 
     emitter.addListener('androidBack', handleAndroidBack);
@@ -849,6 +1312,29 @@ export function AppProvider({
     }
   }, [token]);
 
+  const openNotifications = useCallback(() => {
+    if (!tokenRef.current) {
+      return;
+    }
+    setForwardModalPost(null);
+    setForwardModalHint(null);
+    dismissNotificationToast();
+    setNotificationsOpen(true);
+    void refreshNotifications();
+  }, [dismissNotificationToast, refreshNotifications]);
+
+  const closeNotifications = useCallback(() => {
+    setNotificationsOpen(false);
+  }, []);
+
+  const toggleNotifications = useCallback(() => {
+    if (notificationsOpenRef.current) {
+      closeNotifications();
+    } else {
+      openNotifications();
+    }
+  }, [closeNotifications, openNotifications]);
+
   const markNotificationAsRead = useCallback(
     async (id: string): Promise<void> => {
       if (!token || !id) {
@@ -873,16 +1359,27 @@ export function AppProvider({
   );
 
   const markAllNotificationsAsRead = useCallback(async (): Promise<void> => {
-    if (!token) {
+    if (!token || isMarkingAllNotificationsRef.current) {
       return;
     }
+    isMarkingAllNotificationsRef.current = true;
+    setIsMarkingAllNotifications(true);
+
+    const prevNotifications = notificationsRef.current;
+    const prevUnread = unreadNotificationsRef.current;
+
     setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
     setUnreadNotifications(0);
+
     try {
       const res = await markAllNotificationsRead(token);
       setUnreadNotifications(res.unreadCount);
     } catch {
-      // Non-fatal on network error
+      setNotifications(prevNotifications);
+      setUnreadNotifications(prevUnread);
+    } finally {
+      isMarkingAllNotificationsRef.current = false;
+      setIsMarkingAllNotifications(false);
     }
   }, [token]);
 
@@ -936,6 +1433,7 @@ export function AppProvider({
 
   const openForwardPost = useCallback(
     (post: IPostItem, hint: string | null = null) => {
+      setNotificationsOpen(false);
       if (!token) {
         navigateAuth('login');
         return;
@@ -984,6 +1482,7 @@ export function AppProvider({
 
   const dmPostAuthor = useCallback(
     async (post: IPostItem): Promise<void> => {
+      setNotificationsOpen(false);
       if (!token) {
         navigateAuth('login');
         return;
@@ -1034,11 +1533,82 @@ export function AppProvider({
     [token, userId, navigateAuth, t, upsertChatConversation, appendChatMessage, openChat],
   );
 
+  const openDirectChatByUsername = useCallback(
+    async (username: string): Promise<void> => {
+      setNotificationsOpen(false);
+      const activeToken = tokenRef.current;
+      if (!activeToken) {
+        navigateAuth('login');
+        return;
+      }
+
+      const cleanUsername = typeof username === 'string' ? username.trim().replace(/^@+/, '') : '';
+      if (!cleanUsername) {
+        openChat();
+        return;
+      }
+
+      const lowerTarget = cleanUsername.toLowerCase();
+      if (userRef.current?.username?.trim().toLowerCase() === lowerTarget) {
+        openChat();
+        return;
+      }
+
+      let matchedUserId: string | undefined;
+      try {
+        const usersRes = await getChatUsers(cleanUsername, 10, activeToken);
+        const exact = usersRes.users.find(
+          (candidate) => candidate.username.trim().toLowerCase() === lowerTarget,
+        );
+        if (exact) {
+          if (userIdRef.current && exact.id === userIdRef.current) {
+            openChat();
+            return;
+          }
+          matchedUserId = exact.id;
+        }
+      } catch {
+        // Fall through to direct creation by username if directory search fails
+      }
+
+      try {
+        const directRes = await createDirectConversation(
+          matchedUserId ? { recipientUserId: matchedUserId } : { recipientUsername: cleanUsername },
+          activeToken,
+        );
+        if (directRes.conversation.id) {
+          upsertChatConversation(directRes.conversation);
+          openChat(directRes.conversation.id);
+          return;
+        }
+      } catch {
+        const existing = chatConversationsRef.current.find(
+          (conv) =>
+            conv.kind === 'direct' &&
+            conv.peerUser?.username.trim().toLowerCase() === lowerTarget,
+        );
+        if (existing?.id) {
+          openChat(existing.id);
+          return;
+        }
+      }
+
+      openChat();
+    },
+    [navigateAuth, openChat, upsertChatConversation],
+  );
+
   useEffect(() => {
     if (!token) {
+      clearToastTimer();
       setNotifications([]);
       setUnreadNotifications(0);
       setNotificationsLoading(false);
+      setNotificationsOpen(false);
+      setNotificationsConnected(false);
+      setIsMarkingAllNotifications(false);
+      isMarkingAllNotificationsRef.current = false;
+      setLatestNotificationToast(null);
       return;
     }
 
@@ -1069,9 +1639,20 @@ export function AppProvider({
       if (payload.kind === 'notification_created') {
         if (payload.notification && payload.notification.id) {
           const incoming = payload.notification;
+          const alreadyKnown = notificationsRef.current.some((item) => item.id === incoming.id);
           setNotifications((prev) =>
             [incoming, ...prev.filter((item) => item.id !== incoming.id)].slice(0, 50),
           );
+          if (!notificationsOpenRef.current && !incoming.isRead && !alreadyKnown) {
+            clearToastTimer();
+            setLatestNotificationToast(incoming);
+            toastTimerRef.current = setTimeout(() => {
+              toastTimerRef.current = null;
+              setLatestNotificationToast((current) =>
+                current?.id === incoming.id ? null : current,
+              );
+            }, NOTIFICATION_TOAST_DURATION_MS);
+          }
         }
         setUnreadNotifications(payload.unreadCount);
       } else if (payload.kind === 'notification_read') {
@@ -1092,7 +1673,11 @@ export function AppProvider({
     const unsubscribe = subscribeNotifications(
       token,
       handleStreamEvent,
-      undefined,
+      (connected) => {
+        if (!cancelled) {
+          setNotificationsConnected(connected);
+        }
+      },
       (connectedUnreadCount) => {
         if (!cancelled) {
           setUnreadNotifications(connectedUnreadCount);
@@ -1104,7 +1689,7 @@ export function AppProvider({
       cancelled = true;
       unsubscribe();
     };
-  }, [token]);
+  }, [token, clearToastTimer]);
 
   useEffect(() => {
     if (!token) {
@@ -1273,6 +1858,8 @@ export function AppProvider({
   const value = useMemo<AppContextValue>(
     () => ({
       theme,
+      themePreference,
+      setThemePreference,
       setTheme,
       toggleTheme,
       locale,
@@ -1301,6 +1888,14 @@ export function AppProvider({
       notifications,
       unreadNotifications,
       notificationsLoading,
+      notificationsOpen,
+      openNotifications,
+      closeNotifications,
+      toggleNotifications,
+      notificationsConnected,
+      isMarkingAllNotifications,
+      latestNotificationToast,
+      dismissNotificationToast,
       refreshNotifications,
       markNotificationAsRead,
       markAllNotificationsAsRead,
@@ -1319,9 +1914,13 @@ export function AppProvider({
       closeForwardPost,
       dmPostAuthor,
       markChatRead,
+      openExternalUrl,
+      openDirectChatByUsername,
     }),
     [
       theme,
+      themePreference,
+      setThemePreference,
       setTheme,
       toggleTheme,
       locale,
@@ -1350,6 +1949,14 @@ export function AppProvider({
       notifications,
       unreadNotifications,
       notificationsLoading,
+      notificationsOpen,
+      openNotifications,
+      closeNotifications,
+      toggleNotifications,
+      notificationsConnected,
+      isMarkingAllNotifications,
+      latestNotificationToast,
+      dismissNotificationToast,
       refreshNotifications,
       markNotificationAsRead,
       markAllNotificationsAsRead,
@@ -1368,6 +1975,8 @@ export function AppProvider({
       closeForwardPost,
       dmPostAuthor,
       markChatRead,
+      openExternalUrl,
+      openDirectChatByUsername,
     ],
   );
 

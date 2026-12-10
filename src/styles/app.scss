@@ -12,15 +12,17 @@ page {
   flex-direction: column;
   width: 100%;
   height: 100%;
-  padding-top: var(--safe-top, 0px);
-  padding-bottom: var(--safe-bottom, 0px);
+  padding: 0;
   box-sizing: border-box;
   background-color: var(--color-11);
   color: var(--color-01);
+  font-family: var(--font-sans);
   overflow: hidden;
 }
 
 .app-main {
+  position: relative;
+  z-index: var(--z-content, 1);
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -35,6 +37,7 @@ page {
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  height: 100%;
   width: 100%;
 }
 
@@ -42,8 +45,9 @@ page {
   display: flex;
   flex-direction: column;
   width: 100%;
-  padding: 16px 16px 28px 16px;
+  padding: calc(14px + var(--chrome-top, 0px)) 16px calc(24px + var(--chrome-bottom, 0px)) 16px;
   gap: 16px;
+  box-sizing: border-box;
 }
 
 .card-surface {
@@ -51,8 +55,11 @@ page {
   flex-direction: column;
   background-color: var(--surface-card);
   border: 1px solid var(--border-subtle);
-  border-radius: 16px;
+  border-radius: var(--radius-card-compact, 18px);
   padding: 16px;
+  overflow: hidden;
+  box-sizing: border-box;
+  box-shadow: var(--shadow-card);
 }
 
 .btn-primary {
@@ -60,20 +67,33 @@ page {
   flex-direction: row;
   align-items: center;
   justify-content: center;
+  min-height: 46px;
   height: 46px;
   padding: 0 18px;
-  border-radius: 12px;
+  border-radius: var(--radius-control, 14px);
   background-color: var(--color-02);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.btn-primary:active {
+  opacity: 0.82;
+  transform: scale(0.985);
 }
 
 .btn-primary-text {
   color: #ffffff;
   font-size: 15px;
   font-weight: 600;
+  line-height: 21px;
 }
 
 .btn-primary--disabled {
   opacity: 0.55;
+}
+
+.btn-primary--disabled:active {
+  opacity: 0.55;
+  transform: none;
 }
 
 .btn-outline {
@@ -81,17 +101,25 @@ page {
   flex-direction: row;
   align-items: center;
   justify-content: center;
+  min-height: 44px;
   height: 44px;
   padding: 0 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-control, 14px);
   border: 1px solid var(--border-strong);
   background-color: transparent;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.btn-outline:active {
+  opacity: 0.78;
+  transform: scale(0.985);
 }
 
 .btn-outline-text {
   color: var(--color-01);
   font-size: 14px;
   font-weight: 600;
+  line-height: 20px;
 }
 
 .btn-danger {
@@ -99,35 +127,45 @@ page {
   flex-direction: row;
   align-items: center;
   justify-content: center;
+  min-height: 44px;
   height: 44px;
   padding: 0 16px;
-  border-radius: 12px;
-  border: 1px solid var(--color-09);
+  border-radius: var(--radius-control, 14px);
+  border: 1px solid var(--danger-ink);
   background-color: var(--danger-bg);
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+.btn-danger:active {
+  opacity: 0.78;
+  transform: scale(0.985);
 }
 
 .btn-danger-text {
-  color: var(--color-09);
+  color: var(--danger-ink);
   font-size: 14px;
   font-weight: 600;
+  line-height: 20px;
 }
 
 .status-banner {
   display: flex;
   flex-direction: column;
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-control, 14px);
   border: 1px solid var(--border-subtle);
   background-color: var(--surface-card);
+  overflow: hidden;
+  box-sizing: border-box;
 }
 
 .status-banner--error {
-  border-color: var(--color-09);
+  border-color: var(--danger-ink);
   background-color: var(--danger-bg);
 }
 
 .status-banner--success {
-  border-color: var(--color-08);
+  border-color: var(--success-ink);
   background-color: var(--success-bg);
 }
 
@@ -135,26 +173,30 @@ page {
   font-size: 13px;
   line-height: 19px;
   color: var(--color-01);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
 }
 
 .status-banner-text--error {
-  color: var(--color-09);
+  color: var(--danger-ink);
 }
 
 .status-banner-text--success {
-  color: var(--color-08);
+  color: var(--success-ink);
 }
 
 .section-heading {
   font-size: 20px;
   font-weight: 700;
-  line-height: 28px;
+  line-height: 27px;
+  letter-spacing: -0.3px;
   color: var(--color-01);
 }
 
 .muted-text {
   font-size: 14px;
-  line-height: 20px;
+  line-height: 21px;
   color: var(--color-05);
 }
 
@@ -165,12 +207,77 @@ page {
   justify-content: center;
   padding: 36px 20px;
   gap: 12px;
-  border-radius: 16px;
+  border-radius: var(--radius-card-compact, 18px);
   background-color: var(--surface-card);
   border: 1px solid var(--border-subtle);
 }
 
 .skeleton-block {
-  border-radius: 10px;
+  border-radius: var(--radius-control-inner, 10px);
   background-color: var(--border-subtle);
+}
+
+/* ============================================================
+   Lynx-Safe Accessibility Overrides (SPEC §2.4)
+   ============================================================ */
+
+.app-shell.a11y-reduce-transparency .header-bar,
+.app-shell.a11y-reduce-transparency .bottom-tab-bar,
+.app-shell.a11y-reduce-transparency .notif-toast-card,
+.app-shell.a11y-reduce-transparency .notif-sheet-card,
+.app-shell.a11y-reduce-transparency .forward-sheet-card,
+.app-shell.a11y-reduce-transparency .chat-sheet-card,
+.app-shell.a11y-reduce-transparency .chat-thread-header,
+.app-shell.a11y-reduce-transparency .chat-composer {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.app-shell.a11y-reduce-motion,
+.app-shell.a11y-reduce-motion .header-bar,
+.app-shell.a11y-reduce-motion .header-back-btn,
+.app-shell.a11y-reduce-motion .header-notif-btn,
+.app-shell.a11y-reduce-motion .header-auth,
+.app-shell.a11y-reduce-motion .bottom-tab-bar,
+.app-shell.a11y-reduce-motion .bottom-tab-item,
+.app-shell.a11y-reduce-motion .post-card,
+.app-shell.a11y-reduce-motion .category-tag,
+.app-shell.a11y-reduce-motion .notif-toast-card,
+.app-shell.a11y-reduce-motion .notif-sheet-card,
+.app-shell.a11y-reduce-motion .forward-sheet-card,
+.app-shell.a11y-reduce-motion .chat-sheet-card,
+.app-shell.a11y-reduce-motion .chat-conv-card,
+.app-shell.a11y-reduce-motion .chat-composer-send,
+.app-shell.a11y-reduce-motion .home-refresh-btn,
+.app-shell.a11y-reduce-motion .home-all-pill,
+.app-shell.a11y-reduce-motion .home-page-num,
+.app-shell.a11y-reduce-motion .comment-action-pill,
+.app-shell.a11y-reduce-motion .compose-mode-tab,
+.app-shell.a11y-reduce-motion .about-arch-tab,
+.app-shell.a11y-reduce-motion .btn-primary,
+.app-shell.a11y-reduce-motion .btn-outline,
+.app-shell.a11y-reduce-motion .btn-danger {
+  transition: none;
+  animation: none;
+  transform: none;
+}
+
+.app-shell.a11y-reduce-motion .header-back-btn:active,
+.app-shell.a11y-reduce-motion .header-notif-btn:active,
+.app-shell.a11y-reduce-motion .header-auth:active,
+.app-shell.a11y-reduce-motion .bottom-tab-item:active,
+.app-shell.a11y-reduce-motion .post-card:active,
+.app-shell.a11y-reduce-motion .category-tag:active,
+.app-shell.a11y-reduce-motion .chat-conv-card:active,
+.app-shell.a11y-reduce-motion .chat-composer-send:active,
+.app-shell.a11y-reduce-motion .home-refresh-btn:active,
+.app-shell.a11y-reduce-motion .home-all-pill:active,
+.app-shell.a11y-reduce-motion .home-page-num:active,
+.app-shell.a11y-reduce-motion .comment-action-pill:active,
+.app-shell.a11y-reduce-motion .compose-mode-tab:active,
+.app-shell.a11y-reduce-motion .about-arch-tab:active,
+.app-shell.a11y-reduce-motion .btn-primary:active,
+.app-shell.a11y-reduce-motion .btn-outline:active,
+.app-shell.a11y-reduce-motion .btn-danger:active {
+  transform: none;
 }

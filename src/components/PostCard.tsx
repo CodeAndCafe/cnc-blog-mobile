@@ -1,12 +1,15 @@
 import { useEffect, useState } from '@lynx-js/react';
-import dayjs from 'dayjs';
 
 import { resolveMediaUrl } from '../api/client';
 import { useOptionalApp } from '../store/AppContext';
 import type { IPostItem } from '../types/models';
+import { formatPostDate } from '../utils/time';
 import { BrandLogo } from './BrandLogo';
 import { CategoryTag } from './CategoryTag';
+import { NavIcon } from './NavIcons';
 import './PostCard.scss';
+
+export { formatPostDate };
 
 export interface PostCardProps {
   post: IPostItem;
@@ -15,17 +18,6 @@ export interface PostCardProps {
   onTap?: (post: IPostItem) => void;
   onForwardGroup?: (post: IPostItem) => void;
   onDmAuthor?: (post: IPostItem) => void;
-}
-
-export function formatPostDate(dateStr?: string): string {
-  if (!dateStr) {
-    return '';
-  }
-  const parsed = dayjs(dateStr);
-  if (!parsed.isValid()) {
-    return dateStr;
-  }
-  return parsed.format('dddd, D MMM YYYY');
 }
 
 export function PostCard({
@@ -37,11 +29,14 @@ export function PostCard({
   onDmAuthor,
 }: PostCardProps) {
   const app = useOptionalApp();
-  const formattedDate = formatPostDate(post.createdAt);
   const isCompact = variant === 'compact';
+  const formattedDate = formatPostDate(post.createdAt, app?.locale, isCompact);
   const shouldShowActions = showActions ?? variant === 'featured';
   const authorLabel =
-    post.authorProfile?.fullName || post.authorProfile?.username || post.author || '';
+    post.authorProfile?.fullName?.trim() ||
+    post.authorProfile?.username?.trim() ||
+    post.author?.trim() ||
+    '';
   const resolvedCoverUrl = resolveMediaUrl(post.image);
   const [imageError, setImageError] = useState(false);
 
@@ -51,6 +46,18 @@ export function PostCard({
 
   const forwardLabel = app ? app.t('chat.forwardGroup') : 'Forward Group';
   const dmLabel = app ? app.t('chat.dmAuthor') : 'DM Author';
+  const maxVisibleCategories = isCompact ? 2 : 4;
+  const visibleCategories = post.categories.slice(0, maxVisibleCategories);
+  const extraCategoriesCount = Math.max(0, post.categories.length - maxVisibleCategories);
+  const moreTagsLabel =
+    extraCategoriesCount > 0
+      ? app
+        ? app.t('pages.posts.moreTags', { count: extraCategoriesCount })
+        : `+${extraCategoriesCount}`
+      : '';
+
+  const accentIconColor = 'var(--accent-ink)';
+  const primaryIconColor = 'var(--color-01)';
 
   const handleForward = () => {
     if (onForwardGroup) {
@@ -89,17 +96,24 @@ export function PostCard({
                 : 'post-card-image-fallback'
             }
           >
-            <BrandLogo variant="badge" />
+            <BrandLogo variant="badge" compact={isCompact} />
           </view>
         )}
 
         <view className="post-card-body">
-          {(!!formattedDate || !!authorLabel) && (
+          {(!!authorLabel || !!formattedDate) && (
             <view className="post-card-meta-row">
-              {!!formattedDate && <text className="post-card-date">{formattedDate}</text>}
               {!!authorLabel && (
                 <text className="post-card-author" text-maxline="1">
-                  {`• ${authorLabel}`}
+                  {authorLabel}
+                </text>
+              )}
+              {!!authorLabel && !!formattedDate && (
+                <text className="post-card-meta-dot">•</text>
+              )}
+              {!!formattedDate && (
+                <text className="post-card-date" text-maxline="1">
+                  {formattedDate}
                 </text>
               )}
             </view>
@@ -116,16 +130,28 @@ export function PostCard({
           </view>
 
           {!!post.description && (
-            <text className="post-card-description" text-maxline="2">
+            <text
+              className={
+                isCompact
+                  ? 'post-card-description post-card-description--compact'
+                  : 'post-card-description'
+              }
+              text-maxline={isCompact ? '1' : '2'}
+            >
               {post.description}
             </text>
           )}
 
-          {post.categories.length > 0 && (
+          {visibleCategories.length > 0 && (
             <view className="post-card-tags">
-              {post.categories.slice(0, isCompact ? 2 : 4).map((category, idx) => (
+              {visibleCategories.map((category, idx) => (
                 <CategoryTag key={`${category}-${idx}`} name={category} />
               ))}
+              {extraCategoriesCount > 0 && (
+                <view className="post-card-more-tag">
+                  <text className="post-card-more-tag-text">{moreTagsLabel}</text>
+                </view>
+              )}
             </view>
           )}
         </view>
@@ -137,12 +163,14 @@ export function PostCard({
             className="post-card-action-pill post-card-action-pill--primary"
             bindtap={handleForward}
           >
+            <NavIcon name="share" size={14} color={accentIconColor} />
             <text className="post-card-action-text post-card-action-text--primary">
               {forwardLabel}
             </text>
           </view>
 
           <view className="post-card-action-pill" bindtap={handleDmAuthor}>
+            <NavIcon name="chat" size={14} color={primaryIconColor} />
             <text className="post-card-action-text">{dmLabel}</text>
           </view>
         </view>

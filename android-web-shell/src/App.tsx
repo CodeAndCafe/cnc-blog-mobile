@@ -1,20 +1,44 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { LynxViewElement } from '@lynx-js/web-core/client';
+import type { NativeAndroidBridge } from './lynx-view';
 
 type ThemeMode = 'dark' | 'light';
+type ThemePreference = 'system' | 'dark' | 'light';
 type LocaleCode = 'en' | 'vi' | 'ja';
 type ShellState = 'loading' | 'ready' | 'error';
+
+interface ExtendedAndroidBridge extends NativeAndroidBridge {
+  setThemePreference?: (pref: string) => void;
+  openExternalUrl?: (url: string) => boolean;
+}
+
+declare global {
+  interface Window {
+    __cncSystemThemeChanged?: (theme: ThemeMode) => void;
+  }
+}
 
 type AndroidGlobalProps = {
   apiBaseUrl: string;
   token?: string;
   userId?: string;
   theme: ThemeMode;
+  themePreference: ThemePreference;
+  systemTheme: ThemeMode;
   locale: LocaleCode;
   platform: 'android';
   ssoSupported: boolean;
   safeAreaTop: number;
   safeAreaBottom: number;
+  reduceTransparency: boolean;
+  reduceMotion: boolean;
+  moreContrast: boolean;
+};
+
+type A11yFlags = {
+  reduceTransparency: boolean;
+  reduceMotion: boolean;
+  moreContrast: boolean;
 };
 
 const DEFAULT_API_BASE_URL = 'https://api.codeandcafe.com';
@@ -23,19 +47,76 @@ const BUNDLE_URL = '/_mobile/main.web.bundle';
 const STORAGE_PREFIX = 'codeandcafe_mobile_';
 const ALLOWED_STORAGE_KEYS = new Set(['token', 'userId', 'theme', 'locale']);
 
-function normalizeTheme(raw: unknown): ThemeMode {
+function detectSystemTheme(): ThemeMode {
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+  } catch {
+    // Fall back to dark when matchMedia is unavailable.
+  }
+  return 'dark';
+}
+
+function detectA11yFlags(): A11yFlags {
+  try {
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      return {
+        reduceTransparency: window.matchMedia('(prefers-reduced-transparency: reduce)').matches,
+        reduceMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+        moreContrast: window.matchMedia('(prefers-contrast: more)').matches,
+      };
+    }
+  } catch {
+    // Fall back to false when matchMedia is unavailable.
+  }
+  return {
+    reduceTransparency: false,
+    reduceMotion: false,
+    moreContrast: false,
+  };
+}
+
+function normalizeThemeMode(raw: unknown): ThemeMode {
   return raw === 'light' ? 'light' : 'dark';
 }
 
+function normalizeThemePreference(raw: unknown): ThemePreference {
+  if (raw === 'light' || raw === 'dark' || raw === 'system') {
+    return raw;
+  }
+  return 'system';
+}
+
+function resolveTheme(preference: ThemePreference, systemTheme: ThemeMode): ThemeMode {
+  return preference === 'system' ? systemTheme : preference;
+}
+
 function normalizeLocale(raw: unknown): LocaleCode {
-  if (raw === 'vi' || raw === 'ja') return raw;
-  return 'en';
+  if (raw === 'en' || raw === 'ja') return raw;
+  return 'vi';
+}
+
+function isSafeHttpsUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function getAndroidBridge(): ExtendedAndroidBridge | undefined {
+  return window.AndroidBridge as ExtendedAndroidBridge | undefined;
 }
 
 function applyDocumentTheme(theme: ThemeMode): void {
-  const bg = theme === 'light' ? '#ffffff' : '#090d1f';
+  const bg = theme === 'light' ? '#faf9f6' : '#070a17';
+  const fg = theme === 'light' ? '#11131a' : '#f5f7fb';
   document.documentElement.style.backgroundColor = bg;
+  document.documentElement.style.color = fg;
   document.body.style.backgroundColor = bg;
+  document.body.style.color = fg;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
     meta.setAttribute('content', bg);
@@ -72,7 +153,7 @@ function fallbackStorageRemove(key: string): void {
 
 function readInitialGlobalProps(): AndroidGlobalProps {
   let raw: Record<string, unknown> = {};
-  const bridge = window.AndroidBridge;
+  const bridge = getAndroidBridge();
 
   if (bridge && typeof bridge.getInitialPropsJson === 'function') {
     try {
@@ -90,7 +171,7 @@ function readInitialGlobalProps(): AndroidGlobalProps {
     raw = {
       token: fallbackStorageGet('token'),
       userId: fallbackStorageGet('userId'),
-      theme: fallbackStorageGet('theme'),
+      themePreference: fallbackStorageGet('theme'),
       locale: fallbackStorageGet('locale'),
     };
   }
@@ -102,12 +183,17 @@ function readInitialGlobalProps(): AndroidGlobalProps {
   const token = typeof raw.token === 'string' && raw.token.trim().length > 0 ? raw.token : undefined;
   const userId =
     typeof raw.userId === 'string' && raw.userId.trim().length > 0 ? raw.userId : undefined;
-  const theme = normalizeTheme(raw.theme);
+
+  const systemTheme: ThemeMode =
+    raw.systemTheme === 'light' || raw.systemTheme === 'dark'
+      ? raw.systemTheme
+      : detectSystemTheme();
+  const themePreference = normalizeThemePreference(raw.themePreference ?? raw.theme);
+  const theme = resolveTheme(themePreference, systemTheme);
   const locale = normalizeLocale(raw.locale);
   const ssoSupported = typeof raw.ssoSupported === 'boolean' ? raw.ssoSupported : true;
-  const safeAreaTop = typeof raw.safeAreaTop === 'number' && Number.isFinite(raw.safeAreaTop)
-    ? raw.safeAreaTop
-    : 0;
+  const safeAreaTop =
+    typeof raw.safeAreaTop === 'number' && Number.isFinite(raw.safeAreaTop) ? raw.safeAreaTop : 0;
   const safeAreaBottom =
     typeof raw.safeAreaBottom === 'number' && Number.isFinite(raw.safeAreaBottom)
       ? raw.safeAreaBottom
@@ -118,11 +204,14 @@ function readInitialGlobalProps(): AndroidGlobalProps {
     ...(token ? { token } : {}),
     ...(userId ? { userId } : {}),
     theme,
+    themePreference,
+    systemTheme,
     locale,
     platform: 'android',
     ssoSupported,
     safeAreaTop,
     safeAreaBottom,
+    ...detectA11yFlags(),
   };
 }
 
@@ -177,30 +266,35 @@ function extractLynxError(evt: Event): string {
   return 'Unable to initialize Code & Cafe mobile runtime.';
 }
 
-function BrandMarkSvg() {
+function BrandMarkSvg({ theme }: { theme: ThemeMode }) {
+  const leftBracket = theme === 'light' ? '#11131a' : '#f5f7fb';
+  const rightBracket = theme === 'light' ? '#4b5563' : '#c2c8d6';
+  const beanHighlight = theme === 'light' ? '#c46d22' : '#e89c5e';
+  const beanBase = theme === 'light' ? '#a85218' : '#d9823b';
+
   return (
     <svg width="46" height="46" viewBox="0 0 64 64" fill="none" aria-hidden="true">
       <path
         d="M 17.5 18 L 5.5 32 L 17.5 46"
-        stroke="#f8fafc"
+        stroke={leftBracket}
         strokeWidth="5.6"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
         d="M 46.5 18 L 58.5 32 L 46.5 46"
-        stroke="#cbd5e1"
+        stroke={rightBracket}
         strokeWidth="5.6"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
       <path
         d="M 36.7 14.37 C 30.92 13.65 26.45 20.47 23.49 29.07 C 20.53 37.67 19.85 45.79 24.85 48.79 C 24.73 42.51 26.72 36.74 30.77 31.58 C 34.82 26.41 36.81 20.65 36.7 14.37 Z"
-        fill="#f6be7a"
+        fill={beanHighlight}
       />
       <path
         d="M 39.15 15.21 C 44.15 18.21 43.47 26.33 40.51 34.93 C 37.55 43.53 33.08 50.35 27.3 49.63 C 27.19 43.35 29.18 37.59 33.23 32.42 C 37.28 27.26 39.27 21.49 39.15 15.21 Z"
-        fill="#d98334"
+        fill={beanBase}
       />
     </svg>
   );
@@ -214,22 +308,35 @@ export function App() {
 
   const initialProps = useMemo(() => readInitialGlobalProps(), [reloadKey]);
   const initialPropsJson = useMemo(() => JSON.stringify(initialProps), [initialProps]);
+  const [activeTheme, setActiveTheme] = useState<ThemeMode>(initialProps.theme);
+  const themePreferenceRef = useRef<ThemePreference>(initialProps.themePreference);
+  const systemThemeRef = useRef<ThemeMode>(initialProps.systemTheme);
 
   useLayoutEffect(() => {
+    themePreferenceRef.current = initialProps.themePreference;
+    systemThemeRef.current = initialProps.systemTheme;
+    setActiveTheme(initialProps.theme);
     applyDocumentTheme(initialProps.theme);
-  }, [initialProps.theme]);
+  }, [initialProps.theme, initialProps.themePreference, initialProps.systemTheme]);
 
   const handleNativeModulesCall = useCallback(
     (name: string, data: Record<string, unknown> | undefined, moduleName: string) => {
       if (moduleName !== 'bridge') return undefined;
 
-      const bridge = window.AndroidBridge;
+      const bridge = getAndroidBridge();
 
       switch (name) {
         case 'storage.set': {
           const key = typeof data?.key === 'string' ? data.key : '';
           const value = typeof data?.value === 'string' ? data.value : String(data?.value ?? '');
           if (!key) return { ok: false };
+          if (key === 'theme') {
+            const pref = normalizeThemePreference(value);
+            themePreferenceRef.current = pref;
+            const resolved = resolveTheme(pref, systemThemeRef.current);
+            setActiveTheme(resolved);
+            applyDocumentTheme(resolved);
+          }
           if (bridge && typeof bridge.setStorage === 'function') {
             bridge.setStorage(key, value);
           } else {
@@ -263,6 +370,19 @@ export function App() {
           return { launched: false };
         }
 
+        case 'browser.openUrl': {
+          const url = typeof data?.url === 'string' ? data.url.trim() : '';
+          if (!url || !isSafeHttpsUrl(url)) {
+            return { opened: false };
+          }
+          if (bridge && typeof bridge.openExternalUrl === 'function') {
+            const opened = Boolean(bridge.openExternalUrl(url));
+            return { opened };
+          }
+          window.open(url, '_blank', 'noopener,noreferrer');
+          return { opened: true };
+        }
+
         case 'nav.canGoBack': {
           const canGoBack = Boolean(data?.canGoBack);
           if (bridge && typeof bridge.setCanGoBack === 'function') {
@@ -272,12 +392,27 @@ export function App() {
         }
 
         case 'theme.set': {
-          const nextTheme = normalizeTheme(data?.theme);
+          const rawPref = data?.themePreference;
+          if (rawPref === 'system' || rawPref === 'light' || rawPref === 'dark') {
+            themePreferenceRef.current = rawPref;
+            if (bridge && typeof bridge.setThemePreference === 'function') {
+              bridge.setThemePreference(rawPref);
+            } else {
+              fallbackStorageSet('theme', rawPref);
+            }
+          }
+
+          const nextTheme: ThemeMode =
+            data?.theme === 'light' || data?.theme === 'dark'
+              ? data.theme
+              : resolveTheme(themePreferenceRef.current, systemThemeRef.current);
+
+          setActiveTheme(nextTheme);
           applyDocumentTheme(nextTheme);
           if (bridge && typeof bridge.setTheme === 'function') {
             bridge.setTheme(nextTheme);
-          } else {
-            fallbackStorageSet('theme', nextTheme);
+          } else if (rawPref === undefined && typeof data?.theme === 'string') {
+            fallbackStorageSet('theme', normalizeThemePreference(data.theme));
           }
           return { ok: true };
         }
@@ -297,16 +432,75 @@ export function App() {
     el.onNativeModulesCall = handleNativeModulesCall;
     el.resolveResource = (src: string) => resolveMobileResource(src, initialProps.apiBaseUrl);
 
+    const dispatchSystemTheme = (resolvedSystemTheme: ThemeMode) => {
+      const normalized = normalizeThemeMode(resolvedSystemTheme);
+      systemThemeRef.current = normalized;
+      if (themePreferenceRef.current === 'system') {
+        setActiveTheme(normalized);
+        applyDocumentTheme(normalized);
+      }
+      lynxViewRef.current?.sendGlobalEvent('systemThemeChanged', [{ theme: normalized }]);
+    };
+
     window.__cncAndroidBack = () => {
       lynxViewRef.current?.sendGlobalEvent('androidBack', []);
     };
     window.__cncSsoSession = (token: string, userId: string) => {
       lynxViewRef.current?.sendGlobalEvent('ssoSession', [{ token, userId }]);
     };
+    window.__cncSystemThemeChanged = (nextSystemTheme: ThemeMode) => {
+      dispatchSystemTheme(nextSystemTheme);
+    };
+
+    let mediaQuery: MediaQueryList | null = null;
+    const handleMediaChange = (evt: MediaQueryListEvent) => {
+      dispatchSystemTheme(evt.matches ? 'dark' : 'light');
+    };
+    const a11yQueries: MediaQueryList[] = [];
+    const handleA11yChange = () => {
+      const nextFlags = detectA11yFlags();
+      if (lynxViewRef.current) {
+        lynxViewRef.current.globalProps = {
+          ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+          ...nextFlags,
+        };
+        lynxViewRef.current.sendGlobalEvent('a11yChanged', [nextFlags]);
+      }
+    };
+    try {
+      if (typeof window.matchMedia === 'function') {
+        mediaQuery = window.matchMedia('(prefers-color-scheme: dark)');
+        mediaQuery.addEventListener?.('change', handleMediaChange);
+        for (const query of [
+          '(prefers-reduced-transparency: reduce)',
+          '(prefers-reduced-motion: reduce)',
+          '(prefers-contrast: more)',
+        ]) {
+          const mq = window.matchMedia(query);
+          if (typeof mq.addEventListener === 'function') {
+            mq.addEventListener('change', handleA11yChange);
+          } else if (typeof mq.addListener === 'function') {
+            mq.addListener(handleA11yChange);
+          }
+          a11yQueries.push(mq);
+        }
+      }
+    } catch {
+      // Ignore matchMedia listener errors in older WebViews.
+    }
 
     return () => {
       delete window.__cncAndroidBack;
       delete window.__cncSsoSession;
+      delete window.__cncSystemThemeChanged;
+      mediaQuery?.removeEventListener?.('change', handleMediaChange);
+      for (const mq of a11yQueries) {
+        if (typeof mq.removeEventListener === 'function') {
+          mq.removeEventListener('change', handleA11yChange);
+        } else if (typeof mq.removeListener === 'function') {
+          mq.removeListener(handleA11yChange);
+        }
+      }
     };
   }, [initialProps, handleNativeModulesCall, reloadKey]);
 
@@ -393,8 +587,13 @@ export function App() {
     setReloadKey((prev) => prev + 1);
   };
 
+  const overlayClassName =
+    activeTheme === 'light'
+      ? 'shell-overlay shell-overlay--light'
+      : 'shell-overlay shell-overlay--dark';
+
   return (
-    <div className="shell-root">
+    <div className={activeTheme === 'light' ? 'shell-root shell-root--light' : 'shell-root shell-root--dark'}>
       <lynx-view
         key={reloadKey}
         ref={lynxViewRef}
@@ -405,14 +604,14 @@ export function App() {
         style={{
           width: '100%',
           height: '100%',
-          display: 'block',
+          display: 'flex',
         }}
       />
 
       {shellState === 'loading' && (
-        <div className="shell-overlay" role="status" aria-live="polite">
+        <div className={overlayClassName} role="status" aria-live="polite">
           <div className="shell-logo-badge">
-            <BrandMarkSvg />
+            <BrandMarkSvg theme={activeTheme} />
           </div>
           <h1 className="shell-wordmark">
             Code <span className="shell-wordmark-amp">&amp;</span> Cafe
@@ -423,9 +622,9 @@ export function App() {
       )}
 
       {shellState === 'error' && (
-        <div className="shell-overlay" role="alert">
+        <div className={overlayClassName} role="alert">
           <div className="shell-logo-badge">
-            <BrandMarkSvg />
+            <BrandMarkSvg theme={activeTheme} />
           </div>
           <h2 className="shell-error-title">Unable to load Code &amp; Cafe</h2>
           <p className="shell-error-message">

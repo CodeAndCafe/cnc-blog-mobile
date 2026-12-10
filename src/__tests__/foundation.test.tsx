@@ -15,6 +15,8 @@ import {
   setAuthToken,
 } from '../api/client';
 import {
+  CATEGORY_TAG_DARK_INK_PALETTE,
+  CATEGORY_TAG_LIGHT_INK_PALETTE,
   CATEGORY_TAG_PALETTE,
   CategoryTag,
   getCategoryColor,
@@ -25,6 +27,7 @@ import {
   parseHtmlBlocks,
 } from '../components/HtmlRichContent';
 import { getNextLocale, translate } from '../i18n';
+import { AppProvider, useApp } from '../store/AppContext';
 
 describe('HtmlRichContent parser & renderer', () => {
   it('decodes named, decimal, and hex HTML entities including Vietnamese & emoji', () => {
@@ -115,9 +118,65 @@ describe('CategoryTag determinism & rendering', () => {
     expect(onRemove).toHaveBeenCalledTimes(1);
     expect(onTap).toHaveBeenCalledTimes(1);
   });
+
+  it('uses dedicated WCAG AA dark-ink and pastel-ink palettes for light and dark themes', () => {
+    const hexToRgb = (hex: string): string => {
+      const clean = hex.replace('#', '');
+      const r = Number.parseInt(clean.slice(0, 2), 16);
+      const g = Number.parseInt(clean.slice(2, 4), 16);
+      const b = Number.parseInt(clean.slice(4, 6), 16);
+      return `rgb(${r}, ${g}, ${b})`;
+    };
+
+    const lightView = render(
+      <AppProvider initialTheme="light" initialLocale="vi">
+        <CategoryTag name="Rust" />
+      </AppProvider>,
+    );
+    const lightEl = lightView.container.querySelector('.category-tag-text');
+    const lightStyle = (lightEl?.getAttribute('style') ?? '').toLowerCase();
+    lightView.unmount();
+
+    const darkView = render(
+      <AppProvider initialTheme="dark" initialLocale="vi">
+        <CategoryTag name="Rust" />
+      </AppProvider>,
+    );
+    const darkEl = darkView.container.querySelector('.category-tag-text');
+    const darkStyle = (darkEl?.getAttribute('style') ?? '').toLowerCase();
+    darkView.unmount();
+
+    expect(
+      CATEGORY_TAG_LIGHT_INK_PALETTE.some(
+        (hex) => lightStyle.includes(hex.toLowerCase()) || lightStyle.includes(hexToRgb(hex)),
+      ),
+    ).toBe(true);
+    expect(
+      CATEGORY_TAG_DARK_INK_PALETTE.some(
+        (hex) => darkStyle.includes(hex.toLowerCase()) || darkStyle.includes(hexToRgb(hex)),
+      ),
+    ).toBe(true);
+    expect(lightStyle).not.toBe(darkStyle);
+  });
 });
 
 describe('i18n translations (en / vi / ja)', () => {
+  it('defaults first-launch AppProvider locale to Vietnamese (vi)', () => {
+    let resolvedLocale = '';
+    function LocaleProbe() {
+      const { locale } = useApp();
+      resolvedLocale = locale;
+      return <text>{locale}</text>;
+    }
+    const { getByText } = render(
+      <AppProvider>
+        <LocaleProbe />
+      </AppProvider>,
+    );
+    expect(resolvedLocale).toBe('vi');
+    expect(getByText('vi')).toBeTruthy();
+  });
+
   it('resolves en, vi, and ja keys matching cnc-blog-frontend and mobile screens', () => {
     expect(translate('en', 'pages.posts.recent_blog_posts')).toBe('Recent blog posts');
     expect(translate('vi', 'pages.posts.recent_blog_posts')).toBe('Bài viết đã đăng gần đây');

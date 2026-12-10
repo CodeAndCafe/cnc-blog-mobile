@@ -12,14 +12,18 @@
 .brand-logo--auth {
   flex-direction: column;
   justify-content: center;
-  gap: 8px;
+  gap: 10px;
   margin-bottom: 4px;
 }
 
 .brand-logo--badge {
   flex-direction: column;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
+}
+
+.brand-logo--badge-compact {
+  gap: 0;
 }
 
 .brand-logo-mark {
@@ -32,8 +36,8 @@
 }
 
 .brand-logo-mark--auth {
-  width: 54px;
-  height: 54px;
+  width: 56px;
+  height: 56px;
 }
 
 .brand-logo-mark--badge {
@@ -41,13 +45,19 @@
   height: 34px;
 }
 
+.brand-logo-mark--badge-compact {
+  width: 30px;
+  height: 30px;
+}
+
 .brand-logo-fallback {
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  border-radius: 10px;
+  border-radius: var(--radius-control-inner, 10px);
   background-color: var(--brand-code-start);
+  background: linear-gradient(135deg, var(--brand-code-start), var(--brand-cafe-start));
   flex-shrink: 0;
 }
 
@@ -57,8 +67,8 @@
 }
 
 .brand-logo-fallback--auth {
-  width: 54px;
-  height: 54px;
+  width: 56px;
+  height: 56px;
   border-radius: 16px;
 }
 
@@ -66,7 +76,16 @@
   width: 34px;
   height: 34px;
   border-radius: 10px;
-  background-color: rgba(255, 255, 255, 0.2);
+  background-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.brand-logo-fallback--badge-compact {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background-color: rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.18);
 }
 
 .brand-logo-fallback-text {
@@ -92,24 +111,24 @@
 .brand-logo-wordmark {
   font-weight: 700;
   color: var(--color-01);
-  letter-spacing: -0.3px;
+  letter-spacing: -0.35px;
   white-space: nowrap;
 }
 
 .brand-logo-wordmark--header {
-  font-size: 19px;
+  font-size: 18px;
   line-height: 22px;
 }
 
 .brand-logo-wordmark--auth {
   font-size: 22px;
-  line-height: 26px;
+  line-height: 27px;
 }
 
 .brand-logo-wordmark--badge {
   font-size: 13px;
   line-height: 18px;
-  letter-spacing: 1px;
+  letter-spacing: 1.2px;
   color: #ffffff;
 }
 
@@ -119,13 +138,13 @@
 }
 
 .brand-logo-amp--badge {
-  color: #d9823b;
+  color: #f3b562;
 }
 
 .brand-logo-tagline {
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
-  line-height: 16px;
+  line-height: 18px;
   color: var(--color-05);
 }
 
