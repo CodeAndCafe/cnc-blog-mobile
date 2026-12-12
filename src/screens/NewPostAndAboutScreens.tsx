@@ -182,7 +182,7 @@ interface FieldErrors {
 export function NewPostScreen() {
   const { t, auth, navigateAuth, openPost, bumpPostsVersion } = useApp();
 
-  const accentIconColor = 'var(--accent-ink)';
+  const primaryIconColor = 'var(--color-01)';
 
   const [mode, setMode] = useState<ComposerMode>('edit');
   const [title, setTitle] = useState('');
@@ -514,7 +514,7 @@ export function NewPostScreen() {
         <view className="screen-container compose-gate-screen">
           <view className="card-surface compose-gate-card">
             <view className="compose-gate-badge">
-              <NavIcon name="write" size={26} color={accentIconColor} />
+              <NavIcon name="write" size={26} color={primaryIconColor} />
             </view>
             <text className="compose-gate-title">{t('pages.newPost.authRequiredTitle')}</text>
             <text className="compose-gate-message">{t('pages.newPost.authRequiredMessage')}</text>
@@ -701,7 +701,7 @@ export function NewPostScreen() {
                     accessibility-label={t('pages.newPost.uploadCoverBtn')}
                     bindtap={handleUploadCoverImage}
                   >
-                    <NavIcon name="plus" size={16} color={accentIconColor} />
+                    <NavIcon name="plus" size={16} color={primaryIconColor} />
                     <text className="cover-upload-btn-text">
                       {uploadingCover
                         ? t('pages.newPost.uploadingCover')
@@ -925,7 +925,6 @@ export function AboutScreen() {
 
   const isDark = theme === 'dark';
   const primaryIconColor = 'var(--color-01)';
-  const accentIconColor = 'var(--accent-ink)';
 
   const teamMembers = useMemo(() => getAboutTeamMembers(locale), [locale]);
   const archLayers = useMemo(() => getAboutArchitectureLayers(locale), [locale]);
@@ -1139,10 +1138,7 @@ export function AboutScreen() {
                     </view>
                   </view>
 
-                  <view
-                    className="about-member-role-pill"
-                    style={{ borderColor: memberAccent }}
-                  >
+                  <view className="about-member-role-pill">
                     <text
                       className="about-member-role-text"
                       style={{ color: memberAccent }}
@@ -1177,7 +1173,7 @@ export function AboutScreen() {
                         void handleDmMember(member.username);
                       }}
                     >
-                      <NavIcon name="chat" size={16} color={accentIconColor} />
+                      <NavIcon name="chat" size={16} color={primaryIconColor} />
                       <text className="about-member-btn-text about-member-btn-text--accent">
                         {t('pages.about.dmMember')}
                       </text>
@@ -1275,7 +1271,6 @@ export function AboutScreen() {
                     <view
                       key={`${selectedLayer.id}-${owner.key}`}
                       className="about-arch-owner-pill"
-                      style={{ borderColor: ownerAccent }}
                     >
                       <view
                         className="about-arch-owner-dot"

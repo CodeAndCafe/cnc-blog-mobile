@@ -40,6 +40,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import com.codeandcafe.blog.bridge.AndroidBridge
+import kotlin.math.ceil
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
@@ -53,6 +54,12 @@ class MainActivity : AppCompatActivity() {
     private var mainWebView: WebView? = null
     private var ssoDialog: Dialog? = null
     private var ssoWebView: WebView? = null
+
+    @Volatile
+    private var currentSafeAreaTopDp: Int = 0
+
+    @Volatile
+    private var currentSafeAreaBottomDp: Int = 0
 
     private val backPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -91,19 +98,55 @@ class MainActivity : AppCompatActivity() {
         rootContainer.addView(errorOverlay)
         setContentView(rootContainer)
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        } else {
             WindowCompat.setDecorFitsSystemWindows(window, true)
         }
 
-        applyTheme(resolveEffectiveTheme(vault.getThemePreference()))
+        applyTheme(resolveEffectiveTheme(vault.getThemePreference()), vault.getThemePreset())
 
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
-            val insets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                    WindowInsetsCompat.Type.displayCutout() or
-                    WindowInsetsCompat.Type.ime(),
-            )
-            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+                val displayCutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+                val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+                val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
+
+                val sideLeft = maxOf(systemBars.left, displayCutout.left)
+                val sideRight = maxOf(systemBars.right, displayCutout.right)
+                val topPx = maxOf(systemBars.top, displayCutout.top)
+                val navBarBottomPx = maxOf(systemBars.bottom, displayCutout.bottom)
+
+                // Keep top & navigation bar truly edge-to-edge so Liquid Glass chrome floats over
+                // the live canvas behind transparent system bars. Pad only side cutouts and active IME.
+                view.setPadding(sideLeft, 0, sideRight, if (imeVisible) imeInsets.bottom else 0)
+
+                val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+                val topDp = ceil(topPx / density).toInt().coerceAtLeast(0)
+                val bottomDp = if (imeVisible) {
+                    0
+                } else {
+                    ceil(navBarBottomPx / density).toInt().coerceAtLeast(0)
+                }
+
+                val changed = topDp != currentSafeAreaTopDp || bottomDp != currentSafeAreaBottomDp
+                currentSafeAreaTopDp = topDp
+                currentSafeAreaBottomDp = bottomDp
+                if (changed) {
+                    dispatchSafeAreaInsetsToWebView(topDp, bottomDp)
+                }
+            } else {
+                val insets = windowInsets.getInsets(
+                    WindowInsetsCompat.Type.systemBars() or
+                        WindowInsetsCompat.Type.displayCutout() or
+                        WindowInsetsCompat.Type.ime(),
+                )
+                view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+                currentSafeAreaTopDp = 0
+                currentSafeAreaBottomDp = 0
+            }
             WindowInsetsCompat.CONSUMED
         }
         ViewCompat.requestApplyInsets(rootContainer)
@@ -117,7 +160,7 @@ class MainActivity : AppCompatActivity() {
         super.onConfigurationChanged(newConfig)
         val systemTheme = getSystemTheme(newConfig)
         val effectiveTheme = resolveEffectiveTheme(vault.getThemePreference(), newConfig)
-        applyTheme(effectiveTheme)
+        applyTheme(effectiveTheme, vault.getThemePreset())
 
         val textZoom = computeTextZoom(newConfig)
         mainWebView?.settings?.textZoom = textZoom
@@ -166,9 +209,29 @@ class MainActivity : AppCompatActivity() {
         return (config.fontScale * 100).toInt().coerceIn(85, 200)
     }
 
-    private fun applyTheme(theme: String) {
+    private fun dispatchSafeAreaInsetsToWebView(topDp: Int, bottomDp: Int) {
+        val safeTop = topDp.coerceAtLeast(0)
+        val safeBottom = bottomDp.coerceAtLeast(0)
+        mainWebView?.evaluateJavascript(
+            "window.__cncSafeAreaInsets && window.__cncSafeAreaInsets($safeTop, $safeBottom)",
+            null,
+        )
+    }
+
+    private fun resolvePresetCanvasColor(isLight: Boolean, preset: String): Int {
+        return when (SecurePrefsVault.normalizeThemePreset(preset)) {
+            "espresso-roast" -> if (isLight) Color.parseColor("#F6F1EA") else Color.parseColor("#110D0B")
+            "cyber-indigo" -> if (isLight) Color.parseColor("#F4F5FB") else Color.parseColor("#090D1F")
+            "matcha-zen" -> if (isLight) Color.parseColor("#F2F5F0") else Color.parseColor("#0B120E")
+            "nordic-aurora" -> if (isLight) Color.parseColor("#EEF3F8") else Color.parseColor("#0C131D")
+            "rose-noir" -> if (isLight) Color.parseColor("#FAF2F4") else Color.parseColor("#141019")
+            else -> if (isLight) COLOR_BG_LIGHT else COLOR_BG_DARK
+        }
+    }
+
+    private fun applyTheme(theme: String, preset: String = vault.getThemePreset()) {
         val isLight = theme == "light"
-        val bgColor = if (isLight) COLOR_BG_LIGHT else COLOR_BG_DARK
+        val bgColor = resolvePresetCanvasColor(isLight, preset)
         rootContainer.setBackgroundColor(bgColor)
         webViewContainer.setBackgroundColor(bgColor)
         mainWebView?.setBackgroundColor(bgColor)
@@ -198,11 +261,10 @@ class MainActivity : AppCompatActivity() {
         )
         webView.overScrollMode = View.OVER_SCROLL_NEVER
         webView.setBackgroundColor(
-            if (resolveEffectiveTheme(vault.getThemePreference()) == "light") {
-                COLOR_BG_LIGHT
-            } else {
-                COLOR_BG_DARK
-            },
+            resolvePresetCanvasColor(
+                resolveEffectiveTheme(vault.getThemePreference()) == "light",
+                vault.getThemePreset(),
+            ),
         )
 
         webView.settings.apply {
@@ -230,6 +292,8 @@ class MainActivity : AppCompatActivity() {
             vault = vault,
             apiBaseUrl = BuildConfig.API_BASE_URL,
             getSystemTheme = { getSystemTheme() },
+            getSafeAreaTop = { currentSafeAreaTopDp },
+            getSafeAreaBottom = { currentSafeAreaBottomDp },
             onCanGoBackChanged = { canGoBack ->
                 runOnUiThread {
                     backPressedCallback.isEnabled = canGoBack
@@ -237,12 +301,17 @@ class MainActivity : AppCompatActivity() {
             },
             onThemeChanged = { nextTheme ->
                 runOnUiThread {
-                    applyTheme(nextTheme)
+                    applyTheme(nextTheme, vault.getThemePreset())
                 }
             },
             onThemePreferenceChanged = { pref ->
                 runOnUiThread {
-                    applyTheme(resolveEffectiveTheme(pref))
+                    applyTheme(resolveEffectiveTheme(pref), vault.getThemePreset())
+                }
+            },
+            onThemePresetChanged = { preset ->
+                runOnUiThread {
+                    applyTheme(resolveEffectiveTheme(vault.getThemePreference()), preset)
                 }
             },
             onOpenRauthySso = { url ->
@@ -287,6 +356,13 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
 
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    dispatchSafeAreaInsetsToWebView(currentSafeAreaTopDp, currentSafeAreaBottomDp)
+                }
+            }
+
             override fun onReceivedError(
                 view: WebView,
                 request: WebResourceRequest,
@@ -319,6 +395,7 @@ class MainActivity : AppCompatActivity() {
 
         mainWebView = webView
         webViewContainer.addView(webView)
+        ViewCompat.requestApplyInsets(rootContainer)
         webView.loadUrl(ENTRY_URL)
     }
 
@@ -663,9 +740,9 @@ class MainActivity : AppCompatActivity() {
         private const val SSO_CALLBACK_PATH = "/auth/sso-callback"
         private const val BRIDGE_NAME = "AndroidBridge"
 
-        private val COLOR_BG_DARK = Color.parseColor("#090D1F")
-        private val COLOR_BG_LIGHT = Color.parseColor("#FFFFFF")
-        private val COLOR_AMBER = Color.parseColor("#F59E0B")
+        private val COLOR_BG_DARK = Color.parseColor("#07080C")
+        private val COLOR_BG_LIGHT = Color.parseColor("#F2F2F7")
+        private val COLOR_AMBER = Color.parseColor("#D9823B")
 
         internal fun isTrustedRauthyStartUrl(rawUrl: String): Boolean {
             if (!rawUrl.startsWith(ALLOWED_SSO_PREFIX)) return false

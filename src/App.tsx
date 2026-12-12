@@ -212,7 +212,7 @@ function useAccessibilityPreferences(): A11yPreferences {
 }
 
 function AppShell() {
-  const { theme, route, isChatThreadActive, safeAreaTop, safeAreaBottom } = useApp();
+  const { theme, themePreset, route, isChatThreadActive, safeAreaTop, safeAreaBottom } = useApp();
   const { reduceTransparency, reduceMotion, moreContrast } = useAccessibilityPreferences();
 
   const renderScreen = () => {
@@ -256,15 +256,16 @@ function AppShell() {
   const safeBottomPx = Math.max(0, Number.isFinite(safeAreaBottom) ? safeAreaBottom : 0);
   const chromeTopExpr = hideShellChrome
     ? '0px'
-    : 'calc(68px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)))';
+    : 'calc(64px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)))';
   const chromeBottomExpr = hideBottomTabBar
     ? '0px'
-    : 'calc(88px + max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px)))';
+    : 'calc(80px + max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px)))';
   const shellStyle = `--safe-top:${safeTopPx}px;--safe-bottom:${safeBottomPx}px;--chrome-top:${chromeTopExpr};--chrome-bottom:${chromeBottomExpr};`;
 
   const shellClassName = [
     'app-shell',
     theme === 'dark' ? 'theme-dark' : 'theme-light',
+    `preset-${themePreset}`,
     reduceTransparency ? 'a11y-reduce-transparency' : '',
     reduceMotion ? 'a11y-reduce-motion' : '',
     moreContrast ? 'a11y-more-contrast' : '',

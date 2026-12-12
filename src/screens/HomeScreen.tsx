@@ -99,7 +99,6 @@ export function HomeScreen() {
   const [isSearchingCategories, setIsSearchingCategories] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
 
-  const accentIconColor = 'var(--accent-ink)';
   const primaryIconColor = 'var(--color-01)';
 
   // Single paginated posts request (page, 6)
@@ -350,27 +349,28 @@ export function HomeScreen() {
   return (
     <scroll-view className="screen-scroll" scroll-orientation="vertical">
       <view className="screen-container home-screen">
-        {/* Web-parity editorial THE BLOG masthead when not actively searching */}
+        {/* Editorial luxury THE BLOG masthead when not actively searching */}
         {!trimmedSearch && (
           <view className="home-masthead">
+            <text className="home-masthead-title" text-maxline="1">
+              {t('common.blogHero')}
+            </text>
             <view className="home-masthead-rule-row">
               <view className="home-masthead-rule" />
               <view className="home-masthead-accent" />
               <view className="home-masthead-rule" />
             </view>
-            <text className="home-masthead-title" text-maxline="1">
-              {t('common.blogHero')}
-            </text>
-            <view className="home-masthead-rule" />
           </view>
         )}
 
-        {/* Compact search + refresh bar & single-row horizontal category strip */}
+        {/* iOS 26 Liquid Glass search capsule + detached refresh orb & category strip */}
         <view className="home-controls">
           <view className="home-search-bar">
             <view className="home-search-input-wrap">
               <LynxInput
                 id="home-category-search"
+                variant="glass-pill"
+                leadingIcon="search"
                 value={searchQuery}
                 onChange={setSearchQuery}
                 placeholder={t('pages.posts.search_placeholder')}
@@ -390,7 +390,7 @@ export function HomeScreen() {
               accessibility-label={t('pages.posts.refresh')}
               bindtap={handleRefresh}
             >
-              <NavIcon name="refresh" size={18} color={accentIconColor} />
+              <NavIcon name="refresh" size={18} color={primaryIconColor} />
             </view>
           </view>
 

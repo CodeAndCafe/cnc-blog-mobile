@@ -4,13 +4,21 @@ export type ThemeMode = 'dark' | 'light';
 
 export type ThemePreference = 'system' | 'dark' | 'light';
 
+export type ThemePresetId =
+  | 'apple-glass'
+  | 'espresso-roast'
+  | 'cyber-indigo'
+  | 'matcha-zen'
+  | 'nordic-aurora'
+  | 'rose-noir';
+
 export type TabKey = 'home' | 'chat' | 'write' | 'account';
 
 export type AuthScreenName = 'login' | 'register' | 'forgot-password' | 'profile';
 
 export type HostPlatform = 'android' | 'web-preview' | 'lynx';
 
-export type PersistedStorageKey = 'token' | 'userId' | 'theme' | 'locale';
+export type PersistedStorageKey = 'token' | 'userId' | 'theme' | 'themePreset' | 'locale';
 
 export interface LynxGlobalProps {
   apiBaseUrl?: string;
@@ -18,6 +26,7 @@ export interface LynxGlobalProps {
   userId?: string;
   theme?: ThemeMode;
   themePreference?: ThemePreference;
+  themePreset?: ThemePresetId;
   systemTheme?: ThemeMode;
   locale?: LanguageCode;
   platform?: HostPlatform;

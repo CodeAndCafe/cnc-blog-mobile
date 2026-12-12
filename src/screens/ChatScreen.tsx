@@ -17,6 +17,7 @@ import { NavIcon } from '../components/NavIcons';
 import { useApp } from '../store/AppContext';
 import type {
   IChatConversation,
+  IChatMessage,
   IChatParticipant,
   IChatUserDirectory,
   ISharedPostPreview,
@@ -34,7 +35,37 @@ export const MAX_GROUP_MEMBERS = 50;
 const USER_PICKER_DEBOUNCE_MS = 200;
 const SHEET_SWIPE_DISMISS_THRESHOLD_PX = 72;
 const MEMBER_FEEDBACK_DURATION_MS = 4000;
+const MESSAGE_BURST_WINDOW_MS = 5 * 60 * 1000;
 const PUBLIC_WEB_ORIGIN = 'https://codeandcafe.com';
+
+function parseMessageTimestampMs(iso: string | undefined): number | null {
+  if (!iso) {
+    return null;
+  }
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function areMessagesInSameBurst(
+  a: IChatMessage | undefined,
+  b: IChatMessage | undefined,
+): boolean {
+  if (!a || !b) {
+    return false;
+  }
+  if (!a.sender.id || a.sender.id !== b.sender.id) {
+    return false;
+  }
+  if (a.sharedPost || b.sharedPost) {
+    return false;
+  }
+  const tA = parseMessageTimestampMs(a.createdAt);
+  const tB = parseMessageTimestampMs(b.createdAt);
+  if (tA === null || tB === null) {
+    return false;
+  }
+  return Math.abs(tA - tB) <= MESSAGE_BURST_WINDOW_MS;
+}
 
 interface SelectorQueryRuntimeLike {
   createSelectorQuery?: () => {
@@ -158,6 +189,7 @@ function scrollMessagesToBottomImmediate(): void {
 export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const {
     t,
+    theme,
     auth,
     navigateAuth,
     openPost,
@@ -176,8 +208,8 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   } = useApp();
 
   const primaryIconColor = 'var(--color-01)';
-  const mutedIconColor = 'var(--color-05)';
-  const accentIconColor = 'var(--accent-ink)';
+  const mutedIconColor = 'var(--ink-muted)';
+  const selectedPillIconColor = theme === 'dark' ? '#111318' : '#ffffff';
 
   const [selectedConversationId, setSelectedConversationId] = useState<string | null>(
     initialConversationId ?? null,
@@ -258,6 +290,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setNewGroupOpen(false);
     setNewGroupMemberSearch('');
     setNewGroupError(null);
+  }, []);
+
+  const handleOpenChatInfo = useCallback(() => {
+    setChatInfoOpen(true);
   }, []);
 
   const closeChatInfoSheet = useCallback(() => {
@@ -937,25 +973,27 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       : convDisplay.subtitle;
     const resolvedHeaderAvatar = resolveMediaUrl(convDisplay.avatarUrl);
     const headerAvatarKey = `thread-header-${selectedConversationId}`;
-    const hasTallComposer =
-      Boolean(sendError) || messageDraft.includes('\n') || messageDraft.length > 60;
+    const hasDraft = messageDraft.trim().length > 0;
+    const isSendActive = hasDraft && !sendingMessage;
     const messagesListClass = [
       'chat-messages-list',
+      !chatConnected ? 'chat-messages-list--offline' : '',
       messagesError ? 'chat-messages-list--has-error' : '',
-      hasTallComposer ? 'chat-messages-list--tall-composer' : '',
+      sendError ? 'chat-messages-list--has-send-error' : '',
     ]
       .filter(Boolean)
       .join(' ');
 
     return (
       <view className="chat-thread-shell">
-        <view className="chat-thread-top-fade" />
         <view className="chat-thread-header">
-          <view className="chat-thread-header-left">
+          <view className="chat-scroll-fade-top" />
+          <view className="chat-thread-header-row">
             <view
-              className="chat-back-btn chat-thread-back"
-              accessibility-element
+              className="chat-header-orb chat-back-btn chat-thread-back"
+              accessibility-element={true}
               accessibility-label={t('chat.backToList')}
+              accessibility-traits="button"
               bindtap={() => {
                 setSelectedConversationId(null);
                 closeChatInfoSheet();
@@ -965,14 +1003,15 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
             </view>
 
             <view
-              className="chat-thread-identity"
-              accessibility-element
+              className="chat-header-pill chat-thread-identity"
+              accessibility-element={true}
               accessibility-label={convDisplay.title}
-              bindtap={() => setChatInfoOpen(true)}
+              accessibility-traits="button"
+              bindtap={handleOpenChatInfo}
             >
               {resolvedHeaderAvatar && !failedImages[headerAvatarKey] ? (
                 <image
-                  className="chat-avatar chat-avatar--sm"
+                  className="chat-avatar chat-avatar--header"
                   src={resolvedHeaderAvatar}
                   mode="aspectFill"
                   binderror={() => handleImageError(headerAvatarKey)}
@@ -981,11 +1020,13 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 <view
                   className={
                     isGroup
-                      ? 'chat-avatar chat-avatar--sm chat-avatar--group'
-                      : 'chat-avatar chat-avatar--sm chat-avatar--fallback'
+                      ? 'chat-avatar chat-avatar--header chat-avatar--group'
+                      : 'chat-avatar chat-avatar--header chat-avatar--fallback'
                   }
                 >
-                  <text className="chat-avatar-text">{convDisplay.initials}</text>
+                  <text className="chat-avatar-text chat-avatar-text--header">
+                    {convDisplay.initials}
+                  </text>
                 </view>
               )}
 
@@ -1000,41 +1041,40 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 )}
               </view>
             </view>
-          </view>
-
-          <view className="chat-thread-header-right">
-            {!chatConnected && (
-              <view className="chat-offline-chip">
-                <view className="chat-offline-dot" />
-                <text className="chat-offline-text" text-maxline="1">
-                  {t('chat.offlineStatus')}
-                </text>
-              </view>
-            )}
 
             <view
               className={
                 chatInfoOpen
-                  ? 'chat-header-icon-btn chat-thread-info-btn chat-header-icon-btn--active'
-                  : 'chat-header-icon-btn chat-thread-info-btn'
+                  ? 'chat-header-orb chat-header-icon-btn chat-thread-info-btn chat-header-icon-btn--active'
+                  : 'chat-header-orb chat-header-icon-btn chat-thread-info-btn'
               }
-              accessibility-element
+              accessibility-element={true}
               accessibility-label={t('chat.infoTitle')}
+              accessibility-traits="button"
               bindtap={() => {
                 if (chatInfoOpen) {
                   closeChatInfoSheet();
                 } else {
-                  setChatInfoOpen(true);
+                  handleOpenChatInfo();
                 }
               }}
             >
               <NavIcon
                 name={isGroup ? 'users' : 'info'}
                 size={20}
-                color={chatInfoOpen ? '#ffffff' : primaryIconColor}
+                color={chatInfoOpen ? selectedPillIconColor : primaryIconColor}
               />
             </view>
           </view>
+
+          {!chatConnected && (
+            <view className="chat-header-offline-pill">
+              <view className="chat-offline-dot" />
+              <text className="chat-offline-text" text-maxline="1">
+                {t('chat.offlineStatus')}
+              </text>
+            </view>
+          )}
         </view>
 
         <scroll-view
@@ -1050,7 +1090,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 </text>
                 <view
                   className="chat-secondary-btn chat-error-retry-btn"
-                  accessibility-element
+                  accessibility-element={true}
                   accessibility-label={t('chat.refresh')}
                   bindtap={handleRefreshMessages}
                 >
@@ -1068,8 +1108,13 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 <text className="muted-text">{t('chat.emptyMessages')}</text>
               </view>
             ) : (
-              activeMessages.map((msg) => {
+              activeMessages.map((msg, index) => {
                 const isOwn = Boolean(auth.userId && msg.sender.id === auth.userId);
+                const prevMsg = index > 0 ? activeMessages[index - 1] : undefined;
+                const nextMsg =
+                  index < activeMessages.length - 1 ? activeMessages[index + 1] : undefined;
+                const isFirstInGroup = !areMessagesInSameBurst(prevMsg, msg);
+                const isLastInGroup = !areMessagesInSameBurst(msg, nextMsg);
                 const senderName = msg.sender.fullName || msg.sender.username;
                 const senderInitials = getAuthorInitials(msg.sender.fullName, msg.sender.username);
                 const senderAvatar = resolveMediaUrl(msg.sender.avatarUrl);
@@ -1079,14 +1124,29 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 const sharedImg = shared ? resolveMediaUrl(shared.image) : '';
                 const sharedImgKey = `msg-shared-${msg.id}`;
 
+                const rowClassName = [
+                  'chat-msg-row',
+                  isOwn ? 'chat-msg-row--own' : 'chat-msg-row--peer',
+                  index > 0
+                    ? isFirstInGroup
+                      ? 'chat-msg-row--group-start'
+                      : 'chat-msg-row--grouped'
+                    : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+
+                const bubbleClassName = [
+                  'chat-bubble',
+                  isOwn ? 'chat-bubble--own' : 'chat-bubble--peer',
+                  isLastInGroup ? 'chat-bubble--tail' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ');
+
                 return (
-                  <view
-                    key={msg.id}
-                    className={
-                      isOwn ? 'chat-msg-row chat-msg-row--own' : 'chat-msg-row chat-msg-row--peer'
-                    }
-                  >
-                    {isGroup && !isOwn && (
+                  <view key={msg.id} className={rowClassName}>
+                    {isGroup && !isOwn && isFirstInGroup && (
                       <text className="chat-msg-sender" text-maxline="1">
                         {senderName}
                       </text>
@@ -1095,24 +1155,28 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                     <view
                       className={
                         isOwn
-                          ? 'chat-msg-body-row chat-msg-body-row--own'
-                          : 'chat-msg-body-row chat-msg-body-row--peer'
+                          ? 'chat-msg-bubble-row chat-msg-bubble-row--own'
+                          : 'chat-msg-bubble-row chat-msg-bubble-row--peer'
                       }
                     >
                       {!isOwn &&
-                        (senderAvatar && !failedImages[senderAvatarKey] ? (
-                          <image
-                            className="chat-avatar chat-avatar--xs chat-msg-avatar"
-                            src={senderAvatar}
-                            mode="aspectFill"
-                            binderror={() => handleImageError(senderAvatarKey)}
-                          />
+                        (isLastInGroup ? (
+                          senderAvatar && !failedImages[senderAvatarKey] ? (
+                            <image
+                              className="chat-avatar chat-avatar--xs chat-msg-avatar"
+                              src={senderAvatar}
+                              mode="aspectFill"
+                              binderror={() => handleImageError(senderAvatarKey)}
+                            />
+                          ) : (
+                            <view className="chat-avatar chat-avatar--xs chat-avatar--fallback chat-msg-avatar">
+                              <text className="chat-avatar-text chat-avatar-text--xs">
+                                {senderInitials}
+                              </text>
+                            </view>
+                          )
                         ) : (
-                          <view className="chat-avatar chat-avatar--xs chat-avatar--fallback chat-msg-avatar">
-                            <text className="chat-avatar-text chat-avatar-text--xs">
-                              {senderInitials}
-                            </text>
-                          </view>
+                          <view className="chat-msg-avatar-spacer" />
                         ))}
 
                       <view
@@ -1123,13 +1187,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                         }
                       >
                         {!!msg.content && (
-                          <view
-                            className={
-                              isOwn
-                                ? 'chat-bubble chat-bubble--own'
-                                : 'chat-bubble chat-bubble--peer'
-                            }
-                          >
+                          <view className={bubbleClassName}>
                             <text
                               className={
                                 isOwn
@@ -1145,7 +1203,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                         {shared && (
                           <view
                             className="chat-shared-post-card"
-                            accessibility-element
+                            accessibility-element={true}
                             accessibility-label={shared.title}
                             bindtap={() => handleOpenSharedPost(shared)}
                           >
@@ -1193,10 +1251,20 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                             </view>
                           </view>
                         )}
-
-                        {!!timeLabel && <text className="chat-msg-time">{timeLabel}</text>}
                       </view>
                     </view>
+
+                    {isLastInGroup && !!timeLabel && (
+                      <text
+                        className={
+                          isOwn
+                            ? 'chat-msg-time chat-msg-time--own'
+                            : 'chat-msg-time chat-msg-time--peer'
+                        }
+                      >
+                        {timeLabel}
+                      </text>
+                    )}
                   </view>
                 );
               })
@@ -1204,10 +1272,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           </view>
         </scroll-view>
 
-        <view className="chat-thread-bottom-fade" />
         <view className="chat-composer">
+          <view className="chat-scroll-fade-bottom" />
           {!!sendError && (
-            <view className="status-banner status-banner--error">
+            <view className="status-banner status-banner--error chat-composer-error">
               <text className="status-banner-text status-banner-text--error">{sendError}</text>
             </view>
           )}
@@ -1216,11 +1284,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
             <view className="chat-composer-input-wrap">
               <LynxInput
                 id="chat-message-input"
+                variant="glass-pill"
                 value={messageDraft}
                 onChange={setMessageDraft}
                 placeholder={t('chat.messagePlaceholder')}
-                multiline
-                rows={2}
                 maxLength={4000}
                 confirmType="send"
                 disabled={sendingMessage}
@@ -1233,17 +1300,29 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
             <view
               className={
-                !messageDraft.trim() || sendingMessage
-                  ? 'btn-primary chat-send-btn chat-composer-send btn-primary--disabled'
-                  : 'btn-primary chat-send-btn chat-composer-send'
+                isSendActive
+                  ? 'chat-send-btn chat-composer-send chat-send-btn--active'
+                  : sendingMessage
+                    ? 'chat-send-btn chat-composer-send chat-send-btn--sending'
+                    : 'chat-send-btn chat-composer-send chat-send-btn--idle'
               }
-              accessibility-element
+              accessibility-element={true}
               accessibility-label={t('chat.send')}
+              accessibility-traits="button"
               bindtap={() => {
                 void handleSendMessage();
               }}
             >
-              <text className="btn-primary-text">
+              {sendingMessage ? (
+                <text className="chat-send-dots">···</text>
+              ) : (
+                <NavIcon
+                  name="send"
+                  size={20}
+                  color={isSendActive ? '#ffffff' : 'var(--ink-muted)'}
+                />
+              )}
+              <text className="chat-sr-only">
                 {sendingMessage ? t('chat.sending') : t('chat.send')}
               </text>
             </view>
@@ -1348,7 +1427,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                         accessibility-label={t('chat.refresh')}
                         bindtap={handleRefreshMessages}
                       >
-                        <NavIcon name="refresh" size={16} color={accentIconColor} />
+                        <NavIcon name="refresh" size={16} color={primaryIconColor} />
                         <text className="chat-info-action-text">{t('chat.refresh')}</text>
                       </view>
 
@@ -1359,7 +1438,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                           accessibility-label={`${t('chat.viewCv')} @${peerUser.username}`}
                           bindtap={() => handleOpenMemberCv(peerUser.username)}
                         >
-                          <NavIcon name="external-link" size={16} color={accentIconColor} />
+                          <NavIcon name="external-link" size={16} color={primaryIconColor} />
                           <text className="chat-info-action-text" text-maxline="1">
                             {`${t('chat.viewCv')} (@${peerUser.username})`}
                           </text>
@@ -1392,7 +1471,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                           <NavIcon
                             name="user-plus"
                             size={15}
-                            color={addMembersOpen ? '#ffffff' : accentIconColor}
+                            color={addMembersOpen ? selectedPillIconColor : primaryIconColor}
                           />
                           <text
                             className={
@@ -1454,7 +1533,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                                       <text className="chat-member-name" text-maxline="1">
                                         {user.fullName || `@${user.username}`}
                                       </text>
-                                      <NavIcon name="close" size={13} color={accentIconColor} />
+                                      <NavIcon name="close" size={13} color={primaryIconColor} />
                                     </view>
                                   ))}
                                 </view>
@@ -1650,7 +1729,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                                         void handleStartDirectChat(member);
                                       }}
                                     >
-                                      <NavIcon name="chat" size={17} color={accentIconColor} />
+                                      <NavIcon name="chat" size={17} color={primaryIconColor} />
                                     </view>
                                   )}
                                   {!!member.username && (
@@ -1708,7 +1787,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                                 />
                               ) : (
                                 <view className="chat-shared-sheet-thumb chat-shared-sheet-thumb--fallback">
-                                  <NavIcon name="share" size={18} color={accentIconColor} />
+                                  <NavIcon name="share" size={18} color={primaryIconColor} />
                                 </view>
                               )}
 
@@ -1755,6 +1834,8 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         <view className="chat-toolbar-search">
           <LynxInput
             id="chat-search-input"
+            variant="glass-pill"
+            leadingIcon="search"
             value={searchQuery}
             onChange={setSearchQuery}
             placeholder={t('chat.searchPlaceholder')}
@@ -1769,23 +1850,25 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               ? 'chat-toolbar-icon-btn chat-toolbar-icon-btn--loading'
               : 'chat-toolbar-icon-btn'
           }
-          accessibility-element
+          accessibility-element={true}
           accessibility-label={t('chat.refresh')}
+          accessibility-traits="button"
           bindtap={handleRefreshConversations}
         >
-          <NavIcon name="refresh" size={19} color={accentIconColor} />
+          <NavIcon name="refresh" size={18} color={primaryIconColor} />
         </view>
 
         <view
           className="chat-toolbar-primary-btn"
-          accessibility-element
+          accessibility-element={true}
           accessibility-label={t('chat.newGroup')}
+          accessibility-traits="button"
           bindtap={() => {
             setNewGroupOpen(true);
             setNewGroupError(null);
           }}
         >
-          <NavIcon name="user-plus" size={19} color="#ffffff" />
+          <NavIcon name="plus" size={20} color={primaryIconColor} />
         </view>
       </view>
 
@@ -2094,7 +2177,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                         <text className="chat-member-name" text-maxline="1">
                           {user.fullName || `@${user.username}`}
                         </text>
-                        <NavIcon name="close" size={13} color={accentIconColor} />
+                        <NavIcon name="close" size={13} color={primaryIconColor} />
                       </view>
                     ))}
                   </view>

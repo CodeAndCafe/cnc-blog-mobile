@@ -1,4 +1,5 @@
 import { useOptionalApp } from '../store/AppContext';
+import { DEFAULT_THEME_PRESET, getPresetPaletteColors } from '../styles/themePresets';
 import './CategoryTag.scss';
 
 export const CATEGORY_TAG_PALETTE = [
@@ -13,36 +14,25 @@ export const CATEGORY_TAG_PALETTE = [
 ] as const;
 
 export const CATEGORY_TAG_LIGHT_INK_PALETTE = [
-  '#5925DC',
-  '#2D31A6',
-  '#9E165F',
-  '#02598B',
-  '#A12606',
-  '#05603A',
-  '#A11043',
-  '#363F72',
+  '#2C2C2E',
+  '#1E3A5F',
+  '#4A2545',
+  '#164E63',
+  '#5C3419',
+  '#14532D',
+  '#581C2E',
+  '#334155',
 ] as const;
 
 export const CATEGORY_TAG_DARK_INK_PALETTE = [
-  '#C4B5FD',
-  '#A5B4FC',
-  '#F9A8D4',
-  '#7DD3FC',
-  '#FDBA74',
-  '#6EE7B7',
-  '#FDA4AF',
+  '#E5E5EA',
+  '#BFDBFE',
+  '#E9D5FF',
+  '#BAE6FD',
+  '#FED7AA',
+  '#BBF7D0',
+  '#FECDD3',
   '#CBD5E1',
-] as const;
-
-const CATEGORY_TAG_DARK_TINT_RGB = [
-  '139, 92, 246',
-  '129, 140, 248',
-  '236, 72, 153',
-  '56, 189, 248',
-  '251, 146, 60',
-  '52, 211, 153',
-  '244, 63, 94',
-  '148, 163, 184',
 ] as const;
 
 function getCategoryPaletteIndex(name: string): number {
@@ -74,25 +64,28 @@ export function CategoryTag({
 }: CategoryTagProps) {
   const app = useOptionalApp();
   const theme = app?.theme ?? 'dark';
+  const themePreset = app?.themePreset ?? DEFAULT_THEME_PRESET;
+  const palette = getPresetPaletteColors(themePreset, theme);
   const index = getCategoryPaletteIndex(name);
-  const solidFill = CATEGORY_TAG_PALETTE[index];
   const lightInk = CATEGORY_TAG_LIGHT_INK_PALETTE[index];
   const darkInk = CATEGORY_TAG_DARK_INK_PALETTE[index];
-  const darkRgb = CATEGORY_TAG_DARK_TINT_RGB[index];
+  const isDark = theme === 'dark';
 
   const backgroundColor = active
-    ? solidFill
-    : theme === 'dark'
-      ? `rgba(${darkRgb}, 0.18)`
-      : `${lightInk}18`;
+    ? palette.pillSelectedBg
+    : isDark
+      ? 'rgba(255, 255, 255, 0.08)'
+      : 'rgba(118, 118, 128, 0.09)';
 
-  const borderColor = active
-    ? solidFill
-    : theme === 'dark'
-      ? `rgba(${darkRgb}, 0.42)`
-      : `${lightInk}44`;
+  const boxShadow = active
+    ? isDark
+      ? 'inset 0 1px 0.5px rgba(255, 255, 255, 0.95), 0 4px 14px rgba(0, 0, 0, 0.36)'
+      : 'inset 0 1px 0.5px rgba(255, 255, 255, 0.26), 0 4px 12px rgba(0, 0, 0, 0.12)'
+    : isDark
+      ? 'inset 0 1px 0.5px rgba(255, 255, 255, 0.12)'
+      : 'inset 0 1px 0.5px rgba(255, 255, 255, 0.72)';
 
-  const textColor = active ? '#FFFFFF' : theme === 'dark' ? darkInk : lightInk;
+  const textColor = active ? palette.pillSelectedFg : isDark ? darkInk : lightInk;
   const isInteractive = Boolean(onTap);
 
   const className = [
@@ -109,7 +102,7 @@ export function CategoryTag({
       className={className}
       style={{
         backgroundColor,
-        borderColor,
+        boxShadow,
       }}
       accessibility-element={isInteractive ? true : undefined}
       accessibility-label={isInteractive ? name : undefined}

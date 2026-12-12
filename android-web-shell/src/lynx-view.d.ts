@@ -37,6 +37,7 @@ declare global {
     AndroidBridge?: NativeAndroidBridge;
     __cncAndroidBack?: () => void;
     __cncSsoSession?: (token: string, userId: string) => void;
+    __cncSafeAreaInsets?: (top: number, bottom: number) => void;
   }
 }
 

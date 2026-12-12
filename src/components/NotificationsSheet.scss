@@ -16,7 +16,7 @@
   right: 0;
   bottom: 0;
   left: 0;
-  background-color: var(--scrim-backdrop, rgba(7, 10, 23, 0.56));
+  background-color: var(--scrim-backdrop, rgba(0, 0, 0, 0.40));
 }
 
 .notif-sheet-card {
@@ -28,12 +28,13 @@
   height: 76%;
   max-height: 84%;
   flex-shrink: 0;
+  border: none;
   border-top-left-radius: var(--radius-sheet, 28px);
   border-top-right-radius: var(--radius-sheet, 28px);
-  background-color: var(--surface-glass-sheet);
-  -webkit-backdrop-filter: blur(26px) saturate(1.45);
-  backdrop-filter: blur(26px) saturate(1.45);
-  border-top: 1px solid var(--glass-specular-border);
+  background-color: transparent;
+  background-image: var(--glass-sheet-gradient);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
   box-shadow: var(--shadow-glass), var(--glass-specular-inset);
   padding-bottom: max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px));
   overflow: hidden;
@@ -99,22 +100,23 @@
   align-items: center;
   gap: 5px;
   padding: 3px 9px;
+  border: none;
   border-radius: var(--radius-capsule, 999px);
   background-color: var(--surface-control-tonal);
-  border: 1px solid var(--border-subtle);
+  box-shadow: var(--tonal-specular-inset);
   flex-shrink: 0;
 }
 
 .notif-sheet-status--live {
+  border: none;
   background-color: var(--success-bg);
-  border-color: var(--success-ink);
 }
 
 .notif-sheet-status-dot {
   width: 7px;
   height: 7px;
   border-radius: var(--radius-capsule, 999px);
-  background-color: var(--color-05);
+  background-color: var(--ink-muted);
   flex-shrink: 0;
 }
 
@@ -149,16 +151,18 @@
   justify-content: center;
   min-height: 44px;
   padding: 0 12px;
+  border: none;
   border-radius: var(--radius-capsule, 999px);
   background-color: var(--surface-control-tonal);
-  border: 1px solid var(--border-subtle);
+  box-shadow: var(--tonal-specular-inset);
   flex-shrink: 0;
   box-sizing: border-box;
-  transition: opacity 0.14s ease;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .notif-sheet-mark-all:active {
-  opacity: 0.7;
+  box-shadow: var(--tonal-active-glow);
+  transform: scale(0.96);
 }
 
 .notif-sheet-mark-all--disabled {
@@ -168,7 +172,7 @@
 .notif-sheet-mark-all-text {
   font-size: 12px;
   font-weight: 700;
-  color: var(--accent-ink);
+  color: var(--color-01);
   white-space: nowrap;
 }
 
@@ -181,16 +185,17 @@
   height: 44px;
   min-width: 44px;
   min-height: 44px;
+  border: none;
   border-radius: var(--radius-capsule, 999px);
   background-color: var(--surface-control-tonal);
-  border: 1px solid var(--border-subtle);
+  box-shadow: var(--tonal-specular-inset);
   flex-shrink: 0;
   box-sizing: border-box;
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .notif-sheet-close-btn:active {
-  opacity: 0.65;
+  box-shadow: var(--tonal-active-glow);
   transform: scale(0.94);
 }
 
@@ -212,33 +217,36 @@
   gap: 6px;
   min-height: 44px;
   padding: 0 16px;
+  border: none;
   border-radius: var(--radius-capsule, 999px);
-  border: 1px solid var(--border-subtle);
   background-color: var(--surface-control-tonal);
+  box-shadow: var(--tonal-specular-inset);
   flex-shrink: 0;
   box-sizing: border-box;
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .notif-sheet-tab:active {
-  opacity: 0.76;
+  box-shadow: var(--tonal-active-glow);
   transform: scale(0.97);
 }
 
 .notif-sheet-tab--active {
-  border-color: var(--border-strong);
-  background-color: var(--surface-tab-active);
+  border: none;
+  background-color: transparent;
+  background-image: var(--surface-tab-lens);
+  box-shadow: var(--tab-lens-shadow);
 }
 
 .notif-sheet-tab-text {
   font-size: 13px;
   font-weight: 600;
-  color: var(--color-05);
+  color: var(--ink-muted);
   white-space: nowrap;
 }
 
 .notif-sheet-tab-text--active {
-  color: var(--accent-ink);
+  color: var(--color-01);
   font-weight: 700;
 }
 
@@ -250,8 +258,12 @@
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
+  border: none;
   border-radius: var(--radius-capsule, 999px);
   background-color: var(--color-09);
+  box-shadow:
+    0 2px 6px rgba(255, 59, 48, 0.36),
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.5);
 }
 
 .notif-sheet-tab-badge-text {
@@ -348,21 +360,22 @@
   gap: 12px;
   padding: 12px 14px;
   min-height: 64px;
+  border: none;
   border-radius: 16px;
-  border: 1px solid transparent;
   background-color: transparent;
   overflow: hidden;
   box-sizing: border-box;
-  transition: opacity 0.14s ease;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .notif-sheet-item:active {
-  opacity: 0.78;
+  box-shadow: var(--tonal-active-glow);
+  transform: scale(0.985);
 }
 
 .notif-sheet-item--unread {
+  border: none;
   background-color: var(--surface-card);
-  border-color: var(--border-subtle);
   box-shadow: var(--shadow-card);
 }
 
@@ -376,9 +389,9 @@
 .notif-sheet-avatar {
   width: 40px;
   height: 40px;
+  border: none;
   border-radius: var(--radius-capsule, 999px);
   background-color: var(--surface-card);
-  border: 1px solid var(--border-subtle);
 }
 
 .notif-sheet-avatar--fallback {
@@ -386,8 +399,9 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  background-color: var(--color-02);
-  border-color: transparent;
+  border: none;
+  background-color: #2c2c2e;
+  background-image: var(--avatar-fallback-bg);
 }
 
 .notif-sheet-avatar-text {
@@ -406,24 +420,25 @@
   justify-content: center;
   width: 18px;
   height: 18px;
+  border: none;
   border-radius: var(--radius-capsule, 999px);
-  border: 2px solid var(--surface-elevated);
+  box-shadow: 0 0 0 2px var(--surface-elevated);
 }
 
 .notif-kind-badge--reply {
-  background-color: var(--color-06, #025d8e);
+  background-color: var(--color-06, #0066cc);
 }
 
 .notif-kind-badge--mention {
-  background-color: var(--color-02, #6941c6);
+  background-color: var(--color-02, #0071e3);
 }
 
 .notif-kind-badge--like {
-  background-color: var(--color-09, #c01048);
+  background-color: var(--color-09, #ff3b30);
 }
 
 .notif-kind-badge--comment {
-  background-color: var(--color-08, #026b40);
+  background-color: var(--color-08, #1d7d46);
 }
 
 .notif-sheet-item-body {

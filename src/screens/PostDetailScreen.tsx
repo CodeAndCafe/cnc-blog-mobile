@@ -340,7 +340,6 @@ export function PostDetailScreen({
   const { t, locale, auth, openPost, navigateAuth, postsVersion, openForwardPost, dmPostAuthor } =
     useApp();
 
-  const accentIconColor = 'var(--accent-ink)';
   const primaryIconColor = 'var(--color-01)';
 
   const [dmSubmitting, setDmSubmitting] = useState<boolean>(false);
@@ -1280,7 +1279,7 @@ export function PostDetailScreen({
                   className="post-detail-share-btn post-detail-share-btn--primary"
                   bindtap={handleForwardPost}
                 >
-                  <NavIcon name="share" size={16} color={accentIconColor} />
+                  <NavIcon name="share" size={16} color={primaryIconColor} />
                   <text className="post-detail-share-text post-detail-share-text--primary">
                     {t('chat.forwardGroup')}
                   </text>

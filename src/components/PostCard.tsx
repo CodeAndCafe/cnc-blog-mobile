@@ -56,7 +56,6 @@ export function PostCard({
         : `+${extraCategoriesCount}`
       : '';
 
-  const accentIconColor = 'var(--accent-ink)';
   const primaryIconColor = 'var(--color-01)';
 
   const handleForward = () => {
@@ -163,7 +162,7 @@ export function PostCard({
             className="post-card-action-pill post-card-action-pill--primary"
             bindtap={handleForward}
           >
-            <NavIcon name="share" size={14} color={accentIconColor} />
+            <NavIcon name="share" size={14} color={primaryIconColor} />
             <text className="post-card-action-text post-card-action-text--primary">
               {forwardLabel}
             </text>

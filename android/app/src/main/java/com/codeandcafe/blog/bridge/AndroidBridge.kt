@@ -13,9 +13,12 @@ class AndroidBridge(
     private val vault: SecurePrefsVault,
     private val apiBaseUrl: String,
     private val getSystemTheme: () -> String,
+    private val getSafeAreaTop: () -> Int = { 0 },
+    private val getSafeAreaBottom: () -> Int = { 0 },
     private val onCanGoBackChanged: (Boolean) -> Unit,
     private val onThemeChanged: (String) -> Unit,
     private val onThemePreferenceChanged: (String) -> Unit,
+    private val onThemePresetChanged: (String) -> Unit = {},
     private val onOpenRauthySso: (String) -> Unit,
     private val onOpenExternalUrl: (String) -> Boolean,
 ) {
@@ -36,12 +39,13 @@ class AndroidBridge(
         vault.getUserId()?.takeIf { it.isNotBlank() }?.let { json.put("userId", it) }
         json.put("theme", resolvedTheme)
         json.put("themePreference", themePreference)
+        json.put("themePreset", vault.getThemePreset())
         json.put("systemTheme", systemTheme)
         json.put("locale", vault.getLocale())
         json.put("platform", "android")
         json.put("ssoSupported", true)
-        json.put("safeAreaTop", 0)
-        json.put("safeAreaBottom", 0)
+        json.put("safeAreaTop", getSafeAreaTop().coerceAtLeast(0))
+        json.put("safeAreaBottom", getSafeAreaBottom().coerceAtLeast(0))
         return json.toString()
     }
 
@@ -52,6 +56,8 @@ class AndroidBridge(
         vault.setValue(cleanKey, value)
         if (cleanKey == SecurePrefsVault.KEY_THEME) {
             onThemePreferenceChanged(SecurePrefsVault.normalizeThemePreference(value))
+        } else if (cleanKey == SecurePrefsVault.KEY_THEME_PRESET) {
+            onThemePresetChanged(SecurePrefsVault.normalizeThemePreset(value))
         }
     }
 
@@ -83,6 +89,13 @@ class AndroidBridge(
         val normalized = SecurePrefsVault.normalizeThemePreference(pref)
         vault.setThemePreference(normalized)
         onThemePreferenceChanged(normalized)
+    }
+
+    @JavascriptInterface
+    fun setThemePreset(preset: String?) {
+        val normalized = SecurePrefsVault.normalizeThemePreset(preset)
+        vault.setThemePreset(normalized)
+        onThemePresetChanged(normalized)
     }
 
     @JavascriptInterface

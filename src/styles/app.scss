@@ -14,7 +14,7 @@ page {
   height: 100%;
   padding: 0;
   box-sizing: border-box;
-  background-color: var(--color-11);
+  background-color: var(--canvas-bg);
   color: var(--color-01);
   font-family: var(--font-sans);
   overflow: hidden;
@@ -29,7 +29,7 @@ page {
   min-height: 0;
   width: 100%;
   overflow: hidden;
-  background-color: var(--color-11);
+  background-color: transparent;
 }
 
 .screen-scroll {
@@ -54,7 +54,7 @@ page {
   display: flex;
   flex-direction: column;
   background-color: var(--surface-card);
-  border: 1px solid var(--border-subtle);
+  border: none;
   border-radius: var(--radius-card-compact, 18px);
   padding: 16px;
   overflow: hidden;
@@ -69,15 +69,21 @@ page {
   justify-content: center;
   min-height: 46px;
   height: 46px;
-  padding: 0 18px;
-  border-radius: var(--radius-control, 14px);
-  background-color: var(--color-02);
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  padding: 0 20px;
+  border: none;
+  border-radius: var(--radius-capsule, 999px);
+  background-color: var(--prominent-fill);
+  background-image: var(--prominent-sheen);
+  box-shadow: var(--prominent-shadow);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .btn-primary:active {
-  opacity: 0.82;
-  transform: scale(0.985);
+  box-shadow:
+    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.72),
+    inset 0 0 16px rgba(255, 255, 255, 0.24),
+    0 4px 14px rgba(0, 113, 227, 0.30);
+  transform: scale(0.97);
 }
 
 .btn-primary-text {
@@ -92,7 +98,7 @@ page {
 }
 
 .btn-primary--disabled:active {
-  opacity: 0.55;
+  box-shadow: var(--prominent-shadow);
   transform: none;
 }
 
@@ -103,16 +109,17 @@ page {
   justify-content: center;
   min-height: 44px;
   height: 44px;
-  padding: 0 16px;
-  border-radius: var(--radius-control, 14px);
-  border: 1px solid var(--border-strong);
-  background-color: transparent;
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  padding: 0 18px;
+  border: none;
+  border-radius: var(--radius-capsule, 999px);
+  background-color: var(--surface-control-tonal);
+  box-shadow: var(--tonal-specular-inset);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .btn-outline:active {
-  opacity: 0.78;
-  transform: scale(0.985);
+  box-shadow: var(--tonal-active-glow);
+  transform: scale(0.97);
 }
 
 .btn-outline-text {
@@ -129,16 +136,17 @@ page {
   justify-content: center;
   min-height: 44px;
   height: 44px;
-  padding: 0 16px;
-  border-radius: var(--radius-control, 14px);
-  border: 1px solid var(--danger-ink);
+  padding: 0 18px;
+  border: none;
+  border-radius: var(--radius-capsule, 999px);
   background-color: var(--danger-bg);
-  transition: opacity 0.14s ease, transform 0.14s ease;
+  box-shadow: var(--tonal-specular-inset);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 
 .btn-danger:active {
-  opacity: 0.78;
-  transform: scale(0.985);
+  box-shadow: var(--tonal-active-glow);
+  transform: scale(0.97);
 }
 
 .btn-danger-text {
@@ -152,21 +160,24 @@ page {
   display: flex;
   flex-direction: column;
   padding: 12px 14px;
+  border: none;
   border-radius: var(--radius-control, 14px);
-  border: 1px solid var(--border-subtle);
   background-color: var(--surface-card);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
   box-sizing: border-box;
 }
 
 .status-banner--error {
-  border-color: var(--danger-ink);
+  border: none;
   background-color: var(--danger-bg);
+  box-shadow: none;
 }
 
 .status-banner--success {
-  border-color: var(--success-ink);
+  border: none;
   background-color: var(--success-bg);
+  box-shadow: none;
 }
 
 .status-banner-text {
@@ -207,9 +218,10 @@ page {
   justify-content: center;
   padding: 36px 20px;
   gap: 12px;
+  border: none;
   border-radius: var(--radius-card-compact, 18px);
   background-color: var(--surface-card);
-  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
 }
 
 .skeleton-block {
@@ -218,23 +230,117 @@ page {
 }
 
 /* ============================================================
-   Lynx-Safe Accessibility Overrides (SPEC §2.4)
+   Lynx-Safe Accessibility Overrides (SPEC 2.4)
+   Restore explicit 1px solid var(--border-strong) ONLY under
+   a11y-reduce-transparency and a11y-more-contrast.
    ============================================================ */
 
 .app-shell.a11y-reduce-transparency .header-bar,
+.app-shell.a11y-reduce-transparency .header-glass-pill,
+.app-shell.a11y-reduce-transparency .header-child-title-pill,
+.app-shell.a11y-reduce-transparency .header-back-btn,
+.app-shell.a11y-reduce-transparency .header-notif-btn,
+.app-shell.a11y-reduce-transparency .header-auth,
 .app-shell.a11y-reduce-transparency .bottom-tab-bar,
 .app-shell.a11y-reduce-transparency .notif-toast-card,
 .app-shell.a11y-reduce-transparency .notif-sheet-card,
 .app-shell.a11y-reduce-transparency .forward-sheet-card,
 .app-shell.a11y-reduce-transparency .chat-sheet-card,
 .app-shell.a11y-reduce-transparency .chat-thread-header,
-.app-shell.a11y-reduce-transparency .chat-composer {
+.app-shell.a11y-reduce-transparency .chat-composer,
+.app-shell.a11y-reduce-transparency .lynx-input-box--glass-pill,
+.app-shell.a11y-reduce-transparency .home-icon-btn,
+.app-shell.a11y-reduce-transparency .home-refresh-btn {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
+.app-shell.a11y-reduce-transparency .header-glass-pill,
+.app-shell.a11y-reduce-transparency .header-child-title-pill,
+.app-shell.a11y-reduce-transparency .header-back-btn,
+.app-shell.a11y-reduce-transparency .header-notif-btn,
+.app-shell.a11y-reduce-transparency .header-auth,
+.app-shell.a11y-reduce-transparency .bottom-tab-bar,
+.app-shell.a11y-reduce-transparency .lynx-input-box--glass-pill,
+.app-shell.a11y-reduce-transparency .home-icon-btn,
+.app-shell.a11y-reduce-transparency .home-refresh-btn {
+  background-color: var(--surface-glass-regular);
+  background-image: none;
+  border: 1px solid var(--border-strong);
+}
+
+.app-shell.a11y-reduce-transparency .notif-sheet-card,
+.app-shell.a11y-reduce-transparency .forward-sheet-card,
+.app-shell.a11y-reduce-transparency .chat-sheet-card {
+  background-color: var(--surface-glass-sheet);
+  background-image: none;
+  border: 1px solid var(--border-strong);
+}
+
+.app-shell.a11y-reduce-transparency .notif-toast-card {
+  background-color: var(--surface-glass-toast);
+  background-image: none;
+  border: 1px solid var(--border-strong);
+}
+
+.app-shell.a11y-reduce-transparency .bottom-tab-item--active,
+.app-shell.a11y-reduce-transparency .header-notif-btn--active,
+.app-shell.a11y-reduce-transparency .notif-sheet-tab--active,
+.app-shell.a11y-reduce-transparency .forward-tab-pill--active {
+  background-color: var(--surface-tab-active);
+  background-image: none;
+  border: 1px solid var(--border-strong);
+}
+
+.app-shell.a11y-reduce-transparency .btn-outline,
+.app-shell.a11y-reduce-transparency .btn-danger,
+.app-shell.a11y-reduce-transparency .notif-sheet-status,
+.app-shell.a11y-reduce-transparency .notif-sheet-mark-all,
+.app-shell.a11y-reduce-transparency .notif-sheet-close-btn,
+.app-shell.a11y-reduce-transparency .notif-sheet-tab,
+.app-shell.a11y-reduce-transparency .notif-toast-dismiss-btn,
+.app-shell.a11y-reduce-transparency .forward-sheet-close,
+.app-shell.a11y-reduce-transparency .forward-tab-pill,
+.app-shell.a11y-reduce-transparency .forward-new-group-toggle {
+  border: 1px solid var(--border-strong);
+}
+
+.app-shell.a11y-more-contrast .header-glass-pill,
+.app-shell.a11y-more-contrast .header-child-title-pill,
+.app-shell.a11y-more-contrast .header-back-btn,
+.app-shell.a11y-more-contrast .header-notif-btn,
+.app-shell.a11y-more-contrast .header-auth,
+.app-shell.a11y-more-contrast .bottom-tab-bar,
+.app-shell.a11y-more-contrast .bottom-tab-item--active,
+.app-shell.a11y-more-contrast .notif-toast-card,
+.app-shell.a11y-more-contrast .notif-sheet-card,
+.app-shell.a11y-more-contrast .forward-sheet-card,
+.app-shell.a11y-more-contrast .chat-sheet-card,
+.app-shell.a11y-more-contrast .notif-sheet-status,
+.app-shell.a11y-more-contrast .notif-sheet-mark-all,
+.app-shell.a11y-more-contrast .notif-sheet-close-btn,
+.app-shell.a11y-more-contrast .notif-sheet-tab,
+.app-shell.a11y-more-contrast .notif-toast-dismiss-btn,
+.app-shell.a11y-more-contrast .forward-sheet-close,
+.app-shell.a11y-more-contrast .forward-tab-pill,
+.app-shell.a11y-more-contrast .forward-new-group-toggle,
+.app-shell.a11y-more-contrast .lynx-input-box,
+.app-shell.a11y-more-contrast .lynx-input-box--glass-pill,
+.app-shell.a11y-more-contrast .home-icon-btn,
+.app-shell.a11y-more-contrast .home-refresh-btn,
+.app-shell.a11y-more-contrast .home-all-pill,
+.app-shell.a11y-more-contrast .category-tag,
+.app-shell.a11y-more-contrast .card-surface,
+.app-shell.a11y-more-contrast .empty-state,
+.app-shell.a11y-more-contrast .btn-outline,
+.app-shell.a11y-more-contrast .btn-danger {
+  border: 1px solid var(--border-strong);
+}
+
 .app-shell.a11y-reduce-motion,
 .app-shell.a11y-reduce-motion .header-bar,
+.app-shell.a11y-reduce-motion .header-glass-pill,
+.app-shell.a11y-reduce-motion .header-brand,
 .app-shell.a11y-reduce-motion .header-back-btn,
 .app-shell.a11y-reduce-motion .header-notif-btn,
 .app-shell.a11y-reduce-motion .header-auth,
@@ -262,6 +368,7 @@ page {
   transform: none;
 }
 
+.app-shell.a11y-reduce-motion .header-brand:active,
 .app-shell.a11y-reduce-motion .header-back-btn:active,
 .app-shell.a11y-reduce-motion .header-notif-btn:active,
 .app-shell.a11y-reduce-motion .header-auth:active,

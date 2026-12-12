@@ -13,6 +13,7 @@ import { LynxInput } from '../components/LynxInput';
 import { NavIcon } from '../components/NavIcons';
 import { LOCALE_LABELS, SUPPORTED_LOCALES } from '../i18n';
 import { useApp } from '../store/AppContext';
+import { MOBILE_THEME_PRESETS } from '../styles/themePresets';
 import type { LanguageCode, ThemePreference } from '../types/models';
 import type { TranslateFn } from '../utils/time';
 import './AuthScreens.scss';
@@ -238,9 +239,18 @@ function LanguagePillBar({ locale, onSelect, label }: LanguagePillBarProps) {
 }
 
 function PreferencesCard() {
-  const { theme, themePreference, setThemePreference, locale, setLocale, t } = useApp();
-  const activeIconColor = 'var(--accent-ink)';
-  const mutedIconColor = 'var(--color-05)';
+  const {
+    theme,
+    themePreference,
+    themePreset,
+    setThemePreference,
+    setThemePreset,
+    locale,
+    setLocale,
+    t,
+  } = useApp();
+  const selectedPillIconColor = 'var(--pill-selected-fg)';
+  const mutedIconColor = 'var(--ink-muted)';
 
   const themeOptions: Array<{
     pref: ThemePreference;
@@ -275,7 +285,7 @@ function PreferencesCard() {
                 <NavIcon
                   name={opt.icon}
                   size={14}
-                  color={active ? activeIconColor : mutedIconColor}
+                  color={active ? selectedPillIconColor : mutedIconColor}
                 />
                 <text
                   className={active ? 'auth-pill-text auth-pill-text--active' : 'auth-pill-text'}
@@ -283,6 +293,107 @@ function PreferencesCard() {
                 >
                   {opt.label}
                 </text>
+              </view>
+            );
+          })}
+        </view>
+      </view>
+
+      <view className="auth-card-separator" />
+
+      <view className="auth-pref-block">
+        <view className="auth-theme-header">
+          <text className="auth-pref-label">{t('pages.profile.themePaletteTitle')}</text>
+          <view className="auth-theme-sync-badge">
+            <text className="auth-theme-sync-badge-text" text-maxline="1">
+              {t('pages.profile.themePaletteSyncBadge')}
+            </text>
+          </view>
+        </view>
+
+        <view className="auth-theme-grid">
+          {MOBILE_THEME_PRESETS.map((preset) => {
+            const active = themePreset === preset.id;
+            const colors = theme === 'dark' ? preset.dark : preset.light;
+            const rawLabel = t(preset.labelKey);
+            const label = rawLabel === preset.labelKey ? preset.name : rawLabel;
+            const rawDesc = t(preset.descKey);
+            const desc = rawDesc === preset.descKey ? '' : rawDesc;
+
+            return (
+              <view
+                key={preset.id}
+                className={active ? 'auth-theme-card auth-theme-card--active' : 'auth-theme-card'}
+                accessibility-element={true}
+                accessibility-label={label}
+                accessibility-traits={active ? 'selected' : 'button'}
+                bindtap={() => setThemePreset(preset.id)}
+              >
+                <view
+                  className="auth-theme-preview"
+                  style={{ backgroundColor: colors.canvasBg }}
+                >
+                  <view
+                    className="auth-theme-preview-card"
+                    style={{ backgroundColor: colors.cardBg }}
+                  >
+                    <view className="auth-theme-preview-dots">
+                      <view
+                        className="auth-theme-dot-accent"
+                        style={{ backgroundColor: colors.accentFill }}
+                      />
+                      <view
+                        className="auth-theme-dot-line"
+                        style={{ backgroundColor: colors.inkPrimary }}
+                      />
+                    </view>
+                    <view className="auth-theme-preview-dots">
+                      <view
+                        className="auth-theme-bar-accent"
+                        style={{ backgroundColor: colors.accentFill }}
+                      />
+                      <view
+                        className="auth-theme-dot-amp"
+                        style={{ backgroundColor: colors.brandAmp }}
+                      />
+                    </view>
+                  </view>
+                </view>
+
+                <view className="auth-theme-card-meta">
+                  <view className="auth-theme-card-texts">
+                    <text
+                      className={
+                        active
+                          ? 'auth-theme-card-title auth-theme-card-title--active'
+                          : 'auth-theme-card-title'
+                      }
+                      text-maxline="1"
+                    >
+                      {label}
+                    </text>
+                    {!!desc && (
+                      <text
+                        className={
+                          active
+                            ? 'auth-theme-card-desc auth-theme-card-desc--active'
+                            : 'auth-theme-card-desc'
+                        }
+                        text-maxline="1"
+                      >
+                        {desc}
+                      </text>
+                    )}
+                  </view>
+                  {active && (
+                    <view
+                      className="auth-theme-check"
+                      style={{ backgroundColor: colors.accentFill }}
+                    >
+                      <NavIcon name="check" size={11} color="#ffffff" />
+                    </view>
+                  )}
+                </view>
               </view>
             );
           })}
@@ -303,9 +414,8 @@ function PreferencesCard() {
 export function LoginScreen() {
   const { t, auth, navigateAuth, navigateReplace, openAbout, openExternalUrl } = useApp();
 
-  const accentIconColor = 'var(--accent-ink)';
   const primaryIconColor = 'var(--color-01)';
-  const mutedIconColor = 'var(--color-05)';
+  const mutedIconColor = 'var(--ink-muted)';
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -544,13 +654,13 @@ export function LoginScreen() {
         <view className="card-surface auth-card profile-about-card" bindtap={openAbout}>
           <view className="profile-about-row">
             <view className="profile-about-icon">
-              <NavIcon name="info" size={18} color={accentIconColor} />
+              <NavIcon name="info" size={18} color={primaryIconColor} />
             </view>
             <view className="profile-about-meta">
               <text className="profile-about-title">{t('pages.profile.systemAbout')}</text>
               <text className="profile-about-desc">{t('pages.profile.systemAboutDesc')}</text>
             </view>
-            <NavIcon name="chevron-right" size={18} color={accentIconColor} />
+            <NavIcon name="chevron-right" size={18} color={mutedIconColor} />
           </view>
         </view>
       </view>
@@ -1020,8 +1130,8 @@ export function ForgotPasswordScreen() {
 export function ProfileScreen() {
   const { t, auth, navigateAuth, navigateReplace, openAbout, openExternalUrl } = useApp();
 
-  const accentIconColor = 'var(--accent-ink)';
-  const mutedIconColor = 'var(--color-05)';
+  const primaryIconColor = 'var(--color-01)';
+  const mutedIconColor = 'var(--ink-muted)';
 
   const [refreshing, setRefreshing] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -1171,7 +1281,7 @@ export function ProfileScreen() {
                   void handleRefreshProfile();
                 }}
               >
-                <NavIcon name="refresh" size={18} color={accentIconColor} />
+                <NavIcon name="refresh" size={18} color={primaryIconColor} />
               </view>
             </view>
 
@@ -1216,7 +1326,7 @@ export function ProfileScreen() {
                   }
                 >
                   <view className="profile-ecosystem-icon">
-                    <NavIcon name="account" size={18} color={accentIconColor} />
+                    <NavIcon name="account" size={18} color={primaryIconColor} />
                   </view>
                   <view className="profile-about-meta">
                     <text className="profile-about-title" text-maxline="1">
@@ -1235,7 +1345,7 @@ export function ProfileScreen() {
                 bindtap={() => openExternalUrl(`${WEB_SITE_BASE_URL}/cv-studio`)}
               >
                 <view className="profile-ecosystem-icon">
-                  <NavIcon name="edit" size={18} color={accentIconColor} />
+                  <NavIcon name="edit" size={18} color={primaryIconColor} />
                 </view>
                 <view className="profile-about-meta">
                   <text className="profile-about-title" text-maxline="1">
@@ -1253,7 +1363,7 @@ export function ProfileScreen() {
                 bindtap={() => openExternalUrl(`${WEB_SITE_BASE_URL}/interviews`)}
               >
                 <view className="profile-ecosystem-icon">
-                  <NavIcon name="globe" size={18} color={accentIconColor} />
+                  <NavIcon name="globe" size={18} color={primaryIconColor} />
                 </view>
                 <view className="profile-about-meta">
                   <text className="profile-about-title" text-maxline="1">
@@ -1272,13 +1382,13 @@ export function ProfileScreen() {
         <view className="card-surface auth-card profile-about-card" bindtap={openAbout}>
           <view className="profile-about-row">
             <view className="profile-about-icon">
-              <NavIcon name="info" size={18} color={accentIconColor} />
+              <NavIcon name="info" size={18} color={primaryIconColor} />
             </view>
             <view className="profile-about-meta">
               <text className="profile-about-title">{t('pages.profile.systemAbout')}</text>
               <text className="profile-about-desc">{t('pages.profile.systemAboutDesc')}</text>
             </view>
-            <NavIcon name="chevron-right" size={18} color={accentIconColor} />
+            <NavIcon name="chevron-right" size={18} color={mutedIconColor} />
           </view>
         </view>
 

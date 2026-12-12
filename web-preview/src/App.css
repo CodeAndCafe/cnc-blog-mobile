@@ -11,8 +11,8 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
-  background-color: #070a17;
-  color: #f5f7fb;
+  background-color: #07080c;
+  color: #f5f5f7;
   font-family:
     -apple-system,
     BlinkMacSystemFont,
@@ -30,18 +30,18 @@ body,
   width: 100%;
   height: 100vh;
   overflow: hidden;
-  background: radial-gradient(circle at top center, #141b36 0%, #070a17 68%);
-  color: #f5f7fb;
+  background-color: #07080c;
+  color: #f5f5f7;
 }
 
 .preview-root--light {
-  background: radial-gradient(circle at top center, #f3f2ee 0%, #faf9f6 68%);
-  color: #11131a;
+  background-color: #f2f2f7;
+  color: #1c1c1e;
 }
 
 .preview-root--dark {
-  background: radial-gradient(circle at top center, #141b36 0%, #070a17 68%);
-  color: #f5f7fb;
+  background-color: #07080c;
+  color: #f5f5f7;
 }
 
 .preview-header {
@@ -52,25 +52,38 @@ body,
   gap: 12px;
   min-height: 56px;
   padding: 10px 18px;
-  background-color: rgba(14, 19, 40, 0.82);
-  border-bottom: 1px solid rgba(245, 247, 251, 0.18);
+  border: none;
+  background-color: transparent;
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(28, 29, 36, 0.34) 52%,
+    rgba(20, 21, 26, 0.44) 100%
+  );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 16px 40px rgba(0, 0, 0, 0.52),
-    0 2px 10px rgba(0, 0, 0, 0.3);
-  -webkit-backdrop-filter: blur(26px) saturate(1.45);
-  backdrop-filter: blur(26px) saturate(1.45);
+    inset 0 1px 0.75px rgba(255, 255, 255, 0.38),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.42),
+    0 14px 36px -4px rgba(0, 0, 0, 0.5),
+    0 2px 8px rgba(0, 0, 0, 0.3);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(18px) saturate(180%);
   flex-shrink: 0;
   z-index: 20;
 }
 
 .preview-root--light .preview-header {
-  background-color: rgba(252, 251, 248, 0.8);
-  border-bottom: 1px solid rgba(17, 19, 26, 0.1);
+  background-color: transparent;
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(255, 255, 255, 0.28) 52%,
+    rgba(255, 255, 255, 0.4) 100%
+  );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
-    0 12px 32px rgba(17, 19, 26, 0.12),
-    0 2px 8px rgba(17, 19, 26, 0.06);
+    inset 0 1.25px 0.75px rgba(255, 255, 255, 0.95),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.06),
+    0 10px 28px -4px rgba(0, 0, 0, 0.1),
+    0 2px 6px rgba(0, 0, 0, 0.04);
 }
 
 .preview-brand {
@@ -83,13 +96,13 @@ body,
   width: 10px;
   height: 10px;
   border-radius: 999px;
-  background: linear-gradient(135deg, #6941c6 0%, #d9823b 100%);
-  box-shadow: 0 0 12px rgba(217, 130, 59, 0.55);
+  background: linear-gradient(135deg, #0a84ff 0%, #d9823b 100%);
+  box-shadow: 0 0 12px rgba(217, 130, 59, 0.45);
 }
 
 .preview-root--light .preview-dot {
-  background: linear-gradient(135deg, #6941c6 0%, #a85218 100%);
-  box-shadow: 0 0 10px rgba(168, 82, 24, 0.4);
+  background: linear-gradient(135deg, #0071e3 0%, #a85218 100%);
+  box-shadow: 0 0 10px rgba(168, 82, 24, 0.36);
 }
 
 .preview-title {
@@ -110,16 +123,17 @@ body,
   font-size: 11px;
   font-weight: 600;
   padding: 3px 9px;
+  border: none;
   border-radius: 999px;
-  color: #b692f6;
-  background-color: rgba(182, 146, 246, 0.18);
-  border: 1px solid rgba(182, 146, 246, 0.36);
+  color: #f5f5f7;
+  background-color: rgba(118, 118, 128, 0.24);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.15);
 }
 
 .preview-root--light .preview-badge {
-  color: #5b34b5;
-  background-color: rgba(91, 52, 181, 0.1);
-  border: 1px solid rgba(91, 52, 181, 0.24);
+  color: #1c1c1e;
+  background-color: rgba(118, 118, 128, 0.11);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.78);
 }
 
 .preview-status-group {
@@ -135,32 +149,33 @@ body,
   gap: 6px;
   font-size: 12px;
   padding: 4px 10px;
+  border: none;
   border-radius: 999px;
-  border: 1px solid rgba(245, 247, 251, 0.14);
-  background-color: rgba(245, 247, 251, 0.06);
-  color: #c2c8d6;
+  background-color: rgba(118, 118, 128, 0.24);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.15);
+  color: #a1a1a6;
   font-variant-numeric: tabular-nums;
 }
 
 .preview-root--light .preview-status {
-  border: 1px solid rgba(17, 19, 26, 0.12);
-  background-color: rgba(17, 19, 26, 0.05);
-  color: #4b5563;
+  background-color: rgba(118, 118, 128, 0.11);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.78);
+  color: #636366;
 }
 
 .preview-status-dot {
   width: 7px;
   height: 7px;
   border-radius: 999px;
-  background-color: #9ba4b8;
+  background-color: #8e8e93;
 }
 
 .preview-status--ready .preview-status-dot {
-  background-color: #6ce9a6;
+  background-color: #30d158;
 }
 
 .preview-root--light .preview-status--ready .preview-status-dot {
-  background-color: #026b40;
+  background-color: #1d7d46;
 }
 
 .preview-status--loading .preview-status-dot {
@@ -172,90 +187,99 @@ body,
 }
 
 .preview-status--error {
-  border-color: rgba(253, 164, 175, 0.55);
-  color: #fda4af;
+  background-color: rgba(255, 69, 58, 0.18);
+  color: #ff6961;
 }
 
 .preview-root--light .preview-status--error {
-  border-color: rgba(180, 35, 24, 0.45);
-  color: #b42318;
+  background-color: rgba(255, 59, 48, 0.1);
+  color: #c92a2a;
 }
 
 .preview-status--error .preview-status-dot {
-  background-color: #fda4af;
+  background-color: #ff6961;
 }
 
 .preview-root--light .preview-status--error .preview-status-dot {
-  background-color: #b42318;
+  background-color: #c92a2a;
 }
 
 .preview-proxy-pill {
   font-size: 11px;
   font-weight: 600;
   padding: 4px 9px;
+  border: none;
   border-radius: 999px;
-  color: #7cd4fd;
-  background-color: rgba(2, 93, 142, 0.22);
-  border: 1px solid rgba(124, 212, 253, 0.35);
+  color: #409cff;
+  background-color: rgba(10, 132, 255, 0.16);
   font-variant-numeric: tabular-nums;
 }
 
 .preview-root--light .preview-proxy-pill {
-  color: #025d8e;
-  background-color: rgba(2, 93, 142, 0.1);
-  border: 1px solid rgba(2, 93, 142, 0.28);
+  color: #0066cc;
+  background-color: rgba(0, 113, 227, 0.1);
 }
 
 .preview-btn {
   appearance: none;
   cursor: pointer;
   min-height: 36px;
-  padding: 0 12px;
-  border-radius: 10px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
-  color: #f5f7fb;
-  background-color: rgba(245, 247, 251, 0.1);
-  border: 1px solid rgba(245, 247, 251, 0.18);
+  color: #f5f5f7;
+  background-color: rgba(118, 118, 128, 0.24);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.15);
   transition:
     background-color 0.15s ease,
-    border-color 0.15s ease,
+    box-shadow 0.15s ease,
     transform 0.15s ease;
 }
 
 .preview-root--light .preview-btn {
-  color: #11131a;
-  background-color: rgba(17, 19, 26, 0.06);
-  border: 1px solid rgba(17, 19, 26, 0.14);
+  color: #1c1c1e;
+  background-color: rgba(118, 118, 128, 0.11);
+  box-shadow: inset 0 1px 0.5px rgba(255, 255, 255, 0.78);
 }
 
 .preview-btn:hover {
-  background-color: rgba(245, 247, 251, 0.16);
+  background-color: rgba(118, 118, 128, 0.32);
 }
 
 .preview-root--light .preview-btn:hover {
-  background-color: rgba(17, 19, 26, 0.11);
+  background-color: rgba(118, 118, 128, 0.18);
 }
 
 .preview-btn:active {
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 
 .preview-btn--primary {
   color: #ffffff;
-  background-color: #6941c6;
-  border-color: #7f56d9;
+  background-color: #0a84ff;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0) 58%);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.44),
+    0 6px 20px rgba(10, 132, 255, 0.28);
 }
 
 .preview-root--light .preview-btn--primary {
   color: #ffffff;
-  background-color: #6941c6;
-  border-color: #5b34b5;
+  background-color: #0071e3;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0) 58%);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.5),
+    0 6px 18px rgba(0, 113, 227, 0.24);
 }
 
-.preview-btn--primary:hover,
+.preview-btn--primary:hover {
+  background-color: #409cff;
+}
+
 .preview-root--light .preview-btn--primary:hover {
-  background-color: #7f56d9;
+  background-color: #005bb5;
 }
 
 .preview-stage {
@@ -285,19 +309,19 @@ body,
   max-height: calc(100vh - 96px);
   border-radius: 40px;
   padding: 12px;
-  background: linear-gradient(160deg, #1a2244 0%, #070a17 100%);
-  border: 2px solid rgba(245, 247, 251, 0.18);
+  background: linear-gradient(160deg, #1e2028 0%, #07080c 100%);
+  border: 2px solid rgba(255, 255, 255, 0.16);
   box-shadow:
     0 32px 80px rgba(0, 0, 0, 0.62),
-    0 0 0 1px rgba(105, 65, 198, 0.28);
+    0 0 0 1px rgba(255, 255, 255, 0.08);
   overflow: hidden;
 }
 
 .preview-root--light .phone-bezel {
-  border-color: rgba(17, 19, 26, 0.22);
+  border-color: rgba(28, 28, 30, 0.2);
   box-shadow:
-    0 24px 60px rgba(17, 19, 26, 0.24),
-    0 0 0 1px rgba(17, 19, 26, 0.08);
+    0 24px 60px rgba(0, 0, 0, 0.22),
+    0 0 0 1px rgba(28, 28, 30, 0.08);
 }
 
 .phone-notch-bar {
@@ -312,8 +336,8 @@ body,
   width: 96px;
   height: 12px;
   border-radius: 999px;
-  background-color: #070a17;
-  border: 1px solid rgba(245, 247, 251, 0.1);
+  background-color: #07080c;
+  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
 .fullscreen-frame {
@@ -329,11 +353,11 @@ body,
   min-height: 0;
   width: 100%;
   overflow: hidden;
-  background-color: #070a17;
+  background-color: #07080c;
 }
 
 .preview-root--light .lynx-viewport {
-  background-color: #faf9f6;
+  background-color: #f2f2f7;
 }
 
 .phone-bezel .lynx-viewport {
@@ -344,13 +368,15 @@ body,
   .preview-header {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
-    background-color: #10152b;
-    border-bottom-color: rgba(245, 247, 251, 0.24);
+    background-color: #15161c;
+    background-image: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.18);
   }
 
   .preview-root--light .preview-header {
     background-color: #ffffff;
-    border-bottom-color: rgba(17, 19, 26, 0.16);
+    background-image: none;
+    border-bottom: 1px solid rgba(60, 60, 67, 0.2);
   }
 }
 
@@ -367,28 +393,28 @@ body,
 
 @media (prefers-contrast: more) {
   .preview-header {
-    border-bottom-color: rgba(245, 247, 251, 0.52);
+    border-bottom: 1px solid rgba(245, 245, 247, 0.56);
   }
 
   .preview-root--light .preview-header {
-    border-bottom-color: rgba(17, 19, 26, 0.52);
+    border-bottom: 1px solid rgba(28, 28, 30, 0.56);
   }
 
   .preview-status {
-    border-color: rgba(245, 247, 251, 0.45);
-    color: #e2e8f0;
+    border: 1px solid rgba(245, 245, 247, 0.45);
+    color: #d1d1d6;
   }
 
   .preview-root--light .preview-status {
-    border-color: rgba(17, 19, 26, 0.45);
-    color: #2d3442;
+    border: 1px solid rgba(28, 28, 30, 0.45);
+    color: #3a3a3c;
   }
 
   .preview-btn {
-    border-color: rgba(245, 247, 251, 0.52);
+    border: 1px solid rgba(245, 245, 247, 0.56);
   }
 
   .preview-root--light .preview-btn {
-    border-color: rgba(17, 19, 26, 0.52);
+    border: 1px solid rgba(28, 28, 30, 0.56);
   }
 }

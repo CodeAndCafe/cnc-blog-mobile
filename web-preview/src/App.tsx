@@ -5,6 +5,13 @@ type ViewportMode = 'mobile' | 'fullscreen';
 type BundleStatus = 'loading' | 'ready' | 'error';
 type ThemeMode = 'dark' | 'light';
 type ThemePreference = 'system' | 'dark' | 'light';
+type ThemePresetId =
+  | 'apple-glass'
+  | 'espresso-roast'
+  | 'cyber-indigo'
+  | 'matcha-zen'
+  | 'nordic-aurora'
+  | 'rose-noir';
 type LocaleCode = 'en' | 'vi' | 'ja';
 
 type HostGlobalProps = {
@@ -13,6 +20,7 @@ type HostGlobalProps = {
   userId?: string;
   theme: ThemeMode;
   themePreference: ThemePreference;
+  themePreset: ThemePresetId;
   systemTheme: ThemeMode;
   locale: LocaleCode;
   platform: 'web-preview';
@@ -32,13 +40,30 @@ type A11yFlags = {
 
 const BUNDLE_PATH = '/main.web.bundle';
 const STORAGE_PREFIX = 'codeandcafe_mobile_';
-const ALLOWED_STORAGE_KEYS = new Set(['token', 'userId', 'theme', 'locale']);
+const ALLOWED_STORAGE_KEYS = new Set(['token', 'userId', 'theme', 'themePreset', 'locale']);
+
+const PRESET_CANVAS: Record<ThemePresetId, { light: string; dark: string }> = {
+  'apple-glass': { light: '#f2f2f7', dark: '#07080c' },
+  'espresso-roast': { light: '#f6f1ea', dark: '#110d0b' },
+  'cyber-indigo': { light: '#f4f5fb', dark: '#090d1f' },
+  'matcha-zen': { light: '#f2f5f0', dark: '#0b120e' },
+  'nordic-aurora': { light: '#eef3f8', dark: '#0c131d' },
+  'rose-noir': { light: '#faf2f4', dark: '#141019' },
+};
+
+function normalizeThemePreset(raw?: string): ThemePresetId {
+  if (raw && raw in PRESET_CANVAS) {
+    return raw as ThemePresetId;
+  }
+  return 'apple-glass';
+}
 
 declare global {
   interface Window {
     __cncAndroidBack?: () => void;
     __cncSsoSession?: (token: string, userId: string) => void;
     __cncSystemThemeChanged?: (theme: ThemeMode) => void;
+    __cncSafeAreaInsets?: (top: number, bottom: number) => void;
   }
 }
 
@@ -158,6 +183,7 @@ function readInitialGlobalProps(): HostGlobalProps {
   const userId = sso.userId ?? safeGetStorage('userId');
   const systemTheme = detectSystemTheme();
   const themePreference = normalizeThemePreference(safeGetStorage('theme'));
+  const themePreset = normalizeThemePreset(safeGetStorage('themePreset'));
   const theme = resolveTheme(themePreference, systemTheme);
   const locale = normalizeLocale(safeGetStorage('locale'));
   const host = window.location.hostname;
@@ -169,6 +195,7 @@ function readInitialGlobalProps(): HostGlobalProps {
     ...(userId ? { userId } : {}),
     theme,
     themePreference,
+    themePreset,
     systemTheme,
     locale,
     platform: 'web-preview',
@@ -204,6 +231,7 @@ export function App() {
   const initialProps = useMemo(() => readInitialGlobalProps(), [reloadKey]);
   const initialPropsJson = useMemo(() => JSON.stringify(initialProps), [initialProps]);
   const [viewportTheme, setViewportTheme] = useState<ThemeMode>(initialProps.theme);
+  const [viewportPreset, setViewportPreset] = useState<ThemePresetId>(initialProps.themePreset);
   const themePreferenceRef = useRef<ThemePreference>(initialProps.themePreference);
   const systemThemeRef = useRef<ThemeMode>(initialProps.systemTheme);
 
@@ -211,7 +239,8 @@ export function App() {
     themePreferenceRef.current = initialProps.themePreference;
     systemThemeRef.current = initialProps.systemTheme;
     setViewportTheme(initialProps.theme);
-  }, [initialProps.theme, initialProps.themePreference, initialProps.systemTheme]);
+    setViewportPreset(initialProps.themePreset);
+  }, [initialProps.theme, initialProps.themePreference, initialProps.themePreset, initialProps.systemTheme]);
 
   const handleNativeModulesCall = useCallback(
     (name: string, data: Record<string, unknown> | undefined, moduleName: string) => {
@@ -227,6 +256,8 @@ export function App() {
               const pref = normalizeThemePreference(value);
               themePreferenceRef.current = pref;
               setViewportTheme(resolveTheme(pref, systemThemeRef.current));
+            } else if (key === 'themePreset') {
+              setViewportPreset(normalizeThemePreset(value));
             }
           }
           return { ok: true };
@@ -267,6 +298,11 @@ export function App() {
           if (rawPref === 'system' || rawPref === 'light' || rawPref === 'dark') {
             themePreferenceRef.current = rawPref;
             safeSetStorage('theme', rawPref);
+          }
+          if (typeof data?.themePreset === 'string') {
+            const nextPreset = normalizeThemePreset(data.themePreset);
+            safeSetStorage('themePreset', nextPreset);
+            setViewportPreset(nextPreset);
           }
           const nextTheme: ThemeMode =
             data?.theme === 'light' || data?.theme === 'dark'
@@ -327,6 +363,21 @@ export function App() {
     window.__cncSystemThemeChanged = (nextSystemTheme: ThemeMode) => {
       dispatchSystemTheme(nextSystemTheme);
     };
+    window.__cncSafeAreaInsets = (top: number, bottom: number) => {
+      const safeAreaTop = typeof top === 'number' && Number.isFinite(top) && top >= 0 ? top : 0;
+      const safeAreaBottom =
+        typeof bottom === 'number' && Number.isFinite(bottom) && bottom >= 0 ? bottom : 0;
+      if (lynxViewRef.current) {
+        lynxViewRef.current.globalProps = {
+          ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+          safeAreaTop,
+          safeAreaBottom,
+        };
+        lynxViewRef.current.sendGlobalEvent('safeAreaInsetsChanged', [
+          { safeAreaTop, safeAreaBottom },
+        ]);
+      }
+    };
 
     let mediaQuery: MediaQueryList | null = null;
     const handleMediaChange = (evt: MediaQueryListEvent) => {
@@ -369,6 +420,7 @@ export function App() {
       delete window.__cncAndroidBack;
       delete window.__cncSsoSession;
       delete window.__cncSystemThemeChanged;
+      delete window.__cncSafeAreaInsets;
       mediaQuery?.removeEventListener?.('change', handleMediaChange);
       for (const mq of a11yQueries) {
         if (typeof mq.removeEventListener === 'function') {
@@ -480,7 +532,12 @@ export function App() {
 
           <div
             className="lynx-viewport"
-            style={{ backgroundColor: viewportTheme === 'light' ? '#faf9f6' : '#070a17' }}
+            style={{
+              backgroundColor:
+                viewportTheme === 'light'
+                  ? PRESET_CANVAS[viewportPreset].light
+                  : PRESET_CANVAS[viewportPreset].dark,
+            }}
           >
             <lynx-view
               key={reloadKey}

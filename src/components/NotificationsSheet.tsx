@@ -178,7 +178,7 @@ export function NotificationsSheet() {
 
   const unreadLabel = unreadNotifications > 99 ? '99+' : String(unreadNotifications);
   const primaryIconColor = 'var(--color-01)';
-  const mutedIconColor = 'var(--color-05)';
+  const mutedIconColor = 'var(--ink-muted)';
 
   return (
     <view className="notif-sheet-overlay">

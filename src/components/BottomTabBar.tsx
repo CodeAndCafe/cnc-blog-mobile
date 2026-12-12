@@ -20,8 +20,8 @@ export function BottomTabBar() {
   const showChatBadge = auth.isLoggedIn && totalUnreadChat > 0;
   const unreadChatLabel = totalUnreadChat > 99 ? '99+' : String(totalUnreadChat);
 
-  const activeColor = 'var(--accent-ink)';
-  const inactiveColor = 'var(--color-05)';
+  const activeColor = 'var(--color-01)';
+  const inactiveColor = 'var(--ink-muted)';
 
   return (
     <view className="bottom-tab-wrapper">

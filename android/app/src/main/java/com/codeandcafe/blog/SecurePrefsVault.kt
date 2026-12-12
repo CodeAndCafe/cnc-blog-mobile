@@ -86,6 +86,17 @@ class SecurePrefsVault(context: Context) {
     }
 
     @Synchronized
+    fun getThemePreset(): String {
+        val raw = uiPrefs.getString(KEY_THEME_PRESET, DEFAULT_THEME_PRESET)
+        return normalizeThemePreset(raw)
+    }
+
+    @Synchronized
+    fun setThemePreset(value: String) {
+        uiPrefs.edit().putString(KEY_THEME_PRESET, normalizeThemePreset(value)).apply()
+    }
+
+    @Synchronized
     fun getLocale(): String {
         val raw = uiPrefs.getString(KEY_LOCALE, DEFAULT_LOCALE)
         return normalizeLocale(raw)
@@ -102,6 +113,7 @@ class SecurePrefsVault(context: Context) {
             KEY_TOKEN -> setToken(value)
             KEY_USER_ID -> setUserId(value)
             KEY_THEME -> setTheme(value)
+            KEY_THEME_PRESET -> setThemePreset(value)
             KEY_LOCALE -> setLocale(value)
         }
     }
@@ -112,6 +124,7 @@ class SecurePrefsVault(context: Context) {
             KEY_TOKEN -> removeToken()
             KEY_USER_ID -> removeUserId()
             KEY_THEME -> uiPrefs.edit().remove(KEY_THEME).apply()
+            KEY_THEME_PRESET -> uiPrefs.edit().remove(KEY_THEME_PRESET).apply()
             KEY_LOCALE -> uiPrefs.edit().remove(KEY_LOCALE).apply()
         }
     }
@@ -228,14 +241,27 @@ class SecurePrefsVault(context: Context) {
         const val KEY_TOKEN = "token"
         const val KEY_USER_ID = "userId"
         const val KEY_THEME = "theme"
+        const val KEY_THEME_PRESET = "themePreset"
         const val KEY_LOCALE = "locale"
 
         const val DEFAULT_THEME = "system"
+        const val DEFAULT_THEME_PRESET = "apple-glass"
         const val DEFAULT_LOCALE = "vi"
 
         fun normalizeThemePreference(raw: String?): String = when (raw) {
             "light", "dark", "system" -> raw
             else -> DEFAULT_THEME
+        }
+
+        fun normalizeThemePreset(raw: String?): String = when (raw) {
+            "apple-glass",
+            "espresso-roast",
+            "cyber-indigo",
+            "matcha-zen",
+            "nordic-aurora",
+            "rose-noir",
+            -> raw
+            else -> DEFAULT_THEME_PRESET
         }
 
         fun normalizeTheme(raw: String?): String = normalizeThemePreference(raw)

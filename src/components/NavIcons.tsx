@@ -1,5 +1,6 @@
 import { useOptionalApp } from '../store/AppContext';
-import type { ThemeMode } from '../types/models';
+import { DEFAULT_THEME_PRESET, getPresetPaletteColors } from '../styles/themePresets';
+import type { ThemeMode, ThemePresetId } from '../types/models';
 
 export type NavIconName =
   | 'home'
@@ -31,7 +32,8 @@ export type NavIconName =
   | 'sun'
   | 'moon'
   | 'monitor'
-  | 'globe';
+  | 'globe'
+  | 'send';
 
 export interface NavIconProps {
   name: NavIconName;
@@ -43,8 +45,13 @@ export interface NavIconProps {
 
 const SVG_URI_CACHE = new Map<string, string>();
 
-function resolveIconColor(color: string | undefined, theme: ThemeMode): string {
-  const fallback = theme === 'light' ? '#11131a' : '#f5f7fb';
+function resolveIconColor(
+  color: string | undefined,
+  theme: ThemeMode,
+  themePreset: ThemePresetId,
+): string {
+  const palette = getPresetPaletteColors(themePreset, theme);
+  const fallback = palette.inkPrimary;
   if (!color) {
     return fallback;
   }
@@ -54,24 +61,26 @@ function resolveIconColor(color: string | undefined, theme: ThemeMode): string {
   }
   switch (trimmed) {
     case 'var(--color-01)':
-      return theme === 'light' ? '#11131a' : '#f5f7fb';
+      return palette.inkPrimary;
     case 'var(--color-05)':
-      return theme === 'light' ? '#4b5563' : '#c2c8d6';
+      return palette.inkSecondary;
     case 'var(--ink-muted)':
-      return theme === 'light' ? '#5b6475' : '#9ba4b8';
+      return palette.inkMuted;
     case 'var(--accent-ink)':
     case 'var(--brand-accent-ink)':
-      return theme === 'light' ? '#5b34b5' : '#b692f6';
+      return palette.accentInk;
     case 'var(--brand-amp)':
-      return theme === 'light' ? '#a85218' : '#d9823b';
+      return palette.brandAmp;
     case 'var(--success-ink)':
-      return theme === 'light' ? '#026b40' : '#6ce9a6';
+      return palette.successInk;
     case 'var(--danger-ink)':
-      return theme === 'light' ? '#b42318' : '#fda4af';
+      return palette.dangerInk;
     case 'var(--info-ink)':
-      return theme === 'light' ? '#025d8e' : '#7cd4fd';
+      return palette.infoInk;
     case 'var(--warning-ink)':
-      return theme === 'light' ? '#8f3e0c' : '#f3b562';
+      return palette.warningInk;
+    case 'var(--pill-selected-fg)':
+      return palette.pillSelectedFg;
     default:
       return trimmed;
   }
@@ -189,6 +198,9 @@ function getSvgInnerMarkup(name: NavIconName, color: string, filled: boolean): s
 
     case 'globe':
       return `<circle cx="12" cy="12" r="9.25" ${strokeAttrs}/><path d="M2.75 12h18.5" ${strokeAttrs}/><path d="M12 2.75a14.8 14.8 0 0 1 3.85 9.25A14.8 14.8 0 0 1 12 21.25 14.8 14.8 0 0 1 8.15 12 14.8 14.8 0 0 1 12 2.75Z" ${strokeAttrs}/>`;
+
+    case 'send':
+      return `<path d="M12 19V5" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 12l7-7 7 7" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
   }
 }
 
@@ -214,7 +226,8 @@ export function NavIcon({
 }: NavIconProps) {
   const app = useOptionalApp();
   const theme: ThemeMode = app?.theme ?? 'dark';
-  const resolvedColor = resolveIconColor(color, theme);
+  const themePreset: ThemePresetId = app?.themePreset ?? DEFAULT_THEME_PRESET;
+  const resolvedColor = resolveIconColor(color, theme, themePreset);
   const src = buildNavIconDataUri(name, resolvedColor, filled);
 
   return (

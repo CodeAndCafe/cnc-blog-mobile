@@ -83,8 +83,7 @@ export function HeaderBar() {
     route.name !== 'forgot-password';
 
   const primaryIconColor = 'var(--color-01)';
-  const bellIconColor =
-    notificationsOpen || unreadNotifications > 0 ? 'var(--accent-ink)' : primaryIconColor;
+  const bellIconColor = primaryIconColor;
 
   const notifA11yLabel =
     unreadNotifications > 0
@@ -104,21 +103,23 @@ export function HeaderBar() {
               accessibility-traits="button"
               bindtap={handleBack}
             >
-              <NavIcon name="back" size={22} color={primaryIconColor} />
+              <NavIcon name="back" size={20} color={primaryIconColor} />
             </view>
-            <text className="header-child-title" text-maxline="1">
-              {childTitle}
-            </text>
+            <view className="header-child-title-pill header-glass-pill">
+              <text className="header-child-title" text-maxline="1">
+                {childTitle}
+              </text>
+            </view>
           </view>
         ) : sectionTitle !== null ? (
-          <view className="header-section-left">
+          <view className="header-section-left header-glass-pill">
             <text className="header-section-title" text-maxline="1">
               {sectionTitle}
             </text>
           </view>
         ) : (
           <view
-            className="header-brand"
+            className="header-brand header-glass-pill"
             accessibility-element={true}
             accessibility-label={t('header.brand')}
             accessibility-traits="button"
@@ -128,35 +129,35 @@ export function HeaderBar() {
           </view>
         )}
 
-        <view className="header-actions">
-          {auth.isLoggedIn ? (
-            <view
-              className={
-                notificationsOpen
-                  ? 'header-notif-btn header-notif-btn--active'
-                  : unreadNotifications > 0
-                    ? 'header-notif-btn header-notif-btn--unread'
-                    : 'header-notif-btn'
-              }
-              accessibility-element={true}
-              accessibility-label={notifA11yLabel}
-              accessibility-traits="button"
-              bindtap={toggleNotifications}
-            >
-              <NavIcon
-                name="bell"
-                size={20}
-                filled={notificationsOpen}
-                color={bellIconColor}
-              />
-              {unreadNotifications > 0 && (
-                <view className="header-notif-badge">
-                  <text className="header-notif-badge-text">{unreadLabel}</text>
-                </view>
-              )}
-            </view>
-          ) : (
-            showGuestSignIn && (
+        {(auth.isLoggedIn || showGuestSignIn) && (
+          <view className="header-actions">
+            {auth.isLoggedIn ? (
+              <view
+                className={
+                  notificationsOpen
+                    ? 'header-notif-btn header-notif-btn--active'
+                    : unreadNotifications > 0
+                      ? 'header-notif-btn header-notif-btn--unread'
+                      : 'header-notif-btn'
+                }
+                accessibility-element={true}
+                accessibility-label={notifA11yLabel}
+                accessibility-traits="button"
+                bindtap={toggleNotifications}
+              >
+                <NavIcon
+                  name="bell"
+                  size={20}
+                  filled={notificationsOpen}
+                  color={bellIconColor}
+                />
+                {unreadNotifications > 0 && (
+                  <view className="header-notif-badge">
+                    <text className="header-notif-badge-text">{unreadLabel}</text>
+                  </view>
+                )}
+              </view>
+            ) : (
               <view
                 className="header-auth"
                 accessibility-element={true}
@@ -168,9 +169,9 @@ export function HeaderBar() {
                   {t('pages.login.submitBtn')}
                 </text>
               </view>
-            )
-          )}
-        </view>
+            )}
+          </view>
+        )}
       </view>
     </view>
   );

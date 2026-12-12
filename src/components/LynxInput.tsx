@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
 
 import { getLynxRuntime } from '../api/client';
 import { useOptionalApp } from '../store/AppContext';
-import { NavIcon } from './NavIcons';
+import { DEFAULT_THEME_PRESET, getPresetPaletteColors } from '../styles/themePresets';
+import { NavIcon, type NavIconName } from './NavIcons';
 import './LynxInput.scss';
 
 export type LynxInputType = 'text' | 'password' | 'email' | 'number' | 'tel' | 'digit';
+export type LynxInputVariant = 'default' | 'glass-pill';
 
 export interface LynxInputProps {
   value: string;
@@ -13,6 +15,8 @@ export interface LynxInputProps {
   label?: string;
   placeholder?: string;
   type?: LynxInputType;
+  variant?: LynxInputVariant;
+  leadingIcon?: NavIconName;
   multiline?: boolean;
   rows?: number;
   disabled?: boolean;
@@ -65,6 +69,8 @@ export function LynxInput({
   label,
   placeholder = '',
   type = 'text',
+  variant = 'default',
+  leadingIcon,
   multiline = false,
   rows = 4,
   disabled = false,
@@ -82,6 +88,7 @@ export function LynxInput({
 }: LynxInputProps) {
   const app = useOptionalApp();
   const theme = app?.theme ?? 'dark';
+  const themePreset = app?.themePreset ?? DEFAULT_THEME_PRESET;
   const [focused, setFocused] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const generatedIdRef = useRef<string>(id || `lynx-input-${++inputSequence}`);
@@ -90,8 +97,11 @@ export function LynxInput({
   const elementId = id || generatedIdRef.current;
   const effectiveMaxLength = maxLength ?? (multiline ? 20000 : 500);
   const textareaHeight = Math.max(64, rows * 22 + 16);
-  const placeholderColor = theme === 'dark' ? '#c0c5d0' : '#667085';
-  const actionIconColor = 'var(--color-05)';
+  const placeholderColor = getPresetPaletteColors(themePreset, theme).placeholderInk;
+  const actionIconColor = focused ? 'var(--color-01)' : 'var(--ink-muted)';
+  const isGlassPill = !multiline && variant === 'glass-pill';
+  const hasLeadingIcon = !multiline && Boolean(leadingIcon);
+  const leadingIconColor = focused ? 'var(--color-01)' : 'var(--ink-muted)';
 
   const canClear = !multiline && clearable && !disabled && !readonly && value.length > 0;
   const canTogglePassword = !multiline && showPasswordToggle && type === 'password' && !disabled;
@@ -107,9 +117,15 @@ export function LynxInput({
     }
   }, [elementId, value]);
 
+  const fieldClassName = isGlassPill
+    ? 'lynx-input-field lynx-input-field--glass-pill'
+    : 'lynx-input-field';
+
   const boxClassName = [
     'lynx-input-box',
+    isGlassPill ? 'lynx-input-box--glass-pill' : '',
     multiline ? 'lynx-input-box--multiline' : '',
+    hasLeadingIcon ? 'lynx-input-box--with-leading' : '',
     hasTrailingAction ? 'lynx-input-box--with-action' : '',
     focused ? 'lynx-input-box--focused' : '',
     error ? 'lynx-input-box--error' : '',
@@ -169,10 +185,16 @@ export function LynxInput({
       : 'Show password';
 
   return (
-    <view className="lynx-input-field">
+    <view className={fieldClassName}>
       {!!label && <text className="lynx-input-label">{label}</text>}
 
       <view className={boxClassName}>
+        {hasLeadingIcon && leadingIcon && (
+          <view className="lynx-input-leading-icon">
+            <NavIcon name={leadingIcon} size={17} color={leadingIconColor} />
+          </view>
+        )}
+
         {multiline ? (
           <textarea
             id={elementId}

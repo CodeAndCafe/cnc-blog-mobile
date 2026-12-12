@@ -66,6 +66,82 @@ function extractCssBlock(css: string, selectorStart: string): string {
   throw new Error(`Unclosed brace for "${selectorStart}"`);
 }
 
+function extractAllCssBlocksContaining(css: string, selectorToken: string): string {
+  const normalized = css.replace(/\r\n/g, '\n');
+  const chunks: string[] = [];
+  let cursor = 0;
+  while (cursor < normalized.length) {
+    const openBrace = normalized.indexOf('{', cursor);
+    if (openBrace === -1) break;
+    const prevClose = normalized.lastIndexOf('}', openBrace);
+    const prelude = normalized.slice(prevClose + 1, openBrace);
+    let depth = 0;
+    let closeBrace = -1;
+    for (let i = openBrace; i < normalized.length; i += 1) {
+      if (normalized[i] === '{') depth += 1;
+      else if (normalized[i] === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          closeBrace = i;
+          break;
+        }
+      }
+    }
+    if (closeBrace === -1) break;
+    if (prelude.includes(selectorToken)) {
+      chunks.push(normalized.slice(openBrace + 1, closeBrace));
+    }
+    cursor = closeBrace + 1;
+  }
+  return chunks.join('\n');
+}
+
+function extractTopLevelCssRules(css: string): Array<{ selectors: string[]; body: string }> {
+  const normalized = stripCssComments(css).replace(/\r\n/g, '\n');
+  const rules: Array<{ selectors: string[]; body: string }> = [];
+  let cursor = 0;
+
+  while (cursor < normalized.length) {
+    const openBrace = normalized.indexOf('{', cursor);
+    if (openBrace === -1) break;
+
+    const prevDelimiter = Math.max(
+      normalized.lastIndexOf('}', openBrace),
+      normalized.lastIndexOf(';', openBrace),
+    );
+    const prelude = normalized.slice(prevDelimiter + 1, openBrace).trim();
+
+    let depth = 0;
+    let closeBrace = -1;
+    for (let i = openBrace; i < normalized.length; i += 1) {
+      if (normalized[i] === '{') depth += 1;
+      else if (normalized[i] === '}') {
+        depth -= 1;
+        if (depth === 0) {
+          closeBrace = i;
+          break;
+        }
+      }
+    }
+    if (closeBrace === -1) break;
+
+    const selectors = prelude
+      .split(',')
+      .map((s) => s.trim().replace(/\s+/g, ' '))
+      .filter(Boolean);
+    const body = normalized.slice(openBrace + 1, closeBrace);
+    rules.push({ selectors, body });
+    cursor = closeBrace + 1;
+  }
+
+  return rules;
+}
+
+function selectorMatchesClass(selector: string, className: string): boolean {
+  const escaped = className.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[\\s>+~.])${escaped}(?=$|[\\s>+~.:\\[])`).test(selector);
+}
+
 function decodeSvgDataUri(src: string | null): string {
   if (!src) {
     return '';
@@ -178,40 +254,66 @@ describe('1. Token, Copper & Contrast Invariants', () => {
     const lightBlock = extractCssBlock(tokensScss, '.theme-light');
     const darkBlock = extractCssBlock(tokensScss, '.theme-dark');
 
-    // Light mode editorial & WCAG AA tokens
-    expect(lightBlock).toContain('--color-11: #faf9f6;');
-    expect(lightBlock).toContain('--canvas-bg: #faf9f6;');
+    // Light mode pure Apple neutral canvas, borderless Liquid Glass & WCAG AA tokens
+    expect(lightBlock).toContain('--color-11: #f2f2f7;');
+    expect(lightBlock).toContain('--canvas-bg: #f2f2f7;');
+    expect(lightBlock).toContain('--canvas-ambient: none;');
     expect(lightBlock).toContain('--surface-card: #ffffff;');
     expect(lightBlock).toContain('--surface-elevated: #ffffff;');
     expect(lightBlock).toContain('--brand-amp: #a85218;');
-    expect(lightBlock).toContain('--accent-ink: #5b34b5;');
-    expect(lightBlock).toContain('--color-01: #11131a;');
+    expect(lightBlock).toContain('--accent-ink: #0066cc;');
+    expect(lightBlock).toContain('--color-01: #1c1c1e;');
+    expect(lightBlock).toContain('--prominent-fill: #0071e3;');
+    expect(lightBlock).toContain('--pill-selected-bg: #1c1c1e;');
+    expect(lightBlock).toContain('--pill-selected-fg: #ffffff;');
     expect(lightBlock).toContain('--surface-glass-regular:');
     expect(lightBlock).toContain('--surface-glass-sheet:');
     expect(lightBlock).toContain('--surface-glass-toast:');
     expect(lightBlock).toContain('--surface-glass-pill:');
+    expect(lightBlock).toContain('--glass-gradient:');
+    expect(lightBlock).toContain('--glass-sheet-gradient:');
     expect(lightBlock).toContain('--surface-control-tonal:');
     expect(lightBlock).toContain('--surface-tab-active:');
-    expect(lightBlock).toContain('--glass-specular-border:');
+    expect(lightBlock).toContain('--surface-tab-lens:');
+    expect(lightBlock).toContain('--tab-lens-shadow:');
     expect(lightBlock).toContain('--glass-specular-inset:');
+    expect(lightBlock).toContain('--glass-active-glow:');
+    expect(lightBlock).toContain('--tonal-specular-inset:');
+    expect(lightBlock).toContain('--tonal-active-glow:');
     expect(lightBlock).toContain('--shadow-glass:');
+    expect(lightBlock).toContain('--glass-text-shadow:');
+    expect(lightBlock).not.toContain('--glass-specular-border:');
+    expect(lightBlock).not.toContain('--tab-lens-border:');
 
-    // Dark mode editorial & WCAG AA tokens
-    expect(darkBlock).toContain('--color-11: #070a17;');
-    expect(darkBlock).toContain('--canvas-bg: #070a17;');
-    expect(darkBlock).toContain('--surface-card: #10152b;');
+    // Dark mode pure OLED neutral obsidian canvas, borderless Liquid Glass & WCAG AA tokens
+    expect(darkBlock).toContain('--color-11: #07080c;');
+    expect(darkBlock).toContain('--canvas-bg: #07080c;');
+    expect(darkBlock).toContain('--canvas-ambient: none;');
+    expect(darkBlock).toContain('--surface-card: #15161c;');
     expect(darkBlock).toContain('--brand-amp: #d9823b;');
-    expect(darkBlock).toContain('--accent-ink: #b692f6;');
-    expect(darkBlock).toContain('--color-01: #f5f7fb;');
+    expect(darkBlock).toContain('--accent-ink: #409cff;');
+    expect(darkBlock).toContain('--color-01: #f5f5f7;');
+    expect(darkBlock).toContain('--prominent-fill: #0a84ff;');
+    expect(darkBlock).toContain('--pill-selected-bg: #f5f5f7;');
+    expect(darkBlock).toContain('--pill-selected-fg: #111318;');
     expect(darkBlock).toContain('--surface-glass-regular:');
     expect(darkBlock).toContain('--surface-glass-sheet:');
     expect(darkBlock).toContain('--surface-glass-toast:');
     expect(darkBlock).toContain('--surface-glass-pill:');
+    expect(darkBlock).toContain('--glass-gradient:');
+    expect(darkBlock).toContain('--glass-sheet-gradient:');
     expect(darkBlock).toContain('--surface-control-tonal:');
     expect(darkBlock).toContain('--surface-tab-active:');
-    expect(darkBlock).toContain('--glass-specular-border:');
+    expect(darkBlock).toContain('--surface-tab-lens:');
+    expect(darkBlock).toContain('--tab-lens-shadow:');
     expect(darkBlock).toContain('--glass-specular-inset:');
+    expect(darkBlock).toContain('--glass-active-glow:');
+    expect(darkBlock).toContain('--tonal-specular-inset:');
+    expect(darkBlock).toContain('--tonal-active-glow:');
     expect(darkBlock).toContain('--shadow-glass:');
+    expect(darkBlock).toContain('--glass-text-shadow:');
+    expect(darkBlock).not.toContain('--glass-specular-border:');
+    expect(darkBlock).not.toContain('--tab-lens-border:');
 
     // Concentric radius & editorial typography tokens in both themes
     for (const block of [lightBlock, darkBlock]) {
@@ -223,7 +325,8 @@ describe('1. Token, Copper & Contrast Invariants', () => {
       expect(block).toContain('--radius-media-compact: 10px;');
       expect(block).toContain('--radius-control: 14px;');
       expect(block).toContain('--radius-control-inner: 10px;');
-      expect(block).toContain('--font-editorial:');
+      expect(block).toContain("--font-editorial: 'Noto Serif', 'New York', 'Iowan Old Style', 'Times New Roman', serif;");
+      expect(block).not.toContain('--font-editorial: Georgia');
       expect(block).toContain('--font-sans:');
       expect(block).toContain('--font-mono:');
     }
@@ -246,7 +349,7 @@ describe('1. Token, Copper & Contrast Invariants', () => {
 });
 
 describe('2. Apple HIG Two-Layer Liquid Glass & ReactLynx CSS Hygiene', () => {
-  it('applies backdrop-filter ONLY on functional-layer SCSS files and NEVER on content-layer SCSS files', () => {
+  it('applies backdrop-filter ONLY on functional-layer glass surfaces and NEVER on primary reading/content-layer SCSS files', () => {
     const allowedFunctionalFiles = new Set([
       'HeaderBar.scss',
       'BottomTabBar.scss',
@@ -254,17 +357,17 @@ describe('2. Apple HIG Two-Layer Liquid Glass & ReactLynx CSS Hygiene', () => {
       'NotificationsSheet.scss',
       'ForwardPostSheet.scss',
       'ChatScreen.scss',
+      'LynxInput.scss',
+      'HomeScreen.scss',
       'app.scss',
     ]);
 
     const contentLayerFiles = [
       'src/components/PostCard.scss',
       'src/screens/PostDetailScreen.scss',
-      'src/screens/HomeScreen.scss',
       'src/screens/AuthScreens.scss',
       'src/screens/NewPostAndAboutScreens.scss',
       'src/components/HtmlRichContent.scss',
-      'src/components/LynxInput.scss',
       'src/components/CategoryTag.scss',
       'src/components/BrandLogo.scss',
     ];
@@ -282,6 +385,11 @@ describe('2. Apple HIG Two-Layer Liquid Glass & ReactLynx CSS Hygiene', () => {
           true,
         );
       }
+
+      // ZERO brightness() bleaching in any backdrop-filter across the entire app
+      expect(rawCss, `Disallowed brightness() bleaching in ${baseName}`).not.toMatch(
+        /backdrop-filter\s*:[^;]*brightness\(/i,
+      );
 
       // Every non-none backdrop-filter must be preceded by -webkit-backdrop-filter
       const lines = rawCss.split(/\r?\n/);
@@ -302,23 +410,271 @@ describe('2. Apple HIG Two-Layer Liquid Glass & ReactLynx CSS Hygiene', () => {
       );
     }
 
-    // Verify ChatScreen.scss only applies blur backdrop-filter on its 3 functional surfaces
-    const chatScss = stripCssComments(readProjectFile('src', 'screens', 'ChatScreen.scss'));
-    const allowedChatBlocks = ['.chat-thread-header', '.chat-composer', '.chat-sheet-card'];
-    const totalChatBackdropCount = (chatScss.match(/^\s*backdrop-filter\s*:/gim) ?? []).length;
-    expect(totalChatBackdropCount).toBe(3);
+    // Verify HeaderBar.scss keeps .header-bar transparent (no glass bar) and puts single-layer borderless glass ONLY on detached pills/orbs
+    const headerScss = stripCssComments(readProjectFile('src', 'components', 'HeaderBar.scss'));
+    const headerBarBlock = extractCssBlock(headerScss, '.header-bar');
+    expect(headerBarBlock).toMatch(/backdrop-filter\s*:\s*none;/i);
+    for (const selector of [
+      '.header-glass-pill',
+      '.header-back-btn',
+      '.header-notif-btn',
+      '.header-auth',
+    ]) {
+      const block = extractCssBlock(headerScss, selector);
+      expect(block, `Expected single-layer transparent bg on ${selector}`).toContain(
+        'background-color: transparent;',
+      );
+      expect(block, `Expected --glass-gradient on ${selector}`).toContain(
+        'background-image: var(--glass-gradient);',
+      );
+      expect(block, `Missing -webkit-backdrop-filter blur(16px) saturate(180%) on ${selector}`).toMatch(
+        /-webkit-backdrop-filter\s*:\s*blur\(16px\)\s+saturate\(180%\);/i,
+      );
+      expect(block, `Missing backdrop-filter blur(16px) saturate(180%) on ${selector}`).toMatch(
+        /(?<!-webkit-)backdrop-filter\s*:\s*blur\(16px\)\s+saturate\(180%\);/i,
+      );
+    }
+    const notifActiveBlock = extractCssBlock(headerScss, '.header-notif-btn--active');
+    expect(notifActiveBlock).toContain('background-color: transparent;');
+    expect(notifActiveBlock).toContain('background-image: var(--surface-tab-lens);');
 
-    for (const selector of allowedChatBlocks) {
-      const block = extractCssBlock(chatScss, selector);
-      expect(block).toMatch(/-webkit-backdrop-filter\s*:\s*blur\(/i);
-      expect(block).toMatch(/backdrop-filter\s*:\s*blur\(/i);
+    // Verify BottomTabBar.scss applies blur(16px) saturate(180%) on floating glass dock
+    const bottomTabScss = stripCssComments(readProjectFile('src', 'components', 'BottomTabBar.scss'));
+    const bottomTabBarBlock = extractCssBlock(bottomTabScss, '.bottom-tab-bar');
+    expect(bottomTabBarBlock).toMatch(
+      /-webkit-backdrop-filter\s*:\s*blur\(16px\)\s+saturate\(180%\);/i,
+    );
+    expect(bottomTabBarBlock).toMatch(
+      /(?<!-webkit-)backdrop-filter\s*:\s*blur\(16px\)\s+saturate\(180%\);/i,
+    );
+
+    // Verify single-layer frosted sheets & toast (blur(22px) saturate(180%), no double-stacked alpha)
+    const notifSheetScss = stripCssComments(
+      readProjectFile('src', 'components', 'NotificationsSheet.scss'),
+    );
+    const notifSheetCardBlock = extractCssBlock(notifSheetScss, '.notif-sheet-card');
+    expect(notifSheetCardBlock).toContain('background-color: transparent;');
+    expect(notifSheetCardBlock).toContain('background-image: var(--glass-sheet-gradient);');
+    expect(notifSheetCardBlock).toMatch(
+      /-webkit-backdrop-filter\s*:\s*blur\(22px\)\s+saturate\(180%\);/i,
+    );
+    expect(notifSheetCardBlock).toMatch(
+      /(?<!-webkit-)backdrop-filter\s*:\s*blur\(22px\)\s+saturate\(180%\);/i,
+    );
+    const notifSheetTabActiveBlock = extractCssBlock(notifSheetScss, '.notif-sheet-tab--active');
+    expect(notifSheetTabActiveBlock).toContain('background-color: transparent;');
+    expect(notifSheetTabActiveBlock).toContain('background-image: var(--surface-tab-lens);');
+
+    const notifToastScss = stripCssComments(
+      readProjectFile('src', 'components', 'NotificationToast.scss'),
+    );
+    const notifToastCardBlock = extractCssBlock(notifToastScss, '.notif-toast-card');
+    expect(notifToastCardBlock).toContain('background-color: transparent;');
+    expect(notifToastCardBlock).toContain('background-image: var(--glass-sheet-gradient);');
+    expect(notifToastCardBlock).toMatch(
+      /-webkit-backdrop-filter\s*:\s*blur\(22px\)\s+saturate\(180%\);/i,
+    );
+    expect(notifToastCardBlock).toMatch(
+      /(?<!-webkit-)backdrop-filter\s*:\s*blur\(22px\)\s+saturate\(180%\);/i,
+    );
+
+    const forwardSheetScss = stripCssComments(
+      readProjectFile('src', 'components', 'ForwardPostSheet.scss'),
+    );
+    const forwardSheetCardBlock = extractCssBlock(forwardSheetScss, '.forward-sheet-card');
+    expect(forwardSheetCardBlock).toContain('background-color: transparent;');
+    expect(forwardSheetCardBlock).toContain('background-image: var(--glass-sheet-gradient);');
+    expect(forwardSheetCardBlock).toMatch(
+      /-webkit-backdrop-filter\s*:\s*blur\(22px\)\s+saturate\(180%\);/i,
+    );
+    expect(forwardSheetCardBlock).toMatch(
+      /(?<!-webkit-)backdrop-filter\s*:\s*blur\(22px\)\s+saturate\(180%\);/i,
+    );
+    const forwardTabActiveBlock = extractCssBlock(forwardSheetScss, '.forward-tab-pill--active');
+    expect(forwardTabActiveBlock).toContain('background-color: transparent;');
+    expect(forwardTabActiveBlock).toContain('background-image: var(--surface-tab-lens);');
+
+    // Verify LynxInput.scss applies single-layer glass ONLY on .lynx-input-box--glass-pill (not default .lynx-input-box)
+    const lynxInputScss = stripCssComments(readProjectFile('src', 'components', 'LynxInput.scss'));
+    const defaultInputBlock = extractCssBlock(lynxInputScss, '.lynx-input-box');
+    expect(defaultInputBlock).not.toMatch(/backdrop-filter\s*:/i);
+    const glassPillInputBlock = extractCssBlock(lynxInputScss, '.lynx-input-box--glass-pill');
+    expect(glassPillInputBlock).toContain('background-color: transparent;');
+    expect(glassPillInputBlock).toContain('background-image: var(--glass-gradient);');
+    expect(glassPillInputBlock).toMatch(
+      /-webkit-backdrop-filter\s*:\s*blur\(16px\)\s+saturate\(180%\);/i,
+    );
+    expect(glassPillInputBlock).toMatch(
+      /(?<!-webkit-)backdrop-filter\s*:\s*blur\(16px\)\s+saturate\(180%\);/i,
+    );
+    const lynxInputBlurCount = (lynxInputScss.match(/^\s*backdrop-filter\s*:\s*blur\(/gim) ?? [])
+      .length;
+    expect(lynxInputBlurCount).toBe(1);
+
+    // Verify HomeScreen.scss applies single-layer glass ONLY on detached circular refresh orb (.home-icon-btn / .home-refresh-btn)
+    const homeScss = stripCssComments(readProjectFile('src', 'screens', 'HomeScreen.scss'));
+    const refreshOrbBlock = extractCssBlock(homeScss, '.home-refresh-btn');
+    expect(refreshOrbBlock).toContain('background-color: transparent;');
+    expect(refreshOrbBlock).toContain('background-image: var(--glass-gradient);');
+    expect(refreshOrbBlock).toMatch(
+      /-webkit-backdrop-filter\s*:\s*blur\(16px\)\s+saturate\(180%\);/i,
+    );
+    expect(refreshOrbBlock).toMatch(
+      /(?<!-webkit-)backdrop-filter\s*:\s*blur\(16px\)\s+saturate\(180%\);/i,
+    );
+    const homeBlurCount = (homeScss.match(/^\s*backdrop-filter\s*:\s*blur\(/gim) ?? []).length;
+    expect(homeBlurCount).toBe(1);
+
+    // Verify ChatScreen.scss keeps .chat-thread-header & .chat-composer transparent (backdrop-filter: none)
+    // and applies single-layer glass ONLY on detached orbs, pills, toolbar controls (16px) & sheet card (22px)
+    const chatScss = stripCssComments(readProjectFile('src', 'screens', 'ChatScreen.scss'));
+    for (const transparentWrapper of ['.chat-thread-header', '.chat-composer']) {
+      const wrapperBlock = extractCssBlock(chatScss, transparentWrapper);
+      expect(wrapperBlock, `${transparentWrapper} must remain transparent`).toContain(
+        'background-color: transparent;',
+      );
+      expect(wrapperBlock, `${transparentWrapper} must not apply backdrop blur`).toMatch(
+        /backdrop-filter\s*:\s*none;/i,
+      );
     }
 
-    // Verify app.scss only uses backdrop-filter: none under .app-shell.a11y-reduce-transparency
+    const detachedChatGlassBlocks: Array<{
+      selector: string;
+      expectedImage: string | null;
+      blurPx: number;
+    }> = [
+      { selector: '.chat-toolbar-primary-btn', expectedImage: 'var(--glass-gradient)', blurPx: 16 },
+      { selector: '.chat-header-orb', expectedImage: 'var(--glass-gradient)', blurPx: 16 },
+      { selector: '.chat-header-pill', expectedImage: 'var(--glass-gradient)', blurPx: 16 },
+      { selector: '.chat-header-offline-pill', expectedImage: null, blurPx: 16 },
+      { selector: '.chat-send-btn--idle', expectedImage: 'var(--glass-gradient)', blurPx: 16 },
+      { selector: '.chat-sheet-card', expectedImage: 'var(--glass-sheet-gradient)', blurPx: 22 },
+    ];
+    const totalChatBlurCount = (chatScss.match(/^\s*backdrop-filter\s*:\s*blur\(/gim) ?? []).length;
+    expect(totalChatBlurCount).toBe(detachedChatGlassBlocks.length);
+    expect(chatScss).toContain('.chat-toolbar-icon-btn,');
+
+    for (const { selector, expectedImage, blurPx } of detachedChatGlassBlocks) {
+      const block = extractCssBlock(chatScss, selector);
+      const webkitPattern = new RegExp(
+        `-webkit-backdrop-filter\\s*:\\s*blur\\(${blurPx}px\\)\\s+saturate\\(180%\\);`,
+        'i',
+      );
+      const stdPattern = new RegExp(
+        `(?<!-webkit-)backdrop-filter\\s*:\\s*blur\\(${blurPx}px\\)\\s+saturate\\(180%\\);`,
+        'i',
+      );
+      expect(
+        block,
+        `Missing -webkit-backdrop-filter blur(${blurPx}px) saturate(180%) on ${selector}`,
+      ).toMatch(webkitPattern);
+      expect(
+        block,
+        `Missing backdrop-filter blur(${blurPx}px) saturate(180%) on ${selector}`,
+      ).toMatch(stdPattern);
+      if (expectedImage) {
+        expect(block, `Expected single-layer transparent bg on ${selector}`).toContain(
+          'background-color: transparent;',
+        );
+        expect(block, `Expected ${expectedImage} on ${selector}`).toContain(
+          `background-image: ${expectedImage};`,
+        );
+      } else {
+        expect(block, `Expected single-layer translucent fill without double gradient on ${selector}`).not.toContain(
+          'background-image:',
+        );
+      }
+    }
+
+    // Verify ChatScreen.scss .a11y-reduce-transparency fallbacks keep wrappers transparent and detached controls solid
+    expect(chatScss).toContain('.app-shell.a11y-reduce-transparency .chat-thread-shell .chat-thread-header');
+    expect(chatScss).toContain('.app-shell.a11y-reduce-transparency .chat-thread-shell .chat-composer');
+    for (const chatReducedSelector of [
+      '.chat-header-orb',
+      '.chat-header-pill',
+      '.chat-send-btn--idle',
+      '.chat-toolbar-icon-btn',
+      '.chat-toolbar-primary-btn',
+      '.chat-header-offline-pill',
+      '.chat-sheet-card',
+    ]) {
+      expect(chatScss).toContain(`.app-shell.a11y-reduce-transparency ${chatReducedSelector}`);
+    }
+    const chatReducedGlassBlock = extractCssBlock(
+      chatScss,
+      '.app-shell.a11y-reduce-transparency .chat-header-orb',
+    );
+    expect(chatReducedGlassBlock).toContain('backdrop-filter: none;');
+    expect(chatReducedGlassBlock).toContain('background-image: none;');
+    expect(chatReducedGlassBlock).toContain('background-color: var(--surface-glass-regular);');
+    const chatReducedSheetBlock = extractCssBlock(
+      chatScss,
+      '.app-shell.a11y-reduce-transparency .chat-sheet-card',
+    );
+    expect(chatReducedSheetBlock).toContain('backdrop-filter: none;');
+    expect(chatReducedSheetBlock).toContain('background-image: none;');
+    expect(chatReducedSheetBlock).toContain('background-color: var(--surface-glass-sheet);');
+
+    // Verify app.scss only uses backdrop-filter: none under .app-shell.a11y-reduce-transparency and restores solid fallbacks
     const appScss = stripCssComments(readProjectFile('src', 'styles', 'app.scss'));
     expect(appScss.match(/^\s*backdrop-filter\s*:.*$/gim) ?? []).toEqual([
       '  backdrop-filter: none;',
     ]);
+    for (const reducedSelector of [
+      '.header-glass-pill',
+      '.header-child-title-pill',
+      '.header-back-btn',
+      '.header-notif-btn',
+      '.header-auth',
+      '.bottom-tab-bar',
+      '.notif-sheet-card',
+      '.notif-toast-card',
+      '.forward-sheet-card',
+      '.chat-sheet-card',
+      '.lynx-input-box--glass-pill',
+      '.home-refresh-btn',
+      '.bottom-tab-item--active',
+    ]) {
+      expect(appScss).toContain(`.app-shell.a11y-reduce-transparency ${reducedSelector}`);
+    }
+    const appReducedGlassPill = extractAllCssBlocksContaining(
+      appScss,
+      '.app-shell.a11y-reduce-transparency .header-glass-pill',
+    );
+    expect(appReducedGlassPill).toContain('backdrop-filter: none;');
+    expect(appReducedGlassPill).toContain('background-color: var(--surface-glass-regular);');
+    expect(appReducedGlassPill).toContain('background-image: none;');
+
+    const appReducedBottomBar = extractAllCssBlocksContaining(
+      appScss,
+      '.app-shell.a11y-reduce-transparency .bottom-tab-bar',
+    );
+    expect(appReducedBottomBar).toContain('backdrop-filter: none;');
+    expect(appReducedBottomBar).toContain('background-color: var(--surface-glass-regular);');
+    expect(appReducedBottomBar).toContain('background-image: none;');
+
+    const appReducedSolidSheet = extractAllCssBlocksContaining(
+      appScss,
+      '.app-shell.a11y-reduce-transparency .notif-sheet-card',
+    );
+    expect(appReducedSolidSheet).toContain('backdrop-filter: none;');
+    expect(appReducedSolidSheet).toContain('background-color: var(--surface-glass-sheet);');
+    expect(appReducedSolidSheet).toContain('background-image: none;');
+
+    const appReducedSolidToast = extractAllCssBlocksContaining(
+      appScss,
+      '.app-shell.a11y-reduce-transparency .notif-toast-card',
+    );
+    expect(appReducedSolidToast).toContain('backdrop-filter: none;');
+    expect(appReducedSolidToast).toContain('background-color: var(--surface-glass-toast);');
+    expect(appReducedSolidToast).toContain('background-image: none;');
+
+    const appReducedSolidTab = extractAllCssBlocksContaining(
+      appScss,
+      '.app-shell.a11y-reduce-transparency .bottom-tab-item--active',
+    );
+    expect(appReducedSolidTab).toContain('background-color: var(--surface-tab-active);');
+    expect(appReducedSolidTab).toContain('background-image: none;');
   });
 
   it('has zero @media rules and zero * selectors across src/styles/, src/components/, and src/screens/', () => {
@@ -336,7 +692,97 @@ describe('2. Apple HIG Two-Layer Liquid Glass & ReactLynx CSS Hygiene', () => {
     }
   });
 
-  it('defines Lynx-safe .app-shell.a11y-* StyleRule selectors, host shell @media a11y rules, and android-web-shell theme-color #070a17', () => {
+  it('enforces Borderless Liquid Glass Invariant: border: none (or 0) and ZERO 1px solid borders on default glass/control states outside .a11y-* overrides', () => {
+    const borderlessTargets: Array<{ selector: string; ownerPath: string[] }> = [
+      { selector: '.header-glass-pill', ownerPath: ['src', 'components', 'HeaderBar.scss'] },
+      { selector: '.header-back-btn', ownerPath: ['src', 'components', 'HeaderBar.scss'] },
+      { selector: '.header-notif-btn', ownerPath: ['src', 'components', 'HeaderBar.scss'] },
+      { selector: '.header-auth', ownerPath: ['src', 'components', 'HeaderBar.scss'] },
+      { selector: '.bottom-tab-bar', ownerPath: ['src', 'components', 'BottomTabBar.scss'] },
+      {
+        selector: '.bottom-tab-item--active',
+        ownerPath: ['src', 'components', 'BottomTabBar.scss'],
+      },
+      {
+        selector: '.lynx-input-box--glass-pill',
+        ownerPath: ['src', 'components', 'LynxInput.scss'],
+      },
+      { selector: '.home-refresh-btn', ownerPath: ['src', 'screens', 'HomeScreen.scss'] },
+      { selector: '.home-all-pill', ownerPath: ['src', 'screens', 'HomeScreen.scss'] },
+      { selector: '.post-card-action-pill', ownerPath: ['src', 'components', 'PostCard.scss'] },
+      { selector: '.chat-header-orb', ownerPath: ['src', 'screens', 'ChatScreen.scss'] },
+      { selector: '.chat-header-pill', ownerPath: ['src', 'screens', 'ChatScreen.scss'] },
+      { selector: '.chat-send-btn', ownerPath: ['src', 'screens', 'ChatScreen.scss'] },
+      { selector: '.btn-primary', ownerPath: ['src', 'styles', 'app.scss'] },
+      { selector: '.btn-outline', ownerPath: ['src', 'styles', 'app.scss'] },
+      { selector: '.post-card', ownerPath: ['src', 'components', 'PostCard.scss'] },
+      { selector: '.card-surface', ownerPath: ['src', 'styles', 'app.scss'] },
+      { selector: '.notif-sheet-card', ownerPath: ['src', 'components', 'NotificationsSheet.scss'] },
+      { selector: '.forward-sheet-card', ownerPath: ['src', 'components', 'ForwardPostSheet.scss'] },
+      { selector: '.chat-sheet-card', ownerPath: ['src', 'screens', 'ChatScreen.scss'] },
+    ];
+
+    const allScssFiles = collectFilesRecursive(SRC_DIR, (p) => p.endsWith('.scss'));
+    const parsedByFile = new Map<string, Array<{ selectors: string[]; body: string }>>();
+    for (const filePath of allScssFiles) {
+      parsedByFile.set(filePath, extractTopLevelCssRules(fs.readFileSync(filePath, 'utf8')));
+    }
+
+    for (const { selector, ownerPath } of borderlessTargets) {
+      const ownerFullPath = path.join(PROJECT_ROOT, ...ownerPath);
+      const ownerRules = parsedByFile.get(ownerFullPath) ?? [];
+
+      // 1. Default rule in owning SCSS must explicitly set border: none; (or border: 0;)
+      const defaultRule = ownerRules.find((rule) =>
+        rule.selectors.some(
+          (s) =>
+            s === selector &&
+            !s.includes('.a11y-reduce-transparency') &&
+            !s.includes('.a11y-more-contrast'),
+        ),
+      );
+      expect(
+        defaultRule,
+        `Missing default rule for ${selector} in ${ownerPath.join('/')}`,
+      ).toBeDefined();
+      expect(
+        defaultRule!.body,
+        `${selector} default state must declare border: none or border: 0`,
+      ).toMatch(/\bborder\s*:\s*(none|0)\s*;/i);
+      expect(
+        defaultRule!.body,
+        `${selector} default state must not declare a 1px solid border`,
+      ).not.toMatch(/\bborder(?:-(?:top|right|bottom|left))?\s*:\s*1px\s+solid\b/i);
+
+      // 2. Across ALL SCSS files in src/, 1px solid border on this selector is allowed ONLY under .a11y-reduce-transparency or .a11y-more-contrast
+      for (const [filePath, rules] of parsedByFile.entries()) {
+        for (const rule of rules) {
+          const matchingSelectors = rule.selectors.filter((s) =>
+            selectorMatchesClass(s, selector),
+          );
+          if (matchingSelectors.length === 0) continue;
+
+          if (/\bborder(?:-(?:top|right|bottom|left))?\s*:\s*1px\s+solid\b/i.test(rule.body)) {
+            for (const matchedSel of matchingSelectors) {
+              const isA11yScoped =
+                matchedSel.includes('.a11y-reduce-transparency') ||
+                matchedSel.includes('.a11y-more-contrast');
+              expect(
+                isA11yScoped,
+                `Disallowed default 1px solid border on "${matchedSel}" in ${path.relative(PROJECT_ROOT, filePath)}`,
+              ).toBe(true);
+            }
+            expect(
+              rule.body,
+              `Expected a11y border override on ${selector} to use 1px solid var(--border-strong)`,
+            ).toMatch(/\bborder(?:-(?:top|right|bottom|left))?\s*:\s*1px\s+solid\s+var\(--border-strong\)\s*;/i);
+          }
+        }
+      }
+    }
+  });
+
+  it('defines Lynx-safe .app-shell.a11y-* StyleRule selectors, host shell @media a11y rules, and android-web-shell theme-color #07080c', () => {
     const tokensScss = readProjectFile('src', 'styles', '_tokens.scss');
     const appScss = readProjectFile('src', 'styles', 'app.scss');
 
@@ -356,7 +802,7 @@ describe('2. Apple HIG Two-Layer Liquid Glass & ReactLynx CSS Hygiene', () => {
     }
 
     const androidHtml = readProjectFile('android-web-shell', 'index.html');
-    expect(androidHtml).toMatch(/<meta\s+name="theme-color"\s+content="#070a17"\s*\/?>/i);
+    expect(androidHtml).toMatch(/<meta\s+name="theme-color"\s+content="#07080c"\s*\/?>/i);
   });
 });
 
@@ -505,10 +951,10 @@ describe('3. Runtime Behavior & Component Contracts', () => {
     expect(homeStyle).toContain('--safe-top:24px;');
     expect(homeStyle).toContain('--safe-bottom:16px;');
     expect(homeStyle).toContain(
-      '--chrome-top:calc(68px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));',
+      '--chrome-top:calc(64px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));',
     );
     expect(homeStyle).toContain(
-      '--chrome-bottom:calc(88px + max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));',
+      '--chrome-bottom:calc(80px + max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));',
     );
 
     // 2. Child route (post-detail): hides BottomTabBar and resets --chrome-bottom to 0px
@@ -518,7 +964,7 @@ describe('3. Runtime Behavior & Component Contracts', () => {
       expect(container.querySelector('.header-bar')).not.toBeNull();
       const detailStyle = container.querySelector('.app-shell')?.getAttribute('style') ?? '';
       expect(detailStyle).toContain(
-        '--chrome-top:calc(68px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));',
+        '--chrome-top:calc(64px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));',
       );
       expect(detailStyle).toContain('--chrome-bottom:0px;');
     });
@@ -546,12 +992,16 @@ describe('3. Runtime Behavior & Component Contracts', () => {
     });
   });
 
-  it('HeaderBar renders .header-wrapper + .header-scroll-fade + .header-bar with 44x44 hit targets and copper BrandLogo', () => {
+  it('HeaderBar renders detached Liquid Glass pills/orbs, explicit top breathing padding, 44x44 hit targets, and copper BrandLogo', () => {
     const headerScss = readProjectFile('src', 'components', 'HeaderBar.scss');
+    const wrapperBlock = extractCssBlock(headerScss, '.header-wrapper');
     const backBlock = extractCssBlock(headerScss, '.header-back-btn');
     const notifBlock = extractCssBlock(headerScss, '.header-notif-btn');
     const authBlock = extractCssBlock(headerScss, '.header-auth');
 
+    expect(wrapperBlock).toContain(
+      'padding: calc(10px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)))',
+    );
     expect(backBlock).toContain('width: 44px;');
     expect(backBlock).toContain('height: 44px;');
     expect(backBlock).toContain('min-width: 44px;');
@@ -571,6 +1021,7 @@ describe('3. Runtime Behavior & Component Contracts', () => {
     expect(wrapper).not.toBeNull();
     expect(wrapper?.querySelector('.header-scroll-fade')).not.toBeNull();
     expect(wrapper?.querySelector('.header-bar')).not.toBeNull();
+    expect(wrapper?.querySelector('.header-brand.header-glass-pill')).not.toBeNull();
     const amp = wrapper?.querySelector('.brand-logo-amp');
     expect(amp).not.toBeNull();
     expect(amp?.textContent).toBe('&');
@@ -583,16 +1034,26 @@ describe('3. Runtime Behavior & Component Contracts', () => {
       </AppProvider>,
     );
     expect(childHeader.container.querySelector('.header-back-btn')).not.toBeNull();
+    expect(
+      childHeader.container.querySelector('.header-child-title-pill.header-glass-pill'),
+    ).not.toBeNull();
     childHeader.unmount();
   });
 
-  it('BottomTabBar renders .bottom-tab-wrapper + .bottom-tab-scroll-fade + .bottom-tab-bar + active .bottom-tab-item--active capsule', () => {
+  it('BottomTabBar renders .bottom-tab-wrapper + .bottom-tab-scroll-fade + borderless .bottom-tab-bar + optical .bottom-tab-item--active lens', () => {
     const tabScss = readProjectFile('src', 'components', 'BottomTabBar.scss');
     const barBlock = extractCssBlock(tabScss, '.bottom-tab-bar');
     const activeBlock = extractCssBlock(tabScss, '.bottom-tab-item--active');
     expect(barBlock).not.toContain('--safe-bottom');
+    expect(barBlock).toContain('border: none;');
     expect(barBlock).toContain('border-radius: var(--radius-capsule, 999px);');
-    expect(activeBlock).toContain('background-color: var(--surface-tab-active);');
+    expect(barBlock).toContain('background-color: transparent;');
+    expect(barBlock).toContain('background-image: var(--glass-gradient);');
+    expect(activeBlock).toContain('border: none;');
+    expect(activeBlock).not.toMatch(/border\s*:\s*1px\s+solid/i);
+    expect(activeBlock).toContain('background-color: transparent;');
+    expect(activeBlock).toContain('background-image: var(--surface-tab-lens);');
+    expect(activeBlock).toContain('box-shadow: var(--tab-lens-shadow);');
 
     const { container } = render(
       <AppProvider initialLocale="vi" initialRoute={{ name: 'home' }}>
@@ -618,11 +1079,11 @@ describe('3. Runtime Behavior & Component Contracts', () => {
       expectedHex: string;
     }> = [
       { theme: 'light', token: 'var(--brand-amp)', expectedHex: '#a85218' },
-      { theme: 'light', token: 'var(--accent-ink)', expectedHex: '#5b34b5' },
-      { theme: 'light', token: 'var(--color-01)', expectedHex: '#11131a' },
+      { theme: 'light', token: 'var(--accent-ink)', expectedHex: '#0066cc' },
+      { theme: 'light', token: 'var(--color-01)', expectedHex: '#1c1c1e' },
       { theme: 'dark', token: 'var(--brand-amp)', expectedHex: '#d9823b' },
-      { theme: 'dark', token: 'var(--accent-ink)', expectedHex: '#b692f6' },
-      { theme: 'dark', token: 'var(--color-01)', expectedHex: '#f5f7fb' },
+      { theme: 'dark', token: 'var(--accent-ink)', expectedHex: '#409cff' },
+      { theme: 'dark', token: 'var(--color-01)', expectedHex: '#f5f5f7' },
     ];
 
     for (const c of cases) {
@@ -791,13 +1252,113 @@ describe('3. Runtime Behavior & Component Contracts', () => {
     expect(removeSpy).toHaveBeenCalledWith('a11yChanged', registeredHandler);
   });
 
-  it('bridges detectA11yFlags and sendGlobalEvent("a11yChanged") in web-preview and android-web-shell hosts', () => {
+  it('updates --safe-top and --safe-bottom reactively on GlobalEventEmitter safeAreaInsetsChanged and cleans up listener on unmount', async () => {
+    const headerScss = readProjectFile('src', 'components', 'HeaderBar.scss');
+    const wrapperBlock = extractCssBlock(headerScss, '.header-wrapper');
+    expect(wrapperBlock).toContain(
+      'padding: calc(10px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)))',
+    );
+
+    const lynxObj = getLynxObj();
+    lynxObj.__globalProps = {
+      apiBaseUrl: 'http://localhost:3001',
+      safeAreaTop: 0,
+      safeAreaBottom: 0,
+    };
+
+    const getJsModuleFn = lynxObj.getJSModule as
+      | ((name: string) => {
+          addListener?: (eventName: string, listener: (...args: unknown[]) => void) => void;
+          removeListener?: (eventName: string, listener: (...args: unknown[]) => void) => void;
+          emit?: (eventName: string, data?: unknown) => void;
+        })
+      | undefined;
+    const realEmitter = getJsModuleFn?.('GlobalEventEmitter');
+    expect(realEmitter).toBeDefined();
+
+    const addSpy = vi.spyOn(realEmitter!, 'addListener');
+    const removeSpy = vi.spyOn(realEmitter!, 'removeListener');
+
+    const { container, unmount } = render(<App />);
+
+    let registeredHandler: ((...args: unknown[]) => void) | undefined;
+    await waitFor(() => {
+      const style = container.querySelector('.app-shell')?.getAttribute('style') ?? '';
+      expect(style).toContain('--safe-top:0px;');
+      expect(style).toContain('--safe-bottom:0px;');
+      const safeCall = addSpy.mock.calls.find(([evt]) => evt === 'safeAreaInsetsChanged');
+      expect(safeCall).toBeDefined();
+      registeredHandler = safeCall?.[1];
+    });
+
+    act(() => {
+      realEmitter!.emit?.('safeAreaInsetsChanged', [{ safeAreaTop: 44, safeAreaBottom: 24 }]);
+    });
+
+    await waitFor(() => {
+      const style = container.querySelector('.app-shell')?.getAttribute('style') ?? '';
+      expect(style).toContain('--safe-top:44px;');
+      expect(style).toContain('--safe-bottom:24px;');
+      expect(style).toContain(
+        '--chrome-top:calc(64px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));',
+      );
+      expect(style).toContain(
+        '--chrome-bottom:calc(80px + max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));',
+      );
+    });
+
+    unmount();
+    expect(removeSpy).toHaveBeenCalledWith('safeAreaInsetsChanged', registeredHandler);
+  });
+
+  it('bridges detectA11yFlags, __cncSafeAreaInsets, and GlobalEventEmitter events in web-preview and android-web-shell hosts', () => {
     const webPreviewApp = readProjectFile('web-preview', 'src', 'App.tsx');
     const androidWebShellApp = readProjectFile('android-web-shell', 'src', 'App.tsx');
 
     for (const hostTsx of [webPreviewApp, androidWebShellApp]) {
       expect(hostTsx).toContain('detectA11yFlags');
       expect(hostTsx).toContain("sendGlobalEvent('a11yChanged'");
+      expect(hostTsx).toContain('__cncSafeAreaInsets');
+      expect(hostTsx).toContain("sendGlobalEvent('safeAreaInsetsChanged'");
+      expect(hostTsx).toContain('themePreset');
     }
+  });
+
+  it('supports all 6 synchronized trending theme presets on .app-shell and resolves NavIcon tokens per preset', async () => {
+    const tokensScss = readProjectFile('src', 'styles', '_tokens.scss');
+    for (const presetId of [
+      'espresso-roast',
+      'cyber-indigo',
+      'matcha-zen',
+      'nordic-aurora',
+      'rose-noir',
+    ]) {
+      expect(tokensScss).toContain(`.app-shell.theme-light.preset-${presetId}`);
+      expect(tokensScss).toContain(`.app-shell.theme-dark.preset-${presetId}`);
+    }
+
+    const view = render(
+      <AppProvider initialTheme="dark" initialThemePreset="espresso-roast" initialLocale="vi">
+        <NavIcon name="home" size={21} color="var(--accent-ink)" filled />
+      </AppProvider>,
+    );
+    const img = view.container.querySelector('image');
+    const svg = decodeSvgDataUri(img?.getAttribute('src') ?? null);
+    expect(svg).toContain('#f0a35e');
+    view.unmount();
+
+    getLynxObj().__globalProps = {
+      apiBaseUrl: 'http://localhost:3001',
+      theme: 'dark',
+      themePreference: 'dark',
+      themePreset: 'matcha-zen',
+      locale: 'vi',
+    };
+    const appView = render(<App />);
+    await waitFor(() => {
+      const shell = appView.container.querySelector('.app-shell');
+      expect(shell?.classList.contains('preset-matcha-zen')).toBe(true);
+    });
+    appView.unmount();
   });
 });

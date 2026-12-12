@@ -34,6 +34,12 @@ import {
   subscribeNotifications,
 } from '../api/client';
 import { getNextLocale, translate } from '../i18n';
+import {
+  DEFAULT_THEME_PRESET,
+  getPresetPaletteColors,
+  isValidThemePreset,
+  normalizeThemePreset,
+} from '../styles/themePresets';
 import type {
   AuthScreenName,
   ChatStreamPayload,
@@ -53,6 +59,7 @@ import type {
   TabKey,
   ThemeMode,
   ThemePreference,
+  ThemePresetId,
 } from '../types/models';
 
 export type BackHandler = () => boolean;
@@ -73,7 +80,9 @@ export interface AuthState {
 export interface AppContextValue {
   theme: ThemeMode;
   themePreference: ThemePreference;
+  themePreset: ThemePresetId;
   setThemePreference: (pref: ThemePreference) => void;
+  setThemePreset: (preset: ThemePresetId) => void;
   setTheme: (mode: ThemeMode) => void;
   toggleTheme: () => void;
   locale: LanguageCode;
@@ -158,6 +167,7 @@ interface RegisteredBackHandler {
 
 interface SystemThemeWindowLike {
   __cncSystemThemeChanged?: (theme: ThemeMode) => void;
+  __cncSafeAreaInsets?: (top: number, bottom: number) => void;
   matchMedia?: (query: string) => {
     matches: boolean;
     addEventListener?: (type: string, listener: (evt: { matches: boolean }) => void) => void;
@@ -201,6 +211,9 @@ function readGlobalProps(): LynxGlobalProps {
     }
     if (obj.systemTheme === 'dark' || obj.systemTheme === 'light') {
       result.systemTheme = obj.systemTheme;
+    }
+    if (isValidThemePreset(obj.themePreset)) {
+      result.themePreset = obj.themePreset;
     }
     if (obj.locale === 'en' || obj.locale === 'vi' || obj.locale === 'ja') {
       result.locale = obj.locale;
@@ -262,6 +275,14 @@ function readPersistedThemePreference(): ThemePreference | undefined {
   return undefined;
 }
 
+function readPersistedThemePreset(): ThemePresetId | undefined {
+  const saved = readPersistedFallback('themePreset');
+  if (isValidThemePreset(saved)) {
+    return saved;
+  }
+  return undefined;
+}
+
 function detectInitialSystemTheme(bootSystemTheme?: ThemeMode): ThemeMode {
   if (bootSystemTheme === 'dark' || bootSystemTheme === 'light') {
     return bootSystemTheme;
@@ -293,6 +314,31 @@ function extractThemeModeFromPayload(raw: unknown): ThemeMode | null {
     }
   }
   return null;
+}
+
+function extractSafeAreaInsetsFromPayload(
+  raw: unknown,
+): { safeAreaTop?: number; safeAreaBottom?: number } {
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  if (!first || typeof first !== 'object') {
+    return {};
+  }
+  const record = first as {
+    safeAreaTop?: unknown;
+    safeAreaBottom?: unknown;
+    top?: unknown;
+    bottom?: unknown;
+  };
+  const rawTop = record.safeAreaTop ?? record.top;
+  const rawBottom = record.safeAreaBottom ?? record.bottom;
+  const result: { safeAreaTop?: number; safeAreaBottom?: number } = {};
+  if (typeof rawTop === 'number' && Number.isFinite(rawTop) && rawTop >= 0) {
+    result.safeAreaTop = rawTop;
+  }
+  if (typeof rawBottom === 'number' && Number.isFinite(rawBottom) && rawBottom >= 0) {
+    result.safeAreaBottom = rawBottom;
+  }
+  return result;
 }
 
 function getNativeBridge(): NativeBridgeLike | null {
@@ -481,6 +527,7 @@ export interface AppProviderProps {
   children: ReactNode;
   initialTheme?: ThemeMode;
   initialThemePreference?: ThemePreference;
+  initialThemePreset?: ThemePresetId;
   initialLocale?: LanguageCode;
   initialRoute?: ScreenRoute;
 }
@@ -489,6 +536,7 @@ export function AppProvider({
   children,
   initialTheme,
   initialThemePreference,
+  initialThemePreset,
   initialLocale,
   initialRoute = { name: 'home' },
 }: AppProviderProps) {
@@ -523,6 +571,16 @@ export function AppProvider({
   const theme: ThemeMode = themePreference === 'system' ? systemTheme : themePreference;
   const themeRef = useRef<ThemeMode>(theme);
   themeRef.current = theme;
+
+  const [themePreset, setThemePresetState] = useState<ThemePresetId>(
+    () =>
+      initialThemePreset ??
+      bootProps.themePreset ??
+      readPersistedThemePreset() ??
+      DEFAULT_THEME_PRESET,
+  );
+  const themePresetRef = useRef<ThemePresetId>(themePreset);
+  themePresetRef.current = themePreset;
 
   const [locale, setLocaleState] = useState<LanguageCode>(
     () => initialLocale ?? bootProps.locale ?? readPersistedLocale() ?? 'vi',
@@ -596,8 +654,8 @@ export function AppProvider({
   const isChatThreadActive = route.name === 'chat' && chatThreadActiveState;
   const canGoBack = currentStack.length > 1;
   const canHandleBack = backHandlerCount > 0 || canGoBack || activeTab !== 'home';
-  const safeAreaTop = bootProps.safeAreaTop ?? 0;
-  const safeAreaBottom = bootProps.safeAreaBottom ?? 0;
+  const [safeAreaTop, setSafeAreaTop] = useState<number>(() => bootProps.safeAreaTop ?? 0);
+  const [safeAreaBottom, setSafeAreaBottom] = useState<number>(() => bootProps.safeAreaBottom ?? 0);
 
   const clearToastTimer = useCallback(() => {
     if (toastTimerRef.current !== null) {
@@ -703,10 +761,84 @@ export function AppProvider({
     };
   }, []);
 
-  // Keep host chrome background/status-bar synced with resolved theme & preference
+  // Listen for live safe-area inset updates from native edge-to-edge host (status bar / nav bar / IME)
   useEffect(() => {
-    callNativeBridge('theme.set', { theme, themePreference });
-  }, [theme, themePreference]);
+    const cleanups: Array<() => void> = [];
+    const applySafeArea = (nextTop?: number, nextBottom?: number) => {
+      if (typeof nextTop === 'number' && Number.isFinite(nextTop) && nextTop >= 0) {
+        setSafeAreaTop((prev) => (prev === nextTop ? prev : nextTop));
+      }
+      if (typeof nextBottom === 'number' && Number.isFinite(nextBottom) && nextBottom >= 0) {
+        setSafeAreaBottom((prev) => (prev === nextBottom ? prev : nextBottom));
+      }
+    };
+
+    const latestProps = readGlobalProps();
+    applySafeArea(latestProps.safeAreaTop, latestProps.safeAreaBottom);
+
+    try {
+      const win =
+        typeof window !== 'undefined' ? (window as unknown as SystemThemeWindowLike) : undefined;
+      if (win) {
+        const previousHook = win.__cncSafeAreaInsets;
+        const wrappedHook = (top: number, bottom: number) => {
+          applySafeArea(top, bottom);
+          if (typeof previousHook === 'function') {
+            previousHook(top, bottom);
+          }
+        };
+        win.__cncSafeAreaInsets = wrappedHook;
+        cleanups.push(() => {
+          if (win.__cncSafeAreaInsets === wrappedHook) {
+            if (previousHook) {
+              win.__cncSafeAreaInsets = previousHook;
+            } else {
+              delete win.__cncSafeAreaInsets;
+            }
+          }
+        });
+      }
+    } catch {
+      // ignore non-DOM runtime differences
+    }
+
+    const emitter = getGlobalEventEmitter();
+    if (emitter && typeof emitter.addListener === 'function') {
+      const onSafeAreaEvent = (...args: unknown[]) => {
+        const patch = extractSafeAreaInsetsFromPayload(args[0]);
+        applySafeArea(patch.safeAreaTop, patch.safeAreaBottom);
+      };
+      emitter.addListener('safeAreaInsetsChanged', onSafeAreaEvent);
+      cleanups.push(() => {
+        try {
+          emitter.removeListener?.('safeAreaInsetsChanged', onSafeAreaEvent);
+        } catch {
+          // ignore cleanup errors
+        }
+      });
+    }
+
+    return () => {
+      for (const cleanup of cleanups) {
+        try {
+          cleanup();
+        } catch {
+          // ignore cleanup errors
+        }
+      }
+    };
+  }, []);
+
+  // Keep host chrome background/status-bar synced with resolved theme, preference & preset
+  useEffect(() => {
+    const palette = getPresetPaletteColors(themePreset, theme);
+    callNativeBridge('theme.set', {
+      theme,
+      themePreference,
+      themePreset,
+      canvasBg: palette.canvasBg,
+    });
+  }, [theme, themePreference, themePreset]);
 
   // Keep Android OnBackPressedCallback synced with back-navigation availability
   useEffect(() => {
@@ -722,8 +854,28 @@ export function AppProvider({
     persistStorageKey('theme', pref);
     const resolved: ThemeMode = pref === 'system' ? systemThemeRef.current : pref;
     themeRef.current = resolved;
-    callNativeBridge('theme.set', { theme: resolved, themePreference: pref });
+    const palette = getPresetPaletteColors(themePresetRef.current, resolved);
+    callNativeBridge('theme.set', {
+      theme: resolved,
+      themePreference: pref,
+      themePreset: themePresetRef.current,
+      canvasBg: palette.canvasBg,
+    });
   }, []);
+
+  const setThemePreset = useCallback((nextPreset: ThemePresetId) => {
+    const normalized = normalizeThemePreset(nextPreset);
+    setThemePresetState(normalized);
+    themePresetRef.current = normalized;
+    persistStorageKey('themePreset', normalized);
+    const palette = getPresetPaletteColors(normalized, themeRef.current);
+    callNativeBridge('theme.set', {
+      theme: themeRef.current,
+      themePreference,
+      themePreset: normalized,
+      canvasBg: palette.canvasBg,
+    });
+  }, [themePreference]);
 
   const setTheme = useCallback(
     (mode: ThemeMode) => {
@@ -1859,7 +2011,9 @@ export function AppProvider({
     () => ({
       theme,
       themePreference,
+      themePreset,
       setThemePreference,
+      setThemePreset,
       setTheme,
       toggleTheme,
       locale,
@@ -1920,7 +2074,9 @@ export function AppProvider({
     [
       theme,
       themePreference,
+      themePreset,
       setThemePreference,
+      setThemePreset,
       setTheme,
       toggleTheme,
       locale,

@@ -6,7 +6,7 @@
 
 .brand-logo--header {
   flex-direction: row;
-  gap: 8px;
+  gap: 7px;
 }
 
 .brand-logo--auth {
@@ -31,8 +31,9 @@
 }
 
 .brand-logo-mark--header {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
 }
 
 .brand-logo-mark--auth {
@@ -62,8 +63,9 @@
 }
 
 .brand-logo-fallback--header {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
 }
 
 .brand-logo-fallback--auth {
@@ -116,8 +118,9 @@
 }
 
 .brand-logo-wordmark--header {
-  font-size: 18px;
-  line-height: 22px;
+  font-size: 16.5px;
+  line-height: 20px;
+  letter-spacing: -0.35px;
 }
 
 .brand-logo-wordmark--auth {

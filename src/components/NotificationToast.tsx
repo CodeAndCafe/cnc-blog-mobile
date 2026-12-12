@@ -53,7 +53,7 @@ export function NotificationToast() {
   const summary = formatNotificationSummary(item, t);
   const relativeTime = formatRelativeTime(item.createdAt, t);
   const badgeMeta = getNotificationKindBadgeMeta(item.kind);
-  const closeIconColor = 'var(--color-05)';
+  const closeIconColor = 'var(--color-01)';
 
   return (
     <view className="notif-toast-container">

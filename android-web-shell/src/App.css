@@ -15,8 +15,8 @@ body,
   height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
-  background-color: #070a17;
-  color: #f5f7fb;
+  background-color: #07080c;
+  color: #f5f5f7;
   font-family:
     -apple-system,
     BlinkMacSystemFont,
@@ -32,8 +32,8 @@ body,
   html,
   body,
   #root {
-    background-color: #faf9f6;
-    color: #11131a;
+    background-color: #f2f2f7;
+    color: #1c1c1e;
   }
 }
 
@@ -46,13 +46,13 @@ body,
 }
 
 .shell-root--dark {
-  background-color: #070a17;
-  color: #f5f7fb;
+  background-color: #07080c;
+  color: #f5f5f7;
 }
 
 .shell-root--light {
-  background-color: #faf9f6;
-  color: #11131a;
+  background-color: #f2f2f7;
+  color: #1c1c1e;
 }
 
 .shell-overlay {
@@ -73,13 +73,13 @@ body,
 }
 
 .shell-overlay--dark {
-  background: radial-gradient(circle at 50% 35%, #141b36 0%, #070a17 70%);
-  color: #f5f7fb;
+  background-color: #07080c;
+  color: #f5f5f7;
 }
 
 .shell-overlay--light {
-  background: radial-gradient(circle at 50% 35%, #f3f2ee 0%, #faf9f6 70%);
-  color: #11131a;
+  background-color: #f2f2f7;
+  color: #1c1c1e;
 }
 
 .shell-overlay--hidden {
@@ -93,27 +93,42 @@ body,
   justify-content: center;
   width: 78px;
   height: 78px;
-  border-radius: 22px;
-  -webkit-backdrop-filter: blur(26px) saturate(1.45);
-  backdrop-filter: blur(26px) saturate(1.45);
+  border: none;
+  border-radius: 24px;
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(18px) saturate(180%);
 }
 
 .shell-overlay--dark .shell-logo-badge {
-  background-color: rgba(18, 24, 50, 0.88);
-  border: 1px solid rgba(245, 247, 251, 0.18);
+  background-color: transparent;
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(28, 29, 36, 0.34) 52%,
+    rgba(20, 21, 26, 0.44) 100%
+  );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 16px 40px rgba(0, 0, 0, 0.52),
-    0 2px 10px rgba(0, 0, 0, 0.3);
+    inset 0 1px 0.75px rgba(255, 255, 255, 0.38),
+    inset 0 6px 14px rgba(255, 255, 255, 0.06),
+    inset 0 -1.5px 3px rgba(0, 0, 0, 0.46),
+    0 14px 36px -4px rgba(0, 0, 0, 0.5),
+    0 2px 8px rgba(0, 0, 0, 0.3);
 }
 
 .shell-overlay--light .shell-logo-badge {
-  background-color: rgba(255, 255, 255, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.72);
+  background-color: transparent;
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(255, 255, 255, 0.28) 52%,
+    rgba(255, 255, 255, 0.4) 100%
+  );
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.85),
-    0 12px 32px rgba(17, 19, 26, 0.12),
-    0 2px 8px rgba(17, 19, 26, 0.06);
+    inset 0 1.25px 0.75px rgba(255, 255, 255, 0.95),
+    inset 0 6px 14px rgba(255, 255, 255, 0.26),
+    inset 0 -1.25px 2.5px rgba(0, 0, 0, 0.07),
+    0 10px 28px -4px rgba(0, 0, 0, 0.1),
+    0 2px 6px rgba(0, 0, 0, 0.04);
 }
 
 .shell-wordmark {
@@ -124,11 +139,11 @@ body,
 }
 
 .shell-overlay--dark .shell-wordmark {
-  color: #f5f7fb;
+  color: #f5f5f7;
 }
 
 .shell-overlay--light .shell-wordmark {
-  color: #11131a;
+  color: #1c1c1e;
 }
 
 .shell-wordmark-amp {
@@ -145,11 +160,11 @@ body,
 }
 
 .shell-overlay--dark .shell-tagline {
-  color: #c2c8d6;
+  color: #a1a1a6;
 }
 
 .shell-overlay--light .shell-tagline {
-  color: #4b5563;
+  color: #636366;
 }
 
 .shell-spinner {
@@ -160,13 +175,13 @@ body,
 }
 
 .shell-overlay--dark .shell-spinner {
-  border: 2.5px solid rgba(245, 247, 251, 0.14);
-  border-top-color: #b692f6;
+  border: 2.5px solid rgba(245, 245, 247, 0.14);
+  border-top-color: #f5f5f7;
 }
 
 .shell-overlay--light .shell-spinner {
-  border: 2.5px solid rgba(17, 19, 26, 0.12);
-  border-top-color: #5b34b5;
+  border: 2.5px solid rgba(28, 28, 30, 0.12);
+  border-top-color: #1c1c1e;
 }
 
 @keyframes shell-spin {
@@ -182,11 +197,11 @@ body,
 }
 
 .shell-overlay--dark .shell-error-title {
-  color: #f5f7fb;
+  color: #f5f5f7;
 }
 
 .shell-overlay--light .shell-error-title {
-  color: #11131a;
+  color: #1c1c1e;
 }
 
 .shell-error-message {
@@ -198,46 +213,60 @@ body,
 }
 
 .shell-overlay--dark .shell-error-message {
-  color: #c2c8d6;
+  color: #a1a1a6;
 }
 
 .shell-overlay--light .shell-error-message {
-  color: #4b5563;
+  color: #636366;
 }
 
 .shell-reload-btn {
   appearance: none;
   min-height: 44px;
-  border: 1px solid #6941c6;
-  border-radius: 14px;
+  border: none;
+  border-radius: 999px;
   padding: 11px 26px;
   font-size: 14px;
   font-weight: 600;
   color: #ffffff;
-  background-color: #6941c6;
+  background-color: #0a84ff;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0) 58%);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.44),
+    0 6px 20px rgba(10, 132, 255, 0.28);
   cursor: pointer;
-  transition: opacity 0.15s ease, transform 0.15s ease;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+
+.shell-overlay--light .shell-reload-btn {
+  background-color: #0071e3;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0) 58%);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.5),
+    0 6px 18px rgba(0, 113, 227, 0.24);
 }
 
 .shell-reload-btn:active {
-  opacity: 0.82;
-  transform: scale(0.98);
+  transform: scale(0.97);
 }
 
 @media (prefers-reduced-transparency: reduce) {
   .shell-logo-badge {
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+    background-image: none;
   }
 
   .shell-overlay--dark .shell-logo-badge {
-    background-color: #10152b;
-    border-color: rgba(245, 247, 251, 0.24);
+    background-color: #15161c;
+    background-image: none;
+    border: 1px solid rgba(255, 255, 255, 0.18);
   }
 
   .shell-overlay--light .shell-logo-badge {
     background-color: #ffffff;
-    border-color: rgba(17, 19, 26, 0.16);
+    background-image: none;
+    border: 1px solid rgba(60, 60, 67, 0.2);
   }
 }
 
@@ -259,20 +288,20 @@ body,
 
 @media (prefers-contrast: more) {
   .shell-overlay--dark .shell-logo-badge {
-    border-color: rgba(245, 247, 251, 0.52);
+    border: 1px solid rgba(245, 245, 247, 0.56);
   }
 
   .shell-overlay--light .shell-logo-badge {
-    border-color: rgba(17, 19, 26, 0.52);
+    border: 1px solid rgba(28, 28, 30, 0.56);
   }
 
   .shell-overlay--dark .shell-tagline,
   .shell-overlay--dark .shell-error-message {
-    color: #e2e8f0;
+    color: #d1d1d6;
   }
 
   .shell-overlay--light .shell-tagline,
   .shell-overlay--light .shell-error-message {
-    color: #2d3442;
+    color: #3a3a3c;
   }
 }

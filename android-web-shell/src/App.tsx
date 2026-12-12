@@ -4,17 +4,26 @@ import type { NativeAndroidBridge } from './lynx-view';
 
 type ThemeMode = 'dark' | 'light';
 type ThemePreference = 'system' | 'dark' | 'light';
+type ThemePresetId =
+  | 'apple-glass'
+  | 'espresso-roast'
+  | 'cyber-indigo'
+  | 'matcha-zen'
+  | 'nordic-aurora'
+  | 'rose-noir';
 type LocaleCode = 'en' | 'vi' | 'ja';
 type ShellState = 'loading' | 'ready' | 'error';
 
 interface ExtendedAndroidBridge extends NativeAndroidBridge {
   setThemePreference?: (pref: string) => void;
+  setThemePreset?: (preset: string) => void;
   openExternalUrl?: (url: string) => boolean;
 }
 
 declare global {
   interface Window {
     __cncSystemThemeChanged?: (theme: ThemeMode) => void;
+    __cncSafeAreaInsets?: (top: number, bottom: number) => void;
   }
 }
 
@@ -24,6 +33,7 @@ type AndroidGlobalProps = {
   userId?: string;
   theme: ThemeMode;
   themePreference: ThemePreference;
+  themePreset: ThemePresetId;
   systemTheme: ThemeMode;
   locale: LocaleCode;
   platform: 'android';
@@ -45,7 +55,23 @@ const DEFAULT_API_BASE_URL = 'https://api.codeandcafe.com';
 const MOBILE_PREFIX = '/_mobile/';
 const BUNDLE_URL = '/_mobile/main.web.bundle';
 const STORAGE_PREFIX = 'codeandcafe_mobile_';
-const ALLOWED_STORAGE_KEYS = new Set(['token', 'userId', 'theme', 'locale']);
+const ALLOWED_STORAGE_KEYS = new Set(['token', 'userId', 'theme', 'themePreset', 'locale']);
+
+const PRESET_CANVAS: Record<ThemePresetId, { light: string; dark: string; fgLight: string; fgDark: string }> = {
+  'apple-glass': { light: '#f2f2f7', dark: '#07080c', fgLight: '#1c1c1e', fgDark: '#f5f5f7' },
+  'espresso-roast': { light: '#f6f1ea', dark: '#110d0b', fgLight: '#261b14', fgDark: '#f5ede4' },
+  'cyber-indigo': { light: '#f4f5fb', dark: '#090d1f', fgLight: '#111322', fgDark: '#f4f6ff' },
+  'matcha-zen': { light: '#f2f5f0', dark: '#0b120e', fgLight: '#19241b', fgDark: '#ecf4ee' },
+  'nordic-aurora': { light: '#eef3f8', dark: '#0c131d', fgLight: '#14202e', fgDark: '#edf4fb' },
+  'rose-noir': { light: '#faf2f4', dark: '#141019', fgLight: '#281820', fgDark: '#f7eef3' },
+};
+
+function normalizeThemePreset(raw: unknown): ThemePresetId {
+  if (typeof raw === 'string' && raw in PRESET_CANVAS) {
+    return raw as ThemePresetId;
+  }
+  return 'apple-glass';
+}
 
 function detectSystemTheme(): ThemeMode {
   try {
@@ -110,9 +136,10 @@ function getAndroidBridge(): ExtendedAndroidBridge | undefined {
   return window.AndroidBridge as ExtendedAndroidBridge | undefined;
 }
 
-function applyDocumentTheme(theme: ThemeMode): void {
-  const bg = theme === 'light' ? '#faf9f6' : '#070a17';
-  const fg = theme === 'light' ? '#11131a' : '#f5f7fb';
+function applyDocumentTheme(theme: ThemeMode, preset: ThemePresetId = 'apple-glass'): void {
+  const colors = PRESET_CANVAS[preset] ?? PRESET_CANVAS['apple-glass'];
+  const bg = theme === 'light' ? colors.light : colors.dark;
+  const fg = theme === 'light' ? colors.fgLight : colors.fgDark;
   document.documentElement.style.backgroundColor = bg;
   document.documentElement.style.color = fg;
   document.body.style.backgroundColor = bg;
@@ -172,6 +199,7 @@ function readInitialGlobalProps(): AndroidGlobalProps {
       token: fallbackStorageGet('token'),
       userId: fallbackStorageGet('userId'),
       themePreference: fallbackStorageGet('theme'),
+      themePreset: fallbackStorageGet('themePreset'),
       locale: fallbackStorageGet('locale'),
     };
   }
@@ -189,6 +217,7 @@ function readInitialGlobalProps(): AndroidGlobalProps {
       ? raw.systemTheme
       : detectSystemTheme();
   const themePreference = normalizeThemePreference(raw.themePreference ?? raw.theme);
+  const themePreset = normalizeThemePreset(raw.themePreset);
   const theme = resolveTheme(themePreference, systemTheme);
   const locale = normalizeLocale(raw.locale);
   const ssoSupported = typeof raw.ssoSupported === 'boolean' ? raw.ssoSupported : true;
@@ -205,6 +234,7 @@ function readInitialGlobalProps(): AndroidGlobalProps {
     ...(userId ? { userId } : {}),
     theme,
     themePreference,
+    themePreset,
     systemTheme,
     locale,
     platform: 'android',
@@ -267,8 +297,8 @@ function extractLynxError(evt: Event): string {
 }
 
 function BrandMarkSvg({ theme }: { theme: ThemeMode }) {
-  const leftBracket = theme === 'light' ? '#11131a' : '#f5f7fb';
-  const rightBracket = theme === 'light' ? '#4b5563' : '#c2c8d6';
+  const leftBracket = theme === 'light' ? '#1c1c1e' : '#f5f5f7';
+  const rightBracket = theme === 'light' ? '#636366' : '#a1a1a6';
   const beanHighlight = theme === 'light' ? '#c46d22' : '#e89c5e';
   const beanBase = theme === 'light' ? '#a85218' : '#d9823b';
 
@@ -310,14 +340,31 @@ export function App() {
   const initialPropsJson = useMemo(() => JSON.stringify(initialProps), [initialProps]);
   const [activeTheme, setActiveTheme] = useState<ThemeMode>(initialProps.theme);
   const themePreferenceRef = useRef<ThemePreference>(initialProps.themePreference);
+  const themePresetRef = useRef<ThemePresetId>(initialProps.themePreset);
   const systemThemeRef = useRef<ThemeMode>(initialProps.systemTheme);
+  const safeAreaRef = useRef<{ safeAreaTop: number; safeAreaBottom: number }>({
+    safeAreaTop: initialProps.safeAreaTop,
+    safeAreaBottom: initialProps.safeAreaBottom,
+  });
 
   useLayoutEffect(() => {
     themePreferenceRef.current = initialProps.themePreference;
+    themePresetRef.current = initialProps.themePreset;
     systemThemeRef.current = initialProps.systemTheme;
+    safeAreaRef.current = {
+      safeAreaTop: initialProps.safeAreaTop,
+      safeAreaBottom: initialProps.safeAreaBottom,
+    };
     setActiveTheme(initialProps.theme);
-    applyDocumentTheme(initialProps.theme);
-  }, [initialProps.theme, initialProps.themePreference, initialProps.systemTheme]);
+    applyDocumentTheme(initialProps.theme, initialProps.themePreset);
+  }, [
+    initialProps.theme,
+    initialProps.themePreference,
+    initialProps.themePreset,
+    initialProps.systemTheme,
+    initialProps.safeAreaTop,
+    initialProps.safeAreaBottom,
+  ]);
 
   const handleNativeModulesCall = useCallback(
     (name: string, data: Record<string, unknown> | undefined, moduleName: string) => {
@@ -335,7 +382,12 @@ export function App() {
             themePreferenceRef.current = pref;
             const resolved = resolveTheme(pref, systemThemeRef.current);
             setActiveTheme(resolved);
-            applyDocumentTheme(resolved);
+            applyDocumentTheme(resolved, themePresetRef.current);
+          } else if (key === 'themePreset') {
+            const preset = normalizeThemePreset(value);
+            themePresetRef.current = preset;
+            const resolved = resolveTheme(themePreferenceRef.current, systemThemeRef.current);
+            applyDocumentTheme(resolved, preset);
           }
           if (bridge && typeof bridge.setStorage === 'function') {
             bridge.setStorage(key, value);
@@ -402,13 +454,23 @@ export function App() {
             }
           }
 
+          if (typeof data?.themePreset === 'string') {
+            const nextPreset = normalizeThemePreset(data.themePreset);
+            themePresetRef.current = nextPreset;
+            if (bridge && typeof bridge.setThemePreset === 'function') {
+              bridge.setThemePreset(nextPreset);
+            } else {
+              fallbackStorageSet('themePreset', nextPreset);
+            }
+          }
+
           const nextTheme: ThemeMode =
             data?.theme === 'light' || data?.theme === 'dark'
               ? data.theme
               : resolveTheme(themePreferenceRef.current, systemThemeRef.current);
 
           setActiveTheme(nextTheme);
-          applyDocumentTheme(nextTheme);
+          applyDocumentTheme(nextTheme, themePresetRef.current);
           if (bridge && typeof bridge.setTheme === 'function') {
             bridge.setTheme(nextTheme);
           } else if (rawPref === undefined && typeof data?.theme === 'string') {
@@ -437,7 +499,7 @@ export function App() {
       systemThemeRef.current = normalized;
       if (themePreferenceRef.current === 'system') {
         setActiveTheme(normalized);
-        applyDocumentTheme(normalized);
+        applyDocumentTheme(normalized, themePresetRef.current);
       }
       lynxViewRef.current?.sendGlobalEvent('systemThemeChanged', [{ theme: normalized }]);
     };
@@ -450,6 +512,22 @@ export function App() {
     };
     window.__cncSystemThemeChanged = (nextSystemTheme: ThemeMode) => {
       dispatchSystemTheme(nextSystemTheme);
+    };
+    window.__cncSafeAreaInsets = (top: number, bottom: number) => {
+      const safeAreaTop = typeof top === 'number' && Number.isFinite(top) && top >= 0 ? top : 0;
+      const safeAreaBottom =
+        typeof bottom === 'number' && Number.isFinite(bottom) && bottom >= 0 ? bottom : 0;
+      safeAreaRef.current = { safeAreaTop, safeAreaBottom };
+      if (lynxViewRef.current) {
+        lynxViewRef.current.globalProps = {
+          ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+          safeAreaTop,
+          safeAreaBottom,
+        };
+        lynxViewRef.current.sendGlobalEvent('safeAreaInsetsChanged', [
+          { safeAreaTop, safeAreaBottom },
+        ]);
+      }
     };
 
     let mediaQuery: MediaQueryList | null = null;
@@ -493,6 +571,7 @@ export function App() {
       delete window.__cncAndroidBack;
       delete window.__cncSsoSession;
       delete window.__cncSystemThemeChanged;
+      delete window.__cncSafeAreaInsets;
       mediaQuery?.removeEventListener?.('change', handleMediaChange);
       for (const mq of a11yQueries) {
         if (typeof mq.removeEventListener === 'function') {
@@ -520,6 +599,7 @@ export function App() {
       if (settled) return;
       settled = true;
       setShellState('ready');
+      lynxViewRef.current?.sendGlobalEvent('safeAreaInsetsChanged', [safeAreaRef.current]);
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
