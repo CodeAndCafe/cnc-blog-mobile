@@ -356,6 +356,7 @@ describe('2. Apple HIG Two-Layer Liquid Glass & ReactLynx CSS Hygiene', () => {
       'NotificationToast.scss',
       'NotificationsSheet.scss',
       'ForwardPostSheet.scss',
+      'ExternalShareSheet.scss',
       'ChatScreen.scss',
       'LynxInput.scss',
       'HomeScreen.scss',
@@ -719,6 +720,10 @@ describe('2. Apple HIG Two-Layer Liquid Glass & ReactLynx CSS Hygiene', () => {
       { selector: '.card-surface', ownerPath: ['src', 'styles', 'app.scss'] },
       { selector: '.notif-sheet-card', ownerPath: ['src', 'components', 'NotificationsSheet.scss'] },
       { selector: '.forward-sheet-card', ownerPath: ['src', 'components', 'ForwardPostSheet.scss'] },
+      {
+        selector: '.external-share-sheet-card',
+        ownerPath: ['src', 'components', 'ExternalShareSheet.scss'],
+      },
       { selector: '.chat-sheet-card', ownerPath: ['src', 'screens', 'ChatScreen.scss'] },
     ];
 

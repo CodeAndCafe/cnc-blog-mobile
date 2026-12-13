@@ -11,6 +11,8 @@ function getChildHeaderTitle(routeName: ScreenRoute['name'], t: TranslateFn): st
   switch (routeName) {
     case 'post-detail':
       return t('header.article');
+    case 'edit-post':
+      return t('header.editPost');
     case 'register':
       return t('pages.register.title');
     case 'forgot-password':

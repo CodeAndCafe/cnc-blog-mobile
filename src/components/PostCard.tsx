@@ -1,6 +1,6 @@
 import { useEffect, useState } from '@lynx-js/react';
 
-import { resolveMediaUrl } from '../api/client';
+import { resolveMediaUrl, canEditPost } from '../api/client';
 import { useOptionalApp } from '../store/AppContext';
 import type { IPostItem } from '../types/models';
 import { formatPostDate } from '../utils/time';
@@ -16,8 +16,10 @@ export interface PostCardProps {
   variant?: 'featured' | 'compact';
   showActions?: boolean;
   onTap?: (post: IPostItem) => void;
+  onSharePost?: (post: IPostItem) => void;
   onForwardGroup?: (post: IPostItem) => void;
   onDmAuthor?: (post: IPostItem) => void;
+  onEditPost?: (post: IPostItem) => void;
 }
 
 export function PostCard({
@@ -25,8 +27,10 @@ export function PostCard({
   variant = 'featured',
   showActions,
   onTap,
+  onSharePost,
   onForwardGroup,
   onDmAuthor,
+  onEditPost,
 }: PostCardProps) {
   const app = useOptionalApp();
   const isCompact = variant === 'compact';
@@ -44,8 +48,11 @@ export function PostCard({
     setImageError(false);
   }, [resolvedCoverUrl]);
 
+  const shareLabel = app ? app.t('share.button') : 'Share';
   const forwardLabel = app ? app.t('chat.forwardGroup') : 'Forward Group';
   const dmLabel = app ? app.t('chat.dmAuthor') : 'DM Author';
+  const editLabel = app ? app.t('pages.detail.editPost') : 'Edit Post';
+  const isPostOwner = app ? canEditPost(post, app.auth) : false;
   const maxVisibleCategories = isCompact ? 2 : 4;
   const visibleCategories = post.categories.slice(0, maxVisibleCategories);
   const extraCategoriesCount = Math.max(0, post.categories.length - maxVisibleCategories);
@@ -57,6 +64,14 @@ export function PostCard({
       : '';
 
   const primaryIconColor = 'var(--color-01)';
+
+  const handleShare = () => {
+    if (onSharePost) {
+      onSharePost(post);
+      return;
+    }
+    app?.openExternalShare(post);
+  };
 
   const handleForward = () => {
     if (onForwardGroup) {
@@ -72,6 +87,14 @@ export function PostCard({
       return;
     }
     void app?.dmPostAuthor(post);
+  };
+
+  const handleEditPost = () => {
+    if (onEditPost) {
+      onEditPost(post);
+      return;
+    }
+    app?.openEditPost(post);
   };
 
   return (
@@ -158,20 +181,39 @@ export function PostCard({
 
       {shouldShowActions && (
         <view className="post-card-actions" catchtap={() => {}}>
+          {isPostOwner && (
+            <view
+              className="post-card-action-pill post-card-action-pill--edit"
+              bindtap={handleEditPost}
+            >
+              <NavIcon name="edit" size={14} color="#ffffff" />
+              <text className="post-card-action-text post-card-action-text--edit">
+                {editLabel}
+              </text>
+            </view>
+          )}
+
           <view
             className="post-card-action-pill post-card-action-pill--primary"
-            bindtap={handleForward}
+            bindtap={handleShare}
           >
             <NavIcon name="share" size={14} color={primaryIconColor} />
             <text className="post-card-action-text post-card-action-text--primary">
-              {forwardLabel}
+              {shareLabel}
             </text>
           </view>
 
-          <view className="post-card-action-pill" bindtap={handleDmAuthor}>
-            <NavIcon name="chat" size={14} color={primaryIconColor} />
-            <text className="post-card-action-text">{dmLabel}</text>
+          <view className="post-card-action-pill" bindtap={handleForward}>
+            <NavIcon name="send" size={14} color={primaryIconColor} />
+            <text className="post-card-action-text">{forwardLabel}</text>
           </view>
+
+          {!isPostOwner && (
+            <view className="post-card-action-pill" bindtap={handleDmAuthor}>
+              <NavIcon name="chat" size={14} color={primaryIconColor} />
+              <text className="post-card-action-text">{dmLabel}</text>
+            </view>
+          )}
         </view>
       )}
     </view>

@@ -2145,4 +2145,586 @@ describe('CNC Blog Mobile Screens', () => {
       expect(badge?.textContent).toBe('5');
     });
   });
+
+  it('Owner can edit an old post from PostDetailScreen, pre-fills existing HTML/fields, saves via PUT /api/posts/:id, and returns to updated detail', async () => {
+    const OLD_POST_UUID = '550e8400-e29b-41d4-a716-446655440055';
+    let currentPost = {
+      id: OLD_POST_UUID,
+      _id: OLD_POST_UUID,
+      post_id: OLD_POST_UUID,
+      user_id: MOCK_USER_UUID,
+      title: 'Legacy Rust Notes',
+      description: 'Old summary before editing',
+      content: '<h2>Old Heading</h2><p>Original body paragraph.</p>',
+      image: 'https://example.com/legacy-cover.png',
+      categories: ['Rust', 'Legacy'],
+      slug: 'legacy-rust-notes',
+      createdAt: '2025-06-15T10:00:00.000Z',
+      updatedAt: '2025-06-15T10:00:00.000Z',
+      authorProfile: {
+        id: MOCK_USER_UUID,
+        username: 'hieulm',
+        fullName: 'Hiếu Lương Minh',
+        avatarUrl: '',
+      },
+      isOwner: true,
+      canEdit: true,
+    };
+
+    let capturedMethod = '';
+    let capturedUrl = '';
+    let capturedAuthHeader = '';
+    let capturedBody: Record<string, unknown> | null = null;
+    let observedRoute: ScreenRoute = { name: 'post-detail', slugOrTitle: 'legacy-rust-notes' };
+
+    globalThis.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes(`/api/posts/${OLD_POST_UUID}`) && init?.method === 'PUT') {
+        capturedMethod = init.method;
+        capturedUrl = url;
+        capturedAuthHeader = (init.headers as Record<string, string>)?.Authorization ?? '';
+        capturedBody = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        currentPost = {
+          ...currentPost,
+          title: String(capturedBody.title ?? currentPost.title),
+          description: String(capturedBody.description ?? currentPost.description),
+          content: String(capturedBody.content ?? currentPost.content),
+          categories: Array.isArray(capturedBody.categories)
+            ? (capturedBody.categories as string[])
+            : currentPost.categories,
+          updatedAt: '2026-12-13T10:00:00.000Z',
+        };
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ message: 'Post updated successfully', post: currentPost }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/posts/legacy-rust-notes/comments')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              postId: OLD_POST_UUID,
+              postSlug: 'legacy-rust-notes',
+              totalCount: 0,
+              comments: [],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (
+        url.includes('/api/posts/legacy-rust-notes') ||
+        url.includes(`/api/posts/${OLD_POST_UUID}`)
+      ) {
+        return Promise.resolve(new Response(JSON.stringify(currentPost), { status: 200 }));
+      }
+      if (url.includes('/api/posts?')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              posts: [currentPost],
+              totalPosts: 1,
+              totalPage: 1,
+              currentPage: 1,
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/notifications')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ unreadCount: 0, notifications: [] }), { status: 200 }),
+        );
+      }
+      if (url.includes('/api/chat/conversations?')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ totalUnread: 0, conversations: [] }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    }) as unknown as typeof fetch;
+
+    const mockUser: IUserProfile = {
+      id: MOCK_USER_UUID,
+      username: 'hieulm',
+      fullName: 'Hiếu Lương Minh',
+      email: 'hieulm@cnc.dev',
+    };
+
+    function EditFlowHarness() {
+      const { auth, route } = useApp();
+      observedRoute = route;
+      useEffect(() => {
+        if (!auth.isLoggedIn) {
+          auth.setSession('owner-jwt-token', MOCK_USER_UUID, mockUser);
+        }
+      }, [auth]);
+      return (
+        <view>
+          <HeaderBar />
+          {route.name === 'edit-post' ? (
+            <NewPostScreen editingSlugOrId={route.slugOrId} initialPost={route.initialPost} />
+          ) : (
+            <PostDetailScreen
+              slugOrTitle={route.name === 'post-detail' ? route.slugOrTitle : 'legacy-rust-notes'}
+              initialPost={route.name === 'post-detail' ? route.initialPost : undefined}
+            />
+          )}
+        </view>
+      );
+    }
+
+    const { container, getAllByText, getByText, queryByText } = render(
+      <AppProvider
+        initialLocale="en"
+        initialRoute={{ name: 'post-detail', slugOrTitle: 'legacy-rust-notes' }}
+      >
+        <EditFlowHarness />
+      </AppProvider>,
+    );
+
+    // Owner sees Edit Post button and does NOT see DM Author on own post
+    await waitFor(() => {
+      expect(getByText('Legacy Rust Notes')).toBeTruthy();
+      expect(getByText('Edit Post')).toBeTruthy();
+      expect(queryByText('DM Author')).toBeNull();
+    });
+
+    // Tap Edit Post -> navigates to edit-post route with pre-filled values
+    fireEvent.tap(getByText('Edit Post'));
+
+    await waitFor(() => {
+      expect(observedRoute.name).toBe('edit-post');
+      expect(getAllByText('Edit Post').length).toBeGreaterThanOrEqual(1);
+      expect(getByText('/blogs/legacy-rust-notes')).toBeTruthy();
+      expect(getByText('Save Changes')).toBeTruthy();
+      const titleInput = findInputByPlaceholder(container, 'Enter a post title...');
+      expect(titleInput.getAttribute('value')).toBe('Legacy Rust Notes');
+      const bodyInput = findInputByPlaceholder(container, 'Write your article here...');
+      expect(bodyInput.getAttribute('value')).toBe(
+        '<h2>Old Heading</h2><p>Original body paragraph.</p>',
+      );
+    });
+
+    // Update title and HTML body, then tap Save Changes
+    triggerLynxInput(
+      findInputByPlaceholder(container, 'Enter a post title...'),
+      'Legacy Rust Notes (Revised)',
+    );
+    triggerLynxInput(
+      findInputByPlaceholder(container, 'Write your article here...'),
+      '<h2>Updated Heading</h2><p>Freshly revised content.</p>',
+    );
+    fireEvent.tap(getByText('Save Changes'));
+
+    await waitFor(() => {
+      expect(capturedMethod).toBe('PUT');
+      expect(capturedUrl).toContain(`/api/posts/${OLD_POST_UUID}`);
+      expect(capturedAuthHeader).toBe('Bearer owner-jwt-token');
+      expect(capturedBody).toEqual({
+        title: 'Legacy Rust Notes (Revised)',
+        description: 'Old summary before editing',
+        content: '<h2>Updated Heading</h2><p>Freshly revised content.</p>',
+        image: 'https://example.com/legacy-cover.png',
+        categories: ['Rust', 'Legacy'],
+      });
+      expect(observedRoute.name).toBe('post-detail');
+      expect(getByText('Legacy Rust Notes (Revised)')).toBeTruthy();
+      expect(getByText('Freshly revised content.')).toBeTruthy();
+    });
+  });
+
+  it('ProfileScreen loads My Posts via GET /api/me/posts and lets the author open Edit on an old post', async () => {
+    const OLD_POST_UUID = '550e8400-e29b-41d4-a716-446655440066';
+    let observedRoute: ScreenRoute = { name: 'profile' };
+
+    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/me/posts')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              posts: [
+                {
+                  id: OLD_POST_UUID,
+                  _id: OLD_POST_UUID,
+                  user_id: MOCK_USER_UUID,
+                  title: 'My 2024 Old Post',
+                  description: 'Old archive post',
+                  content: '<p>Old content</p>',
+                  image: 'https://example.com/old.png',
+                  categories: ['Backend'],
+                  slug: 'my-2024-old-post',
+                  createdAt: '2024-08-01T10:00:00.000Z',
+                  isOwner: true,
+                  canEdit: true,
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/notifications')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ unreadCount: 0, notifications: [] }), { status: 200 }),
+        );
+      }
+      if (url.includes('/api/chat/conversations?')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ totalUnread: 0, conversations: [] }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    }) as unknown as typeof fetch;
+
+    const mockUser: IUserProfile = {
+      id: MOCK_USER_UUID,
+      username: 'hieulm',
+      fullName: 'Hiếu Lương Minh',
+      email: 'hieulm@cnc.dev',
+    };
+
+    function ProfilePostsHarness() {
+      const { auth, route } = useApp();
+      observedRoute = route;
+      useEffect(() => {
+        if (!auth.isLoggedIn) {
+          auth.setSession('profile-jwt-token', MOCK_USER_UUID, mockUser);
+        }
+      }, [auth]);
+      return <ProfileScreen />;
+    }
+
+    const { getByText } = render(
+      <AppProvider initialLocale="en" initialRoute={{ name: 'profile' }}>
+        <ProfilePostsHarness />
+      </AppProvider>,
+    );
+
+    await waitFor(() => {
+      expect(getByText('My Posts')).toBeTruthy();
+      expect(getByText('My 2024 Old Post')).toBeTruthy();
+      expect(getByText('Edit')).toBeTruthy();
+    });
+
+    fireEvent.tap(getByText('Edit'), { eventType: 'catchEvent' });
+
+    await waitFor(() => {
+      expect(observedRoute.name).toBe('edit-post');
+      if (observedRoute.name === 'edit-post') {
+        expect(observedRoute.slugOrId).toBe(OLD_POST_UUID);
+      }
+    });
+  });
+
+  it('Non-owner does not see Edit Post on PostDetailScreen and sees unauthorized gate if opening edit-post directly', async () => {
+    const OTHER_AUTHOR_UUID = '550e8400-e29b-41d4-a716-446655440888';
+    const OTHER_POST_UUID = '550e8400-e29b-41d4-a716-446655440077';
+
+    const otherPost = {
+      id: OTHER_POST_UUID,
+      _id: OTHER_POST_UUID,
+      user_id: OTHER_AUTHOR_UUID,
+      title: 'Another Engineer Post',
+      description: 'Authored by someone else',
+      content: '<p>Read only</p>',
+      image: 'https://example.com/other.png',
+      categories: ['Rust'],
+      slug: 'another-engineer-post',
+      createdAt: '2026-01-01T10:00:00.000Z',
+      authorProfile: {
+        id: OTHER_AUTHOR_UUID,
+        username: 'khoinguyen',
+        fullName: 'Khoi Nguyen',
+        avatarUrl: '',
+      },
+      isOwner: false,
+      canEdit: false,
+    };
+
+    globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/api/posts/another-engineer-post/comments')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              postId: OTHER_POST_UUID,
+              postSlug: 'another-engineer-post',
+              totalCount: 0,
+              comments: [],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/posts/another-engineer-post') || url.includes(`/api/posts/${OTHER_POST_UUID}`)) {
+        return Promise.resolve(new Response(JSON.stringify(otherPost), { status: 200 }));
+      }
+      if (url.includes('/api/posts?')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ posts: [otherPost], totalPosts: 1, totalPage: 1, currentPage: 1 }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/notifications')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ unreadCount: 0, notifications: [] }), { status: 200 }),
+        );
+      }
+      if (url.includes('/api/chat/conversations?')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ totalUnread: 0, conversations: [] }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    }) as unknown as typeof fetch;
+
+    const mockUser: IUserProfile = {
+      id: MOCK_USER_UUID,
+      username: 'hieulm',
+      fullName: 'Hiếu Lương Minh',
+      email: 'hieulm@cnc.dev',
+    };
+
+    function NonOwnerDetailHarness() {
+      const { auth } = useApp();
+      useEffect(() => {
+        if (!auth.isLoggedIn) {
+          auth.setSession('viewer-jwt-token', MOCK_USER_UUID, mockUser);
+        }
+      }, [auth]);
+      return <PostDetailScreen slugOrTitle="another-engineer-post" />;
+    }
+
+    const detailView = render(
+      <AppProvider
+        initialLocale="en"
+        initialRoute={{ name: 'post-detail', slugOrTitle: 'another-engineer-post' }}
+      >
+        <NonOwnerDetailHarness />
+      </AppProvider>,
+    );
+
+    await waitFor(() => {
+      expect(detailView.getByText('Another Engineer Post')).toBeTruthy();
+      expect(detailView.queryByText('Edit Post')).toBeNull();
+      expect(detailView.getByText('DM Author')).toBeTruthy();
+    });
+    detailView.unmount();
+
+    function UnauthorizedEditHarness() {
+      const { auth } = useApp();
+      useEffect(() => {
+        if (!auth.isLoggedIn) {
+          auth.setSession('viewer-jwt-token', MOCK_USER_UUID, mockUser);
+        }
+      }, [auth]);
+      return <NewPostScreen editingSlugOrId={OTHER_POST_UUID} />;
+    }
+
+    const editGateView = render(
+      <AppProvider
+        initialLocale="en"
+        initialRoute={{ name: 'edit-post', slugOrId: OTHER_POST_UUID }}
+      >
+        <UnauthorizedEditHarness />
+      </AppProvider>,
+    );
+
+    await waitFor(() => {
+      expect(editGateView.getByText('Cannot edit this post')).toBeTruthy();
+      expect(editGateView.queryByText('Save Changes')).toBeNull();
+    });
+  });
+
+  it('Edit mode preserves legacy filename covers, long base64 data-URI covers, and supports explicitly clearing cover image with image: ""', async () => {
+    const LEGACY_POST_UUID = '550e8400-e29b-41d4-a716-446655440088';
+    const DATA_URI_POST_UUID = '550e8400-e29b-41d4-a716-446655440089';
+    const longBase64Cover = `data:image/png;base64,${'A'.repeat(2600)}`;
+    const capturedPuts: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+    const legacyPost = {
+      id: LEGACY_POST_UUID,
+      _id: LEGACY_POST_UUID,
+      user_id: MOCK_USER_UUID,
+      title: 'Old Legacy Cover Post',
+      description: 'Has legacy filename cover',
+      content: '<p>Legacy body</p>',
+      image: 'legacy-cover.jpg',
+      categories: ['Legacy'],
+      slug: 'old-legacy-cover-post',
+      createdAt: '2024-03-01T10:00:00.000Z',
+      isOwner: true,
+      canEdit: true,
+    };
+
+    const dataUriPost = {
+      id: DATA_URI_POST_UUID,
+      _id: DATA_URI_POST_UUID,
+      user_id: MOCK_USER_UUID,
+      title: 'Base64 Cover Post',
+      description: 'Has inline base64 raster cover',
+      content: '<p>Data URI body</p>',
+      image: longBase64Cover,
+      categories: ['Web'],
+      slug: 'base64-cover-post',
+      createdAt: '2024-04-01T10:00:00.000Z',
+      isOwner: true,
+      canEdit: true,
+    };
+
+    globalThis.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT' && url.includes('/api/posts/')) {
+        const body = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+        capturedPuts.push({ url, body });
+        const basePost = url.includes(DATA_URI_POST_UUID) ? dataUriPost : legacyPost;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              message: 'Post updated successfully',
+              post: {
+                ...basePost,
+                title: String(body.title ?? basePost.title),
+                description: String(body.description ?? basePost.description),
+                content: String(body.content ?? basePost.content),
+                image: typeof body.image === 'string' ? body.image : basePost.image,
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes(`/api/posts/${LEGACY_POST_UUID}`)) {
+        return Promise.resolve(new Response(JSON.stringify(legacyPost), { status: 200 }));
+      }
+      if (url.includes(`/api/posts/${DATA_URI_POST_UUID}`)) {
+        return Promise.resolve(new Response(JSON.stringify(dataUriPost), { status: 200 }));
+      }
+      if (url.includes('/api/notifications')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ unreadCount: 0, notifications: [] }), { status: 200 }),
+        );
+      }
+      if (url.includes('/api/chat/conversations?')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ totalUnread: 0, conversations: [] }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    }) as unknown as typeof fetch;
+
+    const mockUser: IUserProfile = {
+      id: MOCK_USER_UUID,
+      username: 'hieulm',
+      fullName: 'Hiếu Lương Minh',
+      email: 'hieulm@cnc.dev',
+    };
+
+    // 1. Legacy filename cover (`legacy-cover.jpg`) preserved when editing title
+    function LegacyEditHarness() {
+      const { auth } = useApp();
+      useEffect(() => {
+        if (!auth.isLoggedIn) {
+          auth.setSession('owner-jwt-token', MOCK_USER_UUID, mockUser);
+        }
+      }, [auth]);
+      return <NewPostScreen editingSlugOrId={LEGACY_POST_UUID} />;
+    }
+
+    const legacyView = render(
+      <AppProvider
+        initialLocale="en"
+        initialRoute={{ name: 'edit-post', slugOrId: LEGACY_POST_UUID }}
+      >
+        <LegacyEditHarness />
+      </AppProvider>,
+    );
+
+    await waitFor(() => {
+      const coverInput = findInputByPlaceholder(legacyView.container, 'https://images.unsplash.com/...');
+      expect(coverInput.getAttribute('value')).toBe('legacy-cover.jpg');
+    });
+
+    triggerLynxInput(
+      findInputByPlaceholder(legacyView.container, 'Enter a post title...'),
+      'Old Legacy Cover Post (Fixed Typo)',
+    );
+    fireEvent.tap(legacyView.getByText('Save Changes'));
+
+    await waitFor(() => {
+      expect(capturedPuts).toHaveLength(1);
+      expect(capturedPuts[0].body.title).toBe('Old Legacy Cover Post (Fixed Typo)');
+      expect(capturedPuts[0].body.image).toBe('legacy-cover.jpg');
+    });
+    legacyView.unmount();
+
+    // 2. Explicitly clearing cover image sends `image: ""`
+    const clearCoverView = render(
+      <AppProvider
+        initialLocale="en"
+        initialRoute={{ name: 'edit-post', slugOrId: LEGACY_POST_UUID }}
+      >
+        <LegacyEditHarness />
+      </AppProvider>,
+    );
+
+    await waitFor(() => {
+      const coverInput = findInputByPlaceholder(
+        clearCoverView.container,
+        'https://images.unsplash.com/...',
+      );
+      expect(coverInput.getAttribute('value')).toBe('legacy-cover.jpg');
+    });
+
+    triggerLynxInput(
+      findInputByPlaceholder(clearCoverView.container, 'https://images.unsplash.com/...'),
+      '',
+    );
+    fireEvent.tap(clearCoverView.getByText('Save Changes'));
+
+    await waitFor(() => {
+      expect(capturedPuts).toHaveLength(2);
+      expect(capturedPuts[1].body.image).toBe('');
+    });
+    clearCoverView.unmount();
+
+    // 3. Long (>2000 char) base64 raster data-URI cover preserved without truncation
+    function DataUriEditHarness() {
+      const { auth } = useApp();
+      useEffect(() => {
+        if (!auth.isLoggedIn) {
+          auth.setSession('owner-jwt-token', MOCK_USER_UUID, mockUser);
+        }
+      }, [auth]);
+      return <NewPostScreen editingSlugOrId={DATA_URI_POST_UUID} />;
+    }
+
+    const dataUriView = render(
+      <AppProvider
+        initialLocale="en"
+        initialRoute={{ name: 'edit-post', slugOrId: DATA_URI_POST_UUID }}
+      >
+        <DataUriEditHarness />
+      </AppProvider>,
+    );
+
+    await waitFor(() => {
+      const coverInput = findInputByPlaceholder(
+        dataUriView.container,
+        'https://images.unsplash.com/...',
+      );
+      expect(coverInput.getAttribute('value')).toBe(longBase64Cover);
+      expect(Number(coverInput.getAttribute('maxlength'))).toBeGreaterThanOrEqual(100000);
+    });
+
+    fireEvent.tap(dataUriView.getByText('Save Changes'));
+
+    await waitFor(() => {
+      expect(capturedPuts).toHaveLength(3);
+      expect(capturedPuts[2].body.image).toBe(longBase64Cover);
+    });
+    dataUriView.unmount();
+  });
 });

@@ -27,6 +27,7 @@ import type {
   ILoginResponse,
   ILogoutResponse,
   IMyCvResponse,
+  IMyPostsResponse,
   INotificationItem,
   INotificationListResponse,
   INotificationReadResponse,
@@ -41,6 +42,8 @@ import type {
   ISendChatMessagePayload,
   ISendChatMessageResponse,
   ISharedPostPreview,
+  IUpdatePostPayload,
+  IUpdatePostResponse,
   IUploadImageResponse,
   IUserProfile,
   NotificationStreamPayload,
@@ -61,6 +64,7 @@ export const API_ENDPOINTS = {
   LOGIN: '/api/users/login',
   PROFILE: '/api/users/profile',
   ME_CV: '/api/me/cv',
+  ME_POSTS: '/api/me/posts',
   PUBLIC_CV: '/api/cv',
   INTERVIEWS: '/api/interviews',
   UPLOAD_IMAGE: '/api/upload/images',
@@ -323,6 +327,21 @@ export function clearOnUnauthorized(handler: () => void): void {
   }
 }
 
+function isDangerousMediaScheme(cleaned: string): boolean {
+  if (cleaned.startsWith('//') || cleaned.startsWith('/\\') || cleaned.startsWith('\\')) {
+    return true;
+  }
+  const lowerCompact = cleaned.replace(/\s+/g, '').toLowerCase();
+  return (
+    lowerCompact.startsWith('javascript:') ||
+    lowerCompact.startsWith('vbscript:') ||
+    lowerCompact.startsWith('file:') ||
+    lowerCompact.startsWith('blob:') ||
+    lowerCompact.startsWith('data:text/html') ||
+    lowerCompact.startsWith('data:image/svg+xml')
+  );
+}
+
 export function resolveMediaUrl(raw?: string | null): string {
   if (typeof raw !== 'string') {
     return '';
@@ -332,21 +351,8 @@ export function resolveMediaUrl(raw?: string | null): string {
     return '';
   }
 
-  // Reject protocol-relative and backslash-prefixed paths
-  if (cleaned.startsWith('//') || cleaned.startsWith('/\\') || cleaned.startsWith('\\')) {
-    return '';
-  }
-
-  // Explicitly reject dangerous schemes (even with embedded spaces/casing)
-  const lowerCompact = cleaned.replace(/\s+/g, '').toLowerCase();
-  if (
-    lowerCompact.startsWith('javascript:') ||
-    lowerCompact.startsWith('vbscript:') ||
-    lowerCompact.startsWith('file:') ||
-    lowerCompact.startsWith('blob:') ||
-    lowerCompact.startsWith('data:text/html') ||
-    lowerCompact.startsWith('data:image/svg+xml')
-  ) {
+  // Reject protocol-relative, backslash-prefixed, and dangerous schemes
+  if (isDangerousMediaScheme(cleaned)) {
     return '';
   }
 
@@ -419,13 +425,23 @@ export function normalizePost(raw: RawPostItem): IPostItem {
         }
       : undefined;
 
+  const rawUserId = raw.user_id ?? raw.author_id ?? raw.authorId;
+  const resolvedImage = resolveMediaUrl(raw.image);
+  const cleanedRawImage =
+    typeof raw.image === 'string' ? raw.image.replace(CONTROL_CHAR_REGEX, '').trim() : '';
+  const legacyRawImage =
+    !resolvedImage && cleanedRawImage.length > 0 && !isDangerousMediaScheme(cleanedRawImage)
+      ? cleanedRawImage
+      : undefined;
+
   return {
     id: resolvedId || fallbackOid,
     _id: String(fallbackOid),
     title: typeof raw.title === 'string' ? raw.title : '',
     description: typeof raw.description === 'string' ? raw.description : '',
     content: typeof raw.content === 'string' ? raw.content : '',
-    image: resolveMediaUrl(raw.image),
+    image: resolvedImage,
+    ...(legacyRawImage ? { rawImage: legacyRawImage } : {}),
     categories: Array.isArray(raw.categories)
       ? raw.categories.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
       : [],
@@ -433,12 +449,40 @@ export function normalizePost(raw: RawPostItem): IPostItem {
     createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : undefined,
     user_id:
-      typeof raw.user_id === 'string' && raw.user_id.trim().length > 0
-        ? raw.user_id.trim()
+      typeof rawUserId === 'string' && rawUserId.trim().length > 0
+        ? rawUserId.trim()
         : undefined,
     author: typeof raw.author === 'string' ? raw.author : undefined,
     ...(authorProfile ? { authorProfile } : {}),
+    ...(typeof raw.isOwner === 'boolean' ? { isOwner: raw.isOwner } : {}),
+    ...(typeof raw.canEdit === 'boolean' ? { canEdit: raw.canEdit } : {}),
   };
+}
+
+export function canEditPost(
+  post: Pick<IPostItem, 'user_id' | 'authorProfile' | 'isOwner' | 'canEdit'> | null | undefined,
+  viewer:
+    | {
+        isLoggedIn: boolean;
+        userId?: string | null;
+        user?: Pick<IUserProfile, 'id'> | null;
+      }
+    | null
+    | undefined,
+): boolean {
+  if (!post || !viewer?.isLoggedIn) {
+    return false;
+  }
+  const viewerId = (viewer.user?.id || viewer.userId || '').trim().toLowerCase();
+  const postOwnerId = (post.user_id || post.authorProfile?.id || '').trim().toLowerCase();
+
+  if (viewerId && postOwnerId) {
+    return viewerId === postOwnerId;
+  }
+  if (post.canEdit === true || post.isOwner === true) {
+    return true;
+  }
+  return false;
 }
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
@@ -607,9 +651,11 @@ interface RawPostListResponse {
   currentPage?: number;
 }
 
-export async function getPosts(pageNumber = 1, pageSize = 6): Promise<IPostList> {
+export async function getPosts(pageNumber = 1, pageSize = 6, token?: string): Promise<IPostList> {
   const query = `?pageNumber=${encodeURIComponent(String(pageNumber))}&pageSize=${encodeURIComponent(String(pageSize))}`;
-  const raw = await apiRequest<RawPostListResponse>(`${API_ENDPOINTS.POSTS}${query}`);
+  const raw = await apiRequest<RawPostListResponse>(`${API_ENDPOINTS.POSTS}${query}`, {
+    ...(token !== undefined ? { token } : {}),
+  });
   const posts = Array.isArray(raw?.posts) ? raw.posts.map(normalizePost) : [];
   const totalPosts = typeof raw?.totalPosts === 'number' ? raw.totalPosts : posts.length;
   const totalPage =
@@ -627,9 +673,21 @@ export async function getPosts(pageNumber = 1, pageSize = 6): Promise<IPostList>
   };
 }
 
-export async function getPostDetail(slugOrTitle: string): Promise<IPostItem> {
+export async function getMyPosts(token?: string): Promise<IMyPostsResponse> {
+  const raw = await apiRequest<RawPostListResponse>(API_ENDPOINTS.ME_POSTS, {
+    method: 'GET',
+    token,
+  });
+  const posts = Array.isArray(raw?.posts) ? raw.posts.map(normalizePost) : [];
+  return { posts };
+}
+
+export async function getPostDetail(slugOrTitle: string, token?: string): Promise<IPostItem> {
   const raw = await apiRequest<RawPostItem>(
     `${API_ENDPOINTS.POSTS}/${encodeURIComponent(slugOrTitle)}`,
+    {
+      ...(token !== undefined ? { token } : {}),
+    },
   );
   return normalizePost(raw);
 }
@@ -650,6 +708,25 @@ export async function createPost(
   });
   return {
     message: raw?.message ?? 'Post created successfully',
+    post: normalizePost(raw?.post ?? {}),
+  };
+}
+
+export async function updatePost(
+  idOrSlug: string,
+  payload: IUpdatePostPayload,
+  token?: string,
+): Promise<IUpdatePostResponse> {
+  const raw = await apiRequest<RawCreatePostResponse>(
+    `${API_ENDPOINTS.POSTS}/${encodeURIComponent(idOrSlug)}`,
+    {
+      method: 'PUT',
+      body: payload,
+      token,
+    },
+  );
+  return {
+    message: raw?.message ?? 'Post updated successfully',
     post: normalizePost(raw?.post ?? {}),
   };
 }

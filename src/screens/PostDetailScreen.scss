@@ -125,6 +125,13 @@
   box-shadow: var(--tonal-specular-inset);
 }
 
+.post-detail-share-btn--edit {
+  border: none;
+  background-color: var(--prominent-fill);
+  background-image: var(--prominent-sheen);
+  box-shadow: var(--prominent-shadow);
+}
+
 .post-detail-share-btn--disabled {
   opacity: 0.6;
 }
@@ -139,6 +146,10 @@
 
 .post-detail-share-text--primary {
   color: var(--color-01);
+}
+
+.post-detail-share-text--edit {
+  color: #ffffff;
 }
 
 .post-detail-share-handle {

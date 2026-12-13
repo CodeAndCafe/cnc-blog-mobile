@@ -32,10 +32,13 @@ export interface ChatScreenProps {
 type ConversationFilter = 'all' | 'groups' | 'unread';
 
 export const MAX_GROUP_MEMBERS = 50;
+export const CHAT_BOTTOM_THRESHOLD_PX = 72;
 const USER_PICKER_DEBOUNCE_MS = 200;
 const SHEET_SWIPE_DISMISS_THRESHOLD_PX = 72;
 const MEMBER_FEEDBACK_DURATION_MS = 4000;
 const MESSAGE_BURST_WINDOW_MS = 5 * 60 * 1000;
+const SHRINK_GUARD_WINDOW_MS = 450;
+const KEYBOARD_REPIN_DELAYS_MS = [120, 280] as const;
 const PUBLIC_WEB_ORIGIN = 'https://codeandcafe.com';
 
 function parseMessageTimestampMs(iso: string | undefined): number | null {
@@ -67,14 +70,172 @@ function areMessagesInSameBurst(
   return Math.abs(tA - tB) <= MESSAGE_BURST_WINDOW_MS;
 }
 
+interface SelectorQueryInvokeArgs {
+  method: string;
+  params?: Record<string, unknown>;
+  success?: (res: unknown) => void;
+  fail?: (err: unknown) => void;
+}
+
 interface SelectorQueryRuntimeLike {
   createSelectorQuery?: () => {
     select: (selector: string) => {
-      invoke: (args: { method: string; params: Record<string, unknown> }) => {
+      invoke: (args: SelectorQueryInvokeArgs) => {
         exec: () => void;
       };
     };
   };
+}
+
+interface GlobalEventEmitterLike {
+  addListener?: (eventName: string, listener: (...args: unknown[]) => void) => void;
+  removeListener?: (eventName: string, listener: (...args: unknown[]) => void) => void;
+}
+
+interface ScrollContainerElementLike {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  addEventListener?: (type: string, listener: EventListener) => void;
+  removeEventListener?: (type: string, listener: EventListener) => void;
+}
+
+interface ScrollMetricsLike {
+  scrollTop?: number;
+  scrollHeight?: number;
+  clientHeight?: number;
+}
+
+interface ChatScrollEventLike {
+  detail?: {
+    scrollTop?: number;
+    scrollHeight?: number;
+    clientHeight?: number;
+    height?: number;
+    deltaY?: number;
+  };
+  target?: unknown;
+  currentTarget?: unknown;
+}
+
+interface ImeInsetsPayload {
+  imeBottom: number;
+  imeVisible: boolean;
+  viewportHeight?: number;
+  previousViewportHeight?: number;
+  shrunk?: boolean;
+}
+
+interface ChatViewportWindowLike {
+  innerHeight?: number;
+  __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
+  addEventListener?: (event: string, listener: () => void) => void;
+  removeEventListener?: (event: string, listener: () => void) => void;
+  visualViewport?: {
+    height?: number;
+    addEventListener?: (event: string, listener: () => void) => void;
+    removeEventListener?: (event: string, listener: () => void) => void;
+  };
+}
+
+function getChatGlobalEventEmitter(): GlobalEventEmitterLike | null {
+  try {
+    const lynxRuntime = getLynxRuntime();
+    if (!lynxRuntime) {
+      return null;
+    }
+    if (typeof lynxRuntime.getJSModule === 'function') {
+      const emitter = lynxRuntime.getJSModule('GlobalEventEmitter') as
+        | GlobalEventEmitterLike
+        | undefined;
+      if (emitter && typeof emitter.addListener === 'function') {
+        return emitter;
+      }
+    }
+    const directEmitter = lynxRuntime.GlobalEventEmitter as GlobalEventEmitterLike | undefined;
+    if (directEmitter && typeof directEmitter.addListener === 'function') {
+      return directEmitter;
+    }
+  } catch {
+    // Ignore when GlobalEventEmitter is unavailable
+  }
+  return null;
+}
+
+function extractImeInsetsPayload(raw: unknown): ImeInsetsPayload | null {
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  if (!first || typeof first !== 'object') {
+    return null;
+  }
+  const rec = first as Record<string, unknown>;
+  const rawBottom = rec.imeBottom ?? rec.imeBottomDp ?? rec.bottom ?? 0;
+  const imeBottom =
+    typeof rawBottom === 'number' && Number.isFinite(rawBottom) && rawBottom >= 0 ? rawBottom : 0;
+  const imeVisible = Boolean(rec.imeVisible ?? rec.visible) || imeBottom > 0;
+  const viewportHeight =
+    typeof rec.viewportHeight === 'number' &&
+    Number.isFinite(rec.viewportHeight) &&
+    rec.viewportHeight > 0
+      ? rec.viewportHeight
+      : undefined;
+  const previousViewportHeight =
+    typeof rec.previousViewportHeight === 'number' &&
+    Number.isFinite(rec.previousViewportHeight) &&
+    rec.previousViewportHeight > 0
+      ? rec.previousViewportHeight
+      : undefined;
+  const shrunk = typeof rec.shrunk === 'boolean' ? rec.shrunk : undefined;
+  return {
+    imeBottom,
+    imeVisible,
+    viewportHeight,
+    previousViewportHeight,
+    shrunk,
+  };
+}
+
+function isScrollableElementLike(node: unknown): node is ScrollContainerElementLike {
+  return (
+    Boolean(node) &&
+    typeof node === 'object' &&
+    typeof (node as ScrollContainerElementLike).scrollHeight === 'number' &&
+    typeof (node as ScrollContainerElementLike).scrollTop === 'number'
+  );
+}
+
+function findChatScrollElement(): ScrollContainerElementLike | null {
+  try {
+    if (typeof document === 'undefined') {
+      return null;
+    }
+    if (typeof document.getElementById === 'function') {
+      const byId = document.getElementById('chat-messages-scroll');
+      if (isScrollableElementLike(byId)) {
+        return byId;
+      }
+    }
+    if (typeof document.querySelector === 'function') {
+      const bySelector = document.querySelector('#chat-messages-scroll, .chat-messages-scroll');
+      if (isScrollableElementLike(bySelector)) {
+        return bySelector;
+      }
+    }
+    if (typeof document.querySelectorAll === 'function') {
+      const lynxViews = document.querySelectorAll('lynx-view');
+      for (let i = 0; i < lynxViews.length; i += 1) {
+        const sr = (lynxViews[i] as HTMLElement & { shadowRoot?: ShadowRoot | null }).shadowRoot;
+        if (sr && typeof sr.querySelector === 'function') {
+          const inner = sr.querySelector('#chat-messages-scroll, .chat-messages-scroll');
+          if (isScrollableElementLike(inner)) {
+            return inner;
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore when DOM is unavailable (e.g. Lynx Web Worker background thread)
+  }
+  return null;
 }
 
 interface TouchPointLike {
@@ -156,7 +317,8 @@ function resolveConversationDisplay(
   };
 }
 
-function scrollMessagesToBottomImmediate(): void {
+function scrollMessagesToBottomImmediate(smooth = false, minScrollHeight = 0): void {
+  const targetOffset = Math.max(999999, Math.ceil(minScrollHeight) + 10000);
   try {
     const lynxRuntime = getLynxRuntime() as SelectorQueryRuntimeLike | undefined;
     if (typeof lynxRuntime?.createSelectorQuery === 'function') {
@@ -165,7 +327,7 @@ function scrollMessagesToBottomImmediate(): void {
         .select('#chat-messages-scroll')
         .invoke({
           method: 'scrollTo',
-          params: { offset: 999999, smooth: true },
+          params: { offset: targetOffset, smooth },
         })
         .exec();
     }
@@ -173,13 +335,13 @@ function scrollMessagesToBottomImmediate(): void {
     // Ignore when SelectorQuery is unavailable
   }
   try {
-    if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
-      const el = document.getElementById('chat-messages-scroll') as
-        | (HTMLElement & { scrollTop: number; scrollHeight: number })
-        | null;
-      if (el && typeof el.scrollHeight === 'number') {
-        el.scrollTop = el.scrollHeight;
-      }
+    const el = findChatScrollElement();
+    if (el && typeof el.scrollHeight === 'number') {
+      const clientHeight =
+        typeof el.clientHeight === 'number' && el.clientHeight > 0 ? el.clientHeight : 0;
+      const maxTop =
+        clientHeight > 0 ? Math.max(0, el.scrollHeight - clientHeight) : el.scrollHeight;
+      el.scrollTop = maxTop;
     }
   } catch {
     // Ignore when DOM scrollTop is unavailable
@@ -250,30 +412,361 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
   const lastMarkedReadKeyRef = useRef<string>('');
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const repinRafRef = useRef<number | null>(null);
+  const repinTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const scrollMessagesToBottom = useCallback(() => {
+  // Track whether user is pinned at the latest message without falling into the
+  // viewport-shrink race condition when Android IME shrinks clientHeight.
+  const isAtBottomRef = useRef<boolean>(true);
+  const lastClientHeightRef = useRef<number>(0);
+  const preShrinkClientHeightRef = useRef<number>(0);
+  const lastScrollHeightRef = useRef<number>(0);
+  const lastScrollTopRef = useRef<number>(0);
+  const shrinkGuardUntilRef = useRef<number>(0);
+  const lastScrolledConversationIdRef = useRef<string | null>(null);
+  const lastRenderedMessageIdRef = useRef<string | null>(null);
+
+  const clearScheduledRepins = useCallback(() => {
     if (scrollTimerRef.current !== null) {
       clearTimeout(scrollTimerRef.current);
-    }
-    scrollTimerRef.current = setTimeout(() => {
       scrollTimerRef.current = null;
-      scrollMessagesToBottomImmediate();
-    }, 60);
+    }
+    if (repinRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(repinRafRef.current);
+      repinRafRef.current = null;
+    }
+    for (const timer of repinTimersRef.current) {
+      clearTimeout(timer);
+    }
+    repinTimersRef.current = [];
   }, []);
 
-  useEffect(() => {
-    return () => {
+  const performImmediatePinToBottom = useCallback((smooth = false) => {
+    scrollMessagesToBottomImmediate(smooth, lastScrollHeightRef.current);
+    const el = findChatScrollElement();
+    if (el && typeof el.scrollHeight === 'number') {
+      if (el.scrollHeight > 0) {
+        lastScrollHeightRef.current = el.scrollHeight;
+      }
+      if (typeof el.clientHeight === 'number' && el.clientHeight > 0) {
+        lastClientHeightRef.current = el.clientHeight;
+      }
+      lastScrollTopRef.current = Math.max(0, el.scrollTop);
+    } else if (lastScrollHeightRef.current > 0 && lastClientHeightRef.current > 0) {
+      lastScrollTopRef.current = Math.max(
+        0,
+        lastScrollHeightRef.current - lastClientHeightRef.current,
+      );
+    }
+  }, []);
+
+  const scheduleKeyboardPinToBottom = useCallback(() => {
+    if (!isAtBottomRef.current) {
+      return;
+    }
+    clearScheduledRepins();
+    shrinkGuardUntilRef.current = Math.max(
+      shrinkGuardUntilRef.current,
+      Date.now() + SHRINK_GUARD_WINDOW_MS,
+    );
+
+    performImmediatePinToBottom(false);
+
+    if (typeof requestAnimationFrame === 'function') {
+      repinRafRef.current = requestAnimationFrame(() => {
+        repinRafRef.current = null;
+        if (isAtBottomRef.current) {
+          performImmediatePinToBottom(false);
+        }
+      });
+    }
+
+    for (const delay of KEYBOARD_REPIN_DELAYS_MS) {
+      const timer = setTimeout(() => {
+        repinTimersRef.current = repinTimersRef.current.filter((t) => t !== timer);
+        if (isAtBottomRef.current) {
+          performImmediatePinToBottom(false);
+        }
+      }, delay);
+      repinTimersRef.current.push(timer);
+    }
+  }, [clearScheduledRepins, performImmediatePinToBottom]);
+
+  const scrollMessagesToBottom = useCallback(
+    (options?: { force?: boolean; immediate?: boolean; smooth?: boolean }) => {
+      const force = options?.force ?? false;
+      const immediate = options?.immediate ?? false;
+      const smooth = options?.smooth ?? false;
+      if (force) {
+        isAtBottomRef.current = true;
+      }
+      if (!isAtBottomRef.current) {
+        return;
+      }
       if (scrollTimerRef.current !== null) {
         clearTimeout(scrollTimerRef.current);
         scrollTimerRef.current = null;
       }
+      if (immediate) {
+        performImmediatePinToBottom(smooth);
+        return;
+      }
+      scrollTimerRef.current = setTimeout(() => {
+        scrollTimerRef.current = null;
+        if (isAtBottomRef.current) {
+          performImmediatePinToBottom(smooth);
+        }
+      }, 60);
+    },
+    [performImmediatePinToBottom],
+  );
+
+  const measureScrollContainerHeight = useCallback(() => {
+    const domEl = findChatScrollElement();
+    if (domEl && typeof domEl.clientHeight === 'number' && domEl.clientHeight > 0) {
+      if (lastClientHeightRef.current <= 0) {
+        lastClientHeightRef.current = domEl.clientHeight;
+      }
+      if (typeof domEl.scrollHeight === 'number' && domEl.scrollHeight > 0) {
+        lastScrollHeightRef.current = domEl.scrollHeight;
+      }
+      if (typeof domEl.scrollTop === 'number' && domEl.scrollTop >= 0) {
+        lastScrollTopRef.current = domEl.scrollTop;
+      }
+      return;
+    }
+    try {
+      const lynxRuntime = getLynxRuntime() as SelectorQueryRuntimeLike | undefined;
+      if (typeof lynxRuntime?.createSelectorQuery === 'function') {
+        lynxRuntime
+          .createSelectorQuery()
+          .select('#chat-messages-scroll')
+          .invoke({
+            method: 'boundingClientRect',
+            params: {},
+            success: (res: unknown) => {
+              const rect = res as { height?: unknown } | null | undefined;
+              if (
+                typeof rect?.height === 'number' &&
+                Number.isFinite(rect.height) &&
+                rect.height > 0 &&
+                lastClientHeightRef.current <= 0
+              ) {
+                lastClientHeightRef.current = rect.height;
+              }
+            },
+          })
+          .exec();
+      }
+    } catch {
+      // Ignore when SelectorQuery is unavailable
+    }
+  }, []);
+
+  const handleViewportHeightChange = useCallback(
+    (nextHeight: number) => {
+      if (!Number.isFinite(nextHeight) || nextHeight <= 0) {
+        return;
+      }
+      const prevHeight = lastClientHeightRef.current;
+      if (prevHeight <= 0) {
+        lastClientHeightRef.current = nextHeight;
+        return;
+      }
+      if (nextHeight < prevHeight - 1) {
+        preShrinkClientHeightRef.current = Math.max(preShrinkClientHeightRef.current, prevHeight);
+        lastClientHeightRef.current = nextHeight;
+        shrinkGuardUntilRef.current = Date.now() + SHRINK_GUARD_WINDOW_MS;
+        if (isAtBottomRef.current) {
+          scheduleKeyboardPinToBottom();
+        }
+        return;
+      }
+      if (nextHeight > prevHeight + 1) {
+        lastClientHeightRef.current = nextHeight;
+        preShrinkClientHeightRef.current = 0;
+        shrinkGuardUntilRef.current = 0;
+        const domEl = findChatScrollElement();
+        const scrollHeight =
+          domEl && typeof domEl.scrollHeight === 'number' && domEl.scrollHeight > 0
+            ? domEl.scrollHeight
+            : lastScrollHeightRef.current;
+        const scrollTop =
+          domEl && typeof domEl.scrollTop === 'number' && Number.isFinite(domEl.scrollTop)
+            ? Math.max(0, domEl.scrollTop)
+            : lastScrollTopRef.current;
+        if (scrollHeight > 0 && scrollHeight - scrollTop - nextHeight <= CHAT_BOTTOM_THRESHOLD_PX) {
+          isAtBottomRef.current = true;
+        }
+      }
+    },
+    [scheduleKeyboardPinToBottom],
+  );
+
+  const handleThreadLayoutChange = useCallback(
+    (event: { detail?: { height?: number } }) => {
+      const nextHeight = event?.detail?.height;
+      if (typeof nextHeight === 'number' && Number.isFinite(nextHeight) && nextHeight > 0) {
+        handleViewportHeightChange(nextHeight);
+      }
+    },
+    [handleViewportHeightChange],
+  );
+
+  const handleMessagesScroll = useCallback(
+    (event?: ChatScrollEventLike) => {
+      const domEl = findChatScrollElement();
+      const detail = event?.detail;
+      const rawTarget = event?.target ?? event?.currentTarget;
+      const target =
+        rawTarget && typeof rawTarget === 'object' ? (rawTarget as ScrollMetricsLike) : undefined;
+
+      const rawScrollTop =
+        typeof detail?.scrollTop === 'number' && Number.isFinite(detail.scrollTop)
+          ? detail.scrollTop
+          : typeof target?.scrollTop === 'number' && Number.isFinite(target.scrollTop)
+            ? target.scrollTop
+            : domEl && typeof domEl.scrollTop === 'number' && Number.isFinite(domEl.scrollTop)
+              ? domEl.scrollTop
+              : null;
+
+      const rawScrollHeight =
+        typeof detail?.scrollHeight === 'number' &&
+        Number.isFinite(detail.scrollHeight) &&
+        detail.scrollHeight > 0
+          ? detail.scrollHeight
+          : typeof target?.scrollHeight === 'number' &&
+              Number.isFinite(target.scrollHeight) &&
+              target.scrollHeight > 0
+            ? target.scrollHeight
+            : domEl &&
+                typeof domEl.scrollHeight === 'number' &&
+                Number.isFinite(domEl.scrollHeight) &&
+                domEl.scrollHeight > 0
+              ? domEl.scrollHeight
+              : null;
+
+      const measuredClientHeight =
+        typeof detail?.clientHeight === 'number' &&
+        Number.isFinite(detail.clientHeight) &&
+        detail.clientHeight > 0
+          ? detail.clientHeight
+          : typeof detail?.height === 'number' &&
+              Number.isFinite(detail.height) &&
+              detail.height > 0
+            ? detail.height
+            : typeof target?.clientHeight === 'number' &&
+                Number.isFinite(target.clientHeight) &&
+                target.clientHeight > 0
+              ? target.clientHeight
+              : domEl &&
+                  typeof domEl.clientHeight === 'number' &&
+                  Number.isFinite(domEl.clientHeight) &&
+                  domEl.clientHeight > 0
+                ? domEl.clientHeight
+                : 0;
+
+      if (rawScrollTop === null || rawScrollHeight === null) {
+        return;
+      }
+
+      // @lynx-js/web-elements ScrollViewEvents subtracts scrollHeight/2 when scrollTop === 0.
+      const scrollTop = Math.max(0, rawScrollTop);
+      const scrollHeight = rawScrollHeight;
+      const prevClientHeight = lastClientHeightRef.current;
+      const prevScrollTop = lastScrollTopRef.current;
+      const deltaY =
+        typeof detail?.deltaY === 'number' && Number.isFinite(detail.deltaY)
+          ? detail.deltaY
+          : scrollTop - prevScrollTop;
+
+      // Guard against the viewport-shrink race condition: if clientHeight just shrunk
+      // (keyboard opened before resize handler ran), do NOT flip isAtBottomRef to false.
+      if (
+        prevClientHeight > 0 &&
+        measuredClientHeight > 0 &&
+        measuredClientHeight < prevClientHeight - 1
+      ) {
+        preShrinkClientHeightRef.current = Math.max(
+          preShrinkClientHeightRef.current,
+          prevClientHeight,
+        );
+        lastClientHeightRef.current = measuredClientHeight;
+        lastScrollHeightRef.current = scrollHeight;
+        lastScrollTopRef.current = scrollTop;
+        shrinkGuardUntilRef.current = Date.now() + SHRINK_GUARD_WINDOW_MS;
+        if (isAtBottomRef.current) {
+          scheduleKeyboardPinToBottom();
+        }
+        return;
+      }
+
+      const effectiveClientHeight =
+        measuredClientHeight > 0 ? measuredClientHeight : prevClientHeight;
+
+      if (measuredClientHeight > 0) {
+        lastClientHeightRef.current = measuredClientHeight;
+      }
+      lastScrollHeightRef.current = scrollHeight;
+      lastScrollTopRef.current = scrollTop;
+
+      if (effectiveClientHeight <= 0) {
+        if (deltaY < -4 && scrollHeight > CHAT_BOTTOM_THRESHOLD_PX) {
+          isAtBottomRef.current = false;
+          preShrinkClientHeightRef.current = 0;
+          shrinkGuardUntilRef.current = 0;
+          clearScheduledRepins();
+        }
+        return;
+      }
+
+      const now = Date.now();
+      if (now >= shrinkGuardUntilRef.current) {
+        preShrinkClientHeightRef.current = 0;
+      }
+
+      const distanceFromBottom = scrollHeight - scrollTop - effectiveClientHeight;
+      const userScrolledUp = scrollTop < prevScrollTop - 2 || deltaY < -2;
+
+      // During an active keyboard shrink window, ignore stale non-upward scroll events
+      // still sitting at the pre-shrink bottom while scrollTo catches up to the smaller viewport.
+      if (
+        isAtBottomRef.current &&
+        !userScrolledUp &&
+        now < shrinkGuardUntilRef.current &&
+        preShrinkClientHeightRef.current > effectiveClientHeight &&
+        scrollHeight - scrollTop - preShrinkClientHeightRef.current <= CHAT_BOTTOM_THRESHOLD_PX
+      ) {
+        return;
+      }
+
+      const nextIsAtBottom = distanceFromBottom <= CHAT_BOTTOM_THRESHOLD_PX;
+      isAtBottomRef.current = nextIsAtBottom;
+      if (!nextIsAtBottom) {
+        preShrinkClientHeightRef.current = 0;
+        shrinkGuardUntilRef.current = 0;
+        clearScheduledRepins();
+      }
+    },
+    [clearScheduledRepins, scheduleKeyboardPinToBottom],
+  );
+
+  const handleComposerFocus = useCallback(() => {
+    if (isAtBottomRef.current) {
+      scheduleKeyboardPinToBottom();
+    }
+  }, [scheduleKeyboardPinToBottom]);
+
+  useEffect(() => {
+    return () => {
+      clearScheduledRepins();
       if (feedbackTimerRef.current !== null) {
         clearTimeout(feedbackTimerRef.current);
         feedbackTimerRef.current = null;
       }
     };
-  }, []);
+  }, [clearScheduledRepins]);
 
   const showMemberFeedback = useCallback((message: string) => {
     if (feedbackTimerRef.current !== null) {
@@ -379,37 +872,307 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     wasLoggedInRef.current = auth.isLoggedIn;
   }, [auth.isLoggedIn, refreshChatConversations]);
 
-  // Keep newest messages visible when Android IME resizes visualViewport
+  // Keep newest messages visible when Android IME opens or viewport shrinks ONLY when
+  // the user is already at the bottom of the thread (never pull them down while reading older messages).
   useEffect(() => {
-    if (!selectedConversationId) {
+    if (!isThreadOpen || !selectedConversationId) {
       return;
     }
-    try {
-      const vv =
-        typeof window !== 'undefined'
-          ? (
-              window as unknown as {
-                visualViewport?: {
-                  addEventListener?: (event: string, listener: () => void) => void;
-                  removeEventListener?: (event: string, listener: () => void) => void;
-                };
-              }
-            ).visualViewport
-          : undefined;
-      if (!vv || typeof vv.addEventListener !== 'function') {
+
+    let disposed = false;
+    let attachedScrollEl: ScrollContainerElementLike | null = null;
+    let domScrollCleanup: (() => void) | null = null;
+    let domResizeObserver: ResizeObserver | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryAttempts = 0;
+
+    const cleanups: Array<() => void> = [];
+
+    const attachDomObservers = (): boolean => {
+      const domEl = findChatScrollElement();
+      if (!domEl) {
+        return false;
+      }
+      if (attachedScrollEl === domEl) {
+        return true;
+      }
+      domScrollCleanup?.();
+      domScrollCleanup = null;
+      domResizeObserver?.disconnect();
+      domResizeObserver = null;
+      attachedScrollEl = domEl;
+
+      measureScrollContainerHeight();
+
+      if (typeof domEl.addEventListener === 'function') {
+        const onDomScroll = (evt: Event) => {
+          handleMessagesScroll(evt as unknown as ChatScrollEventLike);
+        };
+        domEl.addEventListener('scroll', onDomScroll);
+        domScrollCleanup = () => {
+          domEl.removeEventListener?.('scroll', onDomScroll);
+        };
+      }
+
+      const ResizeObserverCtor =
+        typeof ResizeObserver === 'function'
+          ? ResizeObserver
+          : typeof window !== 'undefined' &&
+              typeof (window as unknown as { ResizeObserver?: typeof ResizeObserver })
+                .ResizeObserver === 'function'
+            ? (window as unknown as { ResizeObserver: typeof ResizeObserver }).ResizeObserver
+            : undefined;
+
+      if (typeof ResizeObserverCtor === 'function') {
+        try {
+          domResizeObserver = new ResizeObserverCtor((entries) => {
+            const entryHeight = entries[0]?.contentRect?.height;
+            const nextHeight =
+              typeof entryHeight === 'number' && Number.isFinite(entryHeight) && entryHeight > 0
+                ? entryHeight
+                : domEl.clientHeight;
+            if (typeof nextHeight === 'number' && nextHeight > 0) {
+              handleViewportHeightChange(nextHeight);
+            }
+          });
+          domResizeObserver.observe(domEl as unknown as Element);
+        } catch {
+          domResizeObserver = null;
+        }
+      }
+
+      return true;
+    };
+
+    const scheduleDomAttachRetry = () => {
+      if (disposed || attachedScrollEl || retryAttempts >= 8) {
         return;
       }
-      const handleResize = () => {
-        scrollMessagesToBottom();
+      retryAttempts += 1;
+      retryTimer = setTimeout(() => {
+        retryTimer = null;
+        if (disposed || attachedScrollEl) {
+          return;
+        }
+        if (!attachDomObservers()) {
+          scheduleDomAttachRetry();
+        }
+      }, 16);
+    };
+
+    measureScrollContainerHeight();
+    if (typeof document !== 'undefined' && !attachDomObservers()) {
+      const tryAttachSoon = () => {
+        if (!disposed && !attachedScrollEl && !attachDomObservers()) {
+          scheduleDomAttachRetry();
+        }
       };
-      vv.addEventListener('resize', handleResize);
-      return () => {
-        vv.removeEventListener?.('resize', handleResize);
-      };
-    } catch {
-      return;
+      if (typeof queueMicrotask === 'function') {
+        queueMicrotask(tryAttachSoon);
+      } else {
+        scheduleDomAttachRetry();
+      }
     }
-  }, [selectedConversationId, scrollMessagesToBottom]);
+
+    cleanups.push(() => {
+      disposed = true;
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      domScrollCleanup?.();
+      domScrollCleanup = null;
+      domResizeObserver?.disconnect();
+      domResizeObserver = null;
+      attachedScrollEl = null;
+    });
+
+    const handleImeInsetsPayload = (payload: ImeInsetsPayload | null) => {
+      if (!payload) {
+        return;
+      }
+      if (
+        payload.previousViewportHeight &&
+        payload.viewportHeight &&
+        payload.viewportHeight < payload.previousViewportHeight - 1
+      ) {
+        preShrinkClientHeightRef.current = Math.max(
+          preShrinkClientHeightRef.current,
+          lastClientHeightRef.current || payload.previousViewportHeight,
+        );
+      }
+      if (payload.viewportHeight) {
+        handleViewportHeightChange(payload.viewportHeight);
+      }
+      if (payload.imeVisible || payload.shrunk) {
+        shrinkGuardUntilRef.current = Date.now() + SHRINK_GUARD_WINDOW_MS;
+        if (isAtBottomRef.current) {
+          scheduleKeyboardPinToBottom();
+        }
+      }
+    };
+
+    const emitter = getChatGlobalEventEmitter();
+    if (emitter && typeof emitter.addListener === 'function') {
+      const onImeEvent = (...args: unknown[]) => {
+        handleImeInsetsPayload(extractImeInsetsPayload(args[0]));
+      };
+      emitter.addListener('imeInsetsChanged', onImeEvent);
+      cleanups.push(() => {
+        try {
+          emitter.removeListener?.('imeInsetsChanged', onImeEvent);
+        } catch {
+          // Ignore emitter cleanup failures
+        }
+      });
+    }
+
+    try {
+      const win =
+        typeof window !== 'undefined' ? (window as unknown as ChatViewportWindowLike) : undefined;
+      if (win) {
+        let lastVvHeight =
+          typeof win.visualViewport?.height === 'number' &&
+          Number.isFinite(win.visualViewport.height) &&
+          win.visualViewport.height > 0
+            ? win.visualViewport.height
+            : 0;
+        let lastWinHeight =
+          typeof win.innerHeight === 'number' &&
+          Number.isFinite(win.innerHeight) &&
+          win.innerHeight > 0
+            ? win.innerHeight
+            : 0;
+
+        const handleHostResize = (source: 'vv' | 'window') => {
+          const currentEl = findChatScrollElement();
+          const currentDomHeight =
+            currentEl && typeof currentEl.clientHeight === 'number' && currentEl.clientHeight > 0
+              ? currentEl.clientHeight
+              : 0;
+          const prevKnownClientHeight = lastClientHeightRef.current;
+
+          if (
+            currentDomHeight > 0 &&
+            prevKnownClientHeight > 0 &&
+            Math.abs(currentDomHeight - prevKnownClientHeight) > 1
+          ) {
+            handleViewportHeightChange(currentDomHeight);
+          }
+
+          if (source === 'vv') {
+            const nextVvHeight =
+              typeof win.visualViewport?.height === 'number' &&
+              Number.isFinite(win.visualViewport.height) &&
+              win.visualViewport.height > 0
+                ? win.visualViewport.height
+                : 0;
+            if (nextVvHeight > 0) {
+              const prevVvHeight = lastVvHeight;
+              lastVvHeight = nextVvHeight;
+              if (prevVvHeight > 0 && nextVvHeight < prevVvHeight - 1) {
+                preShrinkClientHeightRef.current = Math.max(
+                  preShrinkClientHeightRef.current,
+                  lastClientHeightRef.current || prevVvHeight,
+                );
+                shrinkGuardUntilRef.current = Date.now() + SHRINK_GUARD_WINDOW_MS;
+                if (isAtBottomRef.current) {
+                  scheduleKeyboardPinToBottom();
+                }
+              } else if (
+                prevVvHeight > 0 &&
+                nextVvHeight > prevVvHeight + 1 &&
+                currentDomHeight <= 0
+              ) {
+                handleViewportHeightChange(nextVvHeight);
+              }
+            }
+          } else {
+            const nextWinHeight =
+              typeof win.innerHeight === 'number' &&
+              Number.isFinite(win.innerHeight) &&
+              win.innerHeight > 0
+                ? win.innerHeight
+                : 0;
+            if (nextWinHeight > 0) {
+              const prevWinHeight = lastWinHeight;
+              lastWinHeight = nextWinHeight;
+              if (prevWinHeight > 0 && nextWinHeight < prevWinHeight - 1) {
+                preShrinkClientHeightRef.current = Math.max(
+                  preShrinkClientHeightRef.current,
+                  lastClientHeightRef.current || prevWinHeight,
+                );
+                shrinkGuardUntilRef.current = Date.now() + SHRINK_GUARD_WINDOW_MS;
+                if (isAtBottomRef.current) {
+                  scheduleKeyboardPinToBottom();
+                }
+              } else if (
+                prevWinHeight > 0 &&
+                nextWinHeight > prevWinHeight + 1 &&
+                currentDomHeight <= 0
+              ) {
+                handleViewportHeightChange(nextWinHeight);
+              }
+            }
+          }
+        };
+
+        const vv = win.visualViewport;
+        if (vv && typeof vv.addEventListener === 'function') {
+          const onVvResize = () => handleHostResize('vv');
+          vv.addEventListener('resize', onVvResize);
+          cleanups.push(() => {
+            vv.removeEventListener?.('resize', onVvResize);
+          });
+        }
+
+        if (typeof win.addEventListener === 'function') {
+          const onWinResize = () => handleHostResize('window');
+          win.addEventListener('resize', onWinResize);
+          cleanups.push(() => {
+            win.removeEventListener?.('resize', onWinResize);
+          });
+        }
+
+        const previousImeHook = win.__cncImeInsets;
+        const wrappedImeHook = (imeBottomDp: number, imeVisible: boolean) => {
+          handleImeInsetsPayload(extractImeInsetsPayload({ imeBottom: imeBottomDp, imeVisible }));
+          if (typeof previousImeHook === 'function') {
+            previousImeHook(imeBottomDp, imeVisible);
+          }
+        };
+        win.__cncImeInsets = wrappedImeHook;
+        cleanups.push(() => {
+          if (win.__cncImeInsets === wrappedImeHook) {
+            if (previousImeHook) {
+              win.__cncImeInsets = previousImeHook;
+            } else {
+              delete win.__cncImeInsets;
+            }
+          }
+        });
+      }
+    } catch {
+      // Ignore browser viewport listener failures in non-DOM runtimes
+    }
+
+    return () => {
+      for (const cleanup of cleanups) {
+        try {
+          cleanup();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    };
+  }, [
+    isThreadOpen,
+    selectedConversationId,
+    measureScrollContainerHeight,
+    handleMessagesScroll,
+    handleViewportHeightChange,
+    scheduleKeyboardPinToBottom,
+  ]);
 
   // Debounced user directory search when creating a group or adding group members
   const activePickerQuery = addMembersOpen ? addMemberSearch : newGroupMemberSearch;
@@ -481,7 +1244,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     };
   }, [auth.token, searchQuery]);
 
-  // Reset thread UI overlays when switching conversations
+  // Reset thread UI overlays and scroll state when switching conversations
   useEffect(() => {
     setSendError(null);
     setMessagesError(null);
@@ -495,8 +1258,19 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       clearTimeout(feedbackTimerRef.current);
       feedbackTimerRef.current = null;
     }
+    clearScheduledRepins();
+    isAtBottomRef.current = true;
+    lastClientHeightRef.current = 0;
+    preShrinkClientHeightRef.current = 0;
+    lastScrollHeightRef.current = 0;
+    lastScrollTopRef.current = 0;
+    shrinkGuardUntilRef.current = 0;
+    if (!selectedConversationId) {
+      lastScrolledConversationIdRef.current = null;
+      lastRenderedMessageIdRef.current = null;
+    }
     lastMarkedReadKeyRef.current = '';
-  }, [selectedConversationId]);
+  }, [selectedConversationId, clearScheduledRepins]);
 
   // Load thread messages when selecting a conversation or tapping Refresh
   useEffect(() => {
@@ -618,13 +1392,41 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     return posts;
   }, [activeMessages]);
 
-  // Auto-scroll thread to newest message on open, send, or incoming stream message
+  // Auto-scroll thread to newest message on initial open, own sent message,
+  // or incoming peer SSE message ONLY when the user is already at the bottom.
+  const latestMessage = activeMessages.length > 0 ? activeMessages[activeMessages.length - 1] : null;
+  const latestMessageId = latestMessage?.id ?? null;
+  const latestMessageSenderId = latestMessage?.sender?.id ?? null;
+
   useEffect(() => {
-    if (!selectedConversationId || activeMessages.length === 0) {
+    if (!selectedConversationId || !latestMessageId) {
       return;
     }
-    scrollMessagesToBottom();
-  }, [selectedConversationId, activeMessages.length, scrollMessagesToBottom]);
+    const isInitialConversationLoad =
+      lastScrolledConversationIdRef.current !== selectedConversationId;
+    if (isInitialConversationLoad) {
+      lastScrolledConversationIdRef.current = selectedConversationId;
+      lastRenderedMessageIdRef.current = latestMessageId;
+      scrollMessagesToBottom({ force: true, smooth: false });
+      return;
+    }
+    if (latestMessageId === lastRenderedMessageIdRef.current) {
+      return;
+    }
+    lastRenderedMessageIdRef.current = latestMessageId;
+    const isOwnMessage = Boolean(auth.userId && latestMessageSenderId === auth.userId);
+    if (isOwnMessage) {
+      scrollMessagesToBottom({ force: true, smooth: false });
+    } else if (isAtBottomRef.current) {
+      scrollMessagesToBottom({ smooth: false });
+    }
+  }, [
+    selectedConversationId,
+    latestMessageId,
+    latestMessageSenderId,
+    auth.userId,
+    scrollMessagesToBottom,
+  ]);
 
   // Single deduplicated markChatRead trigger for the active thread
   useEffect(() => {
@@ -910,7 +1712,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         upsertChatConversation(res.conversation);
       }
       setMessageDraft('');
-      scrollMessagesToBottom();
+      scrollMessagesToBottom({ force: true, smooth: false });
     } catch (err: unknown) {
       setSendError(err instanceof Error && err.message ? err.message : t('chat.sendError'));
     } finally {
@@ -985,7 +1787,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       .join(' ');
 
     return (
-      <view className="chat-thread-shell">
+      <view className="chat-thread-shell" bindlayoutchange={handleThreadLayoutChange}>
         <view className="chat-thread-header">
           <view className="chat-scroll-fade-top" />
           <view className="chat-thread-header-row">
@@ -1081,6 +1883,8 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           id="chat-messages-scroll"
           className="chat-messages-scroll"
           scroll-orientation="vertical"
+          bindscroll={handleMessagesScroll}
+          bindscrollend={handleMessagesScroll}
         >
           <view className={messagesListClass}>
             {!!messagesError && (
@@ -1291,7 +2095,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 maxLength={4000}
                 confirmType="send"
                 disabled={sendingMessage}
-                onFocus={scrollMessagesToBottom}
+                onFocus={handleComposerFocus}
                 onConfirm={() => {
                   void handleSendMessage();
                 }}

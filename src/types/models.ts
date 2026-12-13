@@ -33,6 +33,8 @@ export interface LynxGlobalProps {
   ssoSupported?: boolean;
   safeAreaTop?: number;
   safeAreaBottom?: number;
+  imeBottom?: number;
+  imeVisible?: boolean;
 }
 
 export interface SsoSessionEventPayload {
@@ -133,6 +135,8 @@ export interface RawPostItem {
   post_id?: string | number;
   _id?: string;
   user_id?: string;
+  author_id?: string;
+  authorId?: string;
   author?: string;
   authorProfile?: Partial<IPostAuthorProfile>;
   title?: string;
@@ -144,6 +148,8 @@ export interface RawPostItem {
   createdAt?: string;
   updatedAt?: string;
   deleted?: boolean;
+  isOwner?: boolean;
+  canEdit?: boolean;
 }
 
 export interface IPostItem {
@@ -153,6 +159,7 @@ export interface IPostItem {
   description: string;
   content: string;
   image: string;
+  rawImage?: string;
   categories: string[];
   slug: string;
   createdAt: string;
@@ -160,6 +167,8 @@ export interface IPostItem {
   user_id?: string;
   author?: string;
   authorProfile?: IPostAuthorProfile;
+  isOwner?: boolean;
+  canEdit?: boolean;
 }
 
 export interface IPostList {
@@ -167,6 +176,10 @@ export interface IPostList {
   posts: IPostItem[];
   totalPage: number;
   totalPosts: number;
+}
+
+export interface IMyPostsResponse {
+  posts: IPostItem[];
 }
 
 export interface ICreatePostPayload {
@@ -180,6 +193,19 @@ export interface ICreatePostPayload {
 }
 
 export interface ICreatePostResponse {
+  message: string;
+  post: IPostItem;
+}
+
+export interface IUpdatePostPayload {
+  title: string;
+  description: string;
+  content: string;
+  image?: string;
+  categories?: string[];
+}
+
+export interface IUpdatePostResponse {
   message: string;
   post: IPostItem;
 }
@@ -481,6 +507,11 @@ export type ScreenRoute =
       initialPost?: IPostItem;
       highlightCommentId?: string;
     }
+  | {
+      name: 'edit-post';
+      slugOrId: string;
+      initialPost?: IPostItem;
+    }
   | { name: 'chat'; conversationId?: string }
   | { name: 'write' }
   | { name: 'about' }
@@ -491,6 +522,6 @@ export type ScreenRoute =
 
 export type RouteState = ScreenRoute;
 
-export type SimpleRouteName = Exclude<ScreenRoute['name'], 'post-detail'>;
+export type SimpleRouteName = Exclude<ScreenRoute['name'], 'post-detail' | 'edit-post'>;
 
 export type ReplaceableRoute = ScreenRoute | SimpleRouteName;

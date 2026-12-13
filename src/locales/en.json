@@ -40,6 +40,7 @@
     "brand": "Code & Cafe",
     "back": "Back",
     "article": "Article",
+    "editPost": "Edit Post",
     "login": "Log In",
     "account": "Account",
     "close": "Close",
@@ -199,7 +200,9 @@
       "not_found": "Article not found",
       "load_error": "Could not load this article.",
       "published_on": "Published on",
+      "updated_on": "Updated",
       "author_label": "Written by",
+      "editPost": "Edit Post",
       "empty_content": "This article has no body content yet."
     },
     "login": {
@@ -299,6 +302,10 @@
       "presetRose": "Sakura Velvet",
       "presetRoseDesc": "Soft Rosé Pine silk",
       "webEcosystemTitle": "Code & Cafe Web Ecosystem",
+      "myPostsTitle": "My Posts",
+      "myPostsEmpty": "You have not published any posts yet.",
+      "myPostsLoadError": "Could not load your posts.",
+      "myPostsEditBtn": "Edit",
       "openMyCv": "My Public CV",
       "openCvStudio": "CV Studio",
       "openInterviews": "Interviews Hub",
@@ -347,6 +354,18 @@
       "validation_categories": "Add at least one category.",
       "publishFailed": "Failed to publish post."
     },
+    "editPost": {
+      "title": "Edit Post",
+      "subtitle": "Update your published article on Code & Cafe",
+      "loading": "Loading article...",
+      "loadError": "Could not load this post for editing.",
+      "unauthorizedTitle": "Cannot edit this post",
+      "unauthorizedMessage": "You can only edit posts authored by your account.",
+      "saveBtn": "Save Changes",
+      "saving": "Saving...",
+      "saveFailed": "Failed to save post changes.",
+      "slugNote": "The article URL slug stays unchanged so existing links and comments keep working."
+    },
     "about": {
       "title": "About Code & Cafe",
       "heroBadge": "Code & Cafe · 3 Engineers",
@@ -383,5 +402,18 @@
       "techStackTitle": "Mobile App Stack",
       "techStackDesc": "Built with Lynx (ReactLynx + Rspeedy + TypeScript + SCSS) powered by the Code & Cafe Rust API."
     }
+  },
+  "share": {
+    "button": "Share",
+    "title": "Share article",
+    "subtitle": "Send this article to social platforms or another app",
+    "nativeShare": "Share via other apps",
+    "nativeShareHint": "Zalo, Messenger, Mail, Messages, and installed apps",
+    "copyLink": "Copy link",
+    "copied": "Copied",
+    "copiedFallback": "Article link copied to clipboard.",
+    "platformsLabel": "Quick share to platforms",
+    "forwardInApp": "Forward in CNC Messenger",
+    "forwardInAppHint": "Send to a group or direct chat on Code & Cafe"
   }
 }

@@ -19,6 +19,8 @@ export type NavIconName =
   | 'eye-off'
   | 'share'
   | 'external-link'
+  | 'copy'
+  | 'link'
   | 'plus'
   | 'check'
   | 'heart'
@@ -153,6 +155,12 @@ function getSvgInnerMarkup(name: NavIconName, color: string, filled: boolean): s
 
     case 'external-link':
       return `<path d="M15 3.5h5.5V9" ${strokeAttrs}/><path d="M10.25 13.75L20.5 3.5" ${strokeAttrs}/><path d="M18 13v5.5a2 2 0 0 1-2 2H5.5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2H11" ${strokeAttrs}/>`;
+
+    case 'copy':
+      return `<rect x="9" y="9" width="11" height="11" rx="2" ${strokeAttrs}/><path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" ${strokeAttrs}/>`;
+
+    case 'link':
+      return `<path d="M10 13a5 5 0 0 0 7.07 0l2.12-2.12a5 5 0 0 0-7.07-7.07L10.5 5.43" ${strokeAttrs}/><path d="M14 11a5 5 0 0 0-7.07 0L4.81 13.12a5 5 0 0 0 7.07 7.07L13.5 18.57" ${strokeAttrs}/>`;
 
     case 'plus':
       return `<path d="M12 5v14M5 12h14" ${strokeAttrs}/>`;

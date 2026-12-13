@@ -3,6 +3,9 @@ package com.codeandcafe.blog
 import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
@@ -36,6 +39,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
@@ -60,6 +64,12 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile
     private var currentSafeAreaBottomDp: Int = 0
+
+    @Volatile
+    private var currentImeBottomDp: Int = 0
+
+    @Volatile
+    private var currentImeVisible: Boolean = false
 
     private val backPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -137,6 +147,17 @@ class MainActivity : AppCompatActivity() {
                 if (changed) {
                     dispatchSafeAreaInsetsToWebView(topDp, bottomDp)
                 }
+
+                val imeBottomDp = computeImeBottomDp(imeInsets.bottom, imeVisible)
+                val imeChanged = imeBottomDp != currentImeBottomDp || imeVisible != currentImeVisible
+                currentImeBottomDp = imeBottomDp
+                currentImeVisible = imeVisible
+                if (imeChanged) {
+                    dispatchImeInsetsToWebView(imeBottomDp, imeVisible)
+                    view.post {
+                        dispatchImeInsetsToWebView(currentImeBottomDp, currentImeVisible)
+                    }
+                }
             } else {
                 val insets = windowInsets.getInsets(
                     WindowInsetsCompat.Type.systemBars() or
@@ -146,9 +167,48 @@ class MainActivity : AppCompatActivity() {
                 view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
                 currentSafeAreaTopDp = 0
                 currentSafeAreaBottomDp = 0
+
+                val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+                val imeVisible =
+                    windowInsets.isVisible(WindowInsetsCompat.Type.ime()) || imeInsets.bottom > 0
+                val imeBottomDp = computeImeBottomDp(imeInsets.bottom, imeVisible)
+                val imeChanged = imeBottomDp != currentImeBottomDp || imeVisible != currentImeVisible
+                currentImeBottomDp = imeBottomDp
+                currentImeVisible = imeVisible
+                if (imeChanged) {
+                    dispatchImeInsetsToWebView(imeBottomDp, imeVisible)
+                    view.post {
+                        dispatchImeInsetsToWebView(currentImeBottomDp, currentImeVisible)
+                    }
+                }
             }
             WindowInsetsCompat.CONSUMED
         }
+        ViewCompat.setWindowInsetsAnimationCallback(
+            rootContainer,
+            object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onProgress(
+                    insets: WindowInsetsCompat,
+                    runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+                ): WindowInsetsCompat {
+                    return insets
+                }
+
+                override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                    super.onEnd(animation)
+                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
+                        val rootInsets = ViewCompat.getRootWindowInsets(rootContainer) ?: return
+                        val imeInsets = rootInsets.getInsets(WindowInsetsCompat.Type.ime())
+                        val imeVisible =
+                            rootInsets.isVisible(WindowInsetsCompat.Type.ime()) || imeInsets.bottom > 0
+                        val imeBottomDp = computeImeBottomDp(imeInsets.bottom, imeVisible)
+                        currentImeBottomDp = imeBottomDp
+                        currentImeVisible = imeVisible
+                        dispatchImeInsetsToWebView(imeBottomDp, imeVisible)
+                    }
+                }
+            },
+        )
         ViewCompat.requestApplyInsets(rootContainer)
 
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
@@ -209,11 +269,28 @@ class MainActivity : AppCompatActivity() {
         return (config.fontScale * 100).toInt().coerceIn(85, 200)
     }
 
+    private fun computeImeBottomDp(imeBottomPx: Int, imeVisible: Boolean): Int {
+        if (!imeVisible || imeBottomPx <= 0) {
+            return 0
+        }
+        val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+        return ceil(imeBottomPx / density).toInt().coerceAtLeast(0)
+    }
+
     private fun dispatchSafeAreaInsetsToWebView(topDp: Int, bottomDp: Int) {
         val safeTop = topDp.coerceAtLeast(0)
         val safeBottom = bottomDp.coerceAtLeast(0)
         mainWebView?.evaluateJavascript(
             "window.__cncSafeAreaInsets && window.__cncSafeAreaInsets($safeTop, $safeBottom)",
+            null,
+        )
+    }
+
+    private fun dispatchImeInsetsToWebView(imeBottomDp: Int, imeVisible: Boolean) {
+        val safeImeBottom = imeBottomDp.coerceAtLeast(0)
+        val jsVisible = if (imeVisible) "true" else "false"
+        mainWebView?.evaluateJavascript(
+            "window.__cncImeInsets && window.__cncImeInsets($safeImeBottom, $jsVisible)",
             null,
         )
     }
@@ -322,6 +399,12 @@ class MainActivity : AppCompatActivity() {
             onOpenExternalUrl = { url ->
                 openTrustedExternalUrl(url)
             },
+            onShareText = { title, text, url ->
+                shareTextWithChooser(title, text, url)
+            },
+            onCopyToClipboard = { text ->
+                copyTextToClipboard(text)
+            },
         )
         webView.addJavascriptInterface(bridge, BRIDGE_NAME)
 
@@ -360,6 +443,9 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     dispatchSafeAreaInsetsToWebView(currentSafeAreaTopDp, currentSafeAreaBottomDp)
+                }
+                if (currentImeVisible || currentImeBottomDp > 0) {
+                    dispatchImeInsetsToWebView(currentImeBottomDp, currentImeVisible)
                 }
             }
 
@@ -443,6 +529,57 @@ class MainActivity : AppCompatActivity() {
         } catch (_: ActivityNotFoundException) {
             // Ignore when no external browser is available.
         }
+    }
+
+    private fun shareTextWithChooser(title: String, text: String, url: String): Boolean {
+        val parts = buildList {
+            if (text.isNotBlank()) {
+                add(text)
+            } else if (title.isNotBlank()) {
+                add(title)
+            }
+            if (url.isNotBlank() && !text.contains(url)) {
+                add(url)
+            }
+        }
+        val shareBody = parts.joinToString("\n\n").trim()
+        if (shareBody.isEmpty()) {
+            return false
+        }
+        runOnUiThread {
+            try {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    if (title.isNotBlank()) {
+                        putExtra(Intent.EXTRA_SUBJECT, title)
+                        putExtra(Intent.EXTRA_TITLE, title)
+                    }
+                    putExtra(Intent.EXTRA_TEXT, shareBody)
+                }
+                val chooserTitle = title.ifBlank { getString(R.string.app_name) }
+                startActivity(Intent.createChooser(sendIntent, chooserTitle))
+            } catch (_: ActivityNotFoundException) {
+                // Ignore when no external share target is available.
+            }
+        }
+        return true
+    }
+
+    private fun copyTextToClipboard(text: String): Boolean {
+        if (text.isBlank()) {
+            return false
+        }
+        val clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return false
+        runOnUiThread {
+            try {
+                val clip = ClipData.newPlainText(getString(R.string.app_name), text)
+                clipboardManager.setPrimaryClip(clip)
+            } catch (_: Throwable) {
+                // Ignore clipboard failures on restricted devices.
+            }
+        }
+        return true
     }
 
     @SuppressLint("SetJavaScriptEnabled")

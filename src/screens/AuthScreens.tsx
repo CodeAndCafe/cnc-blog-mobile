@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
 
 import {
   ApiError,
+  getMyPosts,
   getProfile,
   loginUser,
   logoutAuth,
@@ -14,8 +15,8 @@ import { NavIcon } from '../components/NavIcons';
 import { LOCALE_LABELS, SUPPORTED_LOCALES } from '../i18n';
 import { useApp } from '../store/AppContext';
 import { MOBILE_THEME_PRESETS } from '../styles/themePresets';
-import type { LanguageCode, ThemePreference } from '../types/models';
-import type { TranslateFn } from '../utils/time';
+import type { IPostItem, LanguageCode, ThemePreference } from '../types/models';
+import { formatPostDate, type TranslateFn } from '../utils/time';
 import './AuthScreens.scss';
 
 interface AvatarPreset {
@@ -60,6 +61,8 @@ export const RESERVED_USERNAMES: ReadonlySet<string> = new Set([
   'forgot-password',
   'about',
   'new-post',
+  'edit-post',
+  'posts',
   'blogs',
   'cv-studio',
   'interviews',
@@ -1128,7 +1131,18 @@ export function ForgotPasswordScreen() {
 }
 
 export function ProfileScreen() {
-  const { t, auth, navigateAuth, navigateReplace, openAbout, openExternalUrl } = useApp();
+  const {
+    t,
+    locale,
+    auth,
+    navigateAuth,
+    navigateReplace,
+    openAbout,
+    openExternalUrl,
+    openPost,
+    openEditPost,
+    postsVersion,
+  } = useApp();
 
   const primaryIconColor = 'var(--color-01)';
   const mutedIconColor = 'var(--ink-muted)';
@@ -1137,6 +1151,10 @@ export function ProfileScreen() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [avatarLoadError, setAvatarLoadError] = useState(false);
+  const [myPosts, setMyPosts] = useState<IPostItem[]>([]);
+  const [myPostsLoading, setMyPostsLoading] = useState(false);
+  const [myPostsError, setMyPostsError] = useState(false);
+  const [myPostsReloadTick, setMyPostsReloadTick] = useState(0);
   const autoFetchedTokenRef = useRef<string | null>(null);
 
   const rawAvatarUrl =
@@ -1178,12 +1196,45 @@ export function ProfileScreen() {
     };
   }, [auth, t]);
 
+  useEffect(() => {
+    if (!auth.isLoggedIn || !auth.token) {
+      setMyPosts([]);
+      setMyPostsLoading(false);
+      setMyPostsError(false);
+      return;
+    }
+    let cancelled = false;
+    setMyPostsLoading(true);
+    setMyPostsError(false);
+
+    getMyPosts(auth.token)
+      .then((res) => {
+        if (cancelled) {
+          return;
+        }
+        setMyPosts(res.posts);
+        setMyPostsLoading(false);
+      })
+      .catch(() => {
+        if (cancelled) {
+          return;
+        }
+        setMyPostsError(true);
+        setMyPostsLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.isLoggedIn, auth.token, postsVersion, myPostsReloadTick]);
+
   const handleRefreshProfile = useCallback(async () => {
     if (refreshing || !auth.isLoggedIn) {
       return;
     }
     setRefreshing(true);
     setLoadError('');
+    setMyPostsReloadTick((prev) => prev + 1);
     try {
       await auth.refreshProfile();
     } catch (err) {
@@ -1307,6 +1358,73 @@ export function ProfileScreen() {
                 {userIdValue}
               </text>
             </view>
+          </view>
+        )}
+
+        {auth.isLoggedIn && (
+          <view className="card-surface auth-card profile-posts-card">
+            <view className="profile-posts-header">
+              <text className="auth-pref-label">{t('pages.profile.myPostsTitle')}</text>
+              {myPosts.length > 0 && (
+                <view className="profile-posts-count-pill">
+                  <text className="profile-posts-count-text">{String(myPosts.length)}</text>
+                </view>
+              )}
+            </view>
+
+            {myPostsLoading && myPosts.length === 0 ? (
+              <text className="muted-text">{t('common.loading')}</text>
+            ) : myPostsError && myPosts.length === 0 ? (
+              <view className="profile-posts-error-row">
+                <text className="profile-posts-error-text">
+                  {t('pages.profile.myPostsLoadError')}
+                </text>
+                <view
+                  className="profile-post-edit-btn"
+                  bindtap={() => setMyPostsReloadTick((prev) => prev + 1)}
+                >
+                  <text className="profile-post-edit-text">{t('common.retry')}</text>
+                </view>
+              </view>
+            ) : myPosts.length === 0 ? (
+              <text className="muted-text">{t('pages.profile.myPostsEmpty')}</text>
+            ) : (
+              <view className="profile-posts-list">
+                {myPosts.map((item) => {
+                  const postDate = formatPostDate(item.createdAt, locale, true);
+                  const postRef = item.slug || item.id || item._id;
+                  return (
+                    <view
+                      key={item.id || item._id || item.slug}
+                      className="profile-post-row"
+                      bindtap={() => openPost(postRef, item)}
+                    >
+                      <view className="profile-post-meta">
+                        <text className="profile-post-title" text-maxline="2">
+                          {item.title}
+                        </text>
+                        {!!postDate && (
+                          <text className="profile-post-date" text-maxline="1">
+                            {postDate}
+                          </text>
+                        )}
+                      </view>
+                      <view
+                        className="profile-post-edit-btn"
+                        accessibility-element
+                        accessibility-label={`${t('pages.detail.editPost')} ${item.title}`}
+                        catchtap={() => openEditPost(item)}
+                      >
+                        <NavIcon name="edit" size={14} color={primaryIconColor} />
+                        <text className="profile-post-edit-text">
+                          {t('pages.profile.myPostsEditBtn')}
+                        </text>
+                      </view>
+                    </view>
+                  );
+                })}
+              </view>
+            )}
           </view>
         )}
 

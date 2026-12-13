@@ -4,15 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   ApiError,
+  canEditPost,
   createPost,
   getApiBaseUrl,
   getCategories,
+  getMyPosts,
   getPostDetail,
   getPosts,
   getProfile,
   normalizePost,
   setApiBaseUrl,
   setAuthToken,
+  updatePost,
 } from '../api/client';
 import {
   CATEGORY_TAG_DARK_INK_PALETTE,
@@ -260,6 +263,42 @@ describe('API client (normalizePost, Bearer auth, ApiError)', () => {
       fullName: 'Hiếu Lương Minh',
       avatarUrl: '',
     });
+
+    const withOwnershipFlags = normalizePost({
+      id: postUuid,
+      user_id: userUuid,
+      title: 'Owned Post',
+      isOwner: true,
+      canEdit: true,
+    });
+    expect(withOwnershipFlags.isOwner).toBe(true);
+    expect(withOwnershipFlags.canEdit).toBe(true);
+
+    // Strict ownership rules synced with backend
+    expect(
+      canEditPost(
+        { user_id: userUuid.toUpperCase(), isOwner: false, canEdit: false },
+        { isLoggedIn: true, userId: userUuid },
+      ),
+    ).toBe(true);
+    expect(
+      canEditPost(
+        { authorProfile: { id: userUuid, username: 'hieulm', fullName: 'Hieu', avatarUrl: '' } },
+        { isLoggedIn: true, userId: userUuid },
+      ),
+    ).toBe(true);
+    // Rejects non-owner even if stale canEdit flag was true
+    expect(
+      canEditPost(
+        { user_id: '550e8400-e29b-41d4-a716-446655440999', isOwner: true, canEdit: true },
+        { isLoggedIn: true, userId: userUuid },
+      ),
+    ).toBe(false);
+    // Rejects logged-out viewer and NULL-owner legacy posts
+    expect(
+      canEditPost({ user_id: userUuid, canEdit: true }, { isLoggedIn: false, userId: userUuid }),
+    ).toBe(false);
+    expect(canEditPost({ canEdit: false }, { isLoggedIn: true, userId: userUuid })).toBe(false);
   });
 
   it('injects Authorization Bearer header for authenticated calls and parses paginated posts', async () => {
@@ -308,6 +347,52 @@ describe('API client (normalizePost, Bearer auth, ApiError)', () => {
           ),
         );
       }
+      if (url.includes(`/api/posts/${postUuid}`) && init?.method === 'PUT') {
+        expect((init?.headers as Record<string, string>)?.Authorization).toBe('Bearer jwt-token-123');
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              message: 'Post updated successfully',
+              post: {
+                id: postUuid,
+                _id: postUuid,
+                post_id: postUuid,
+                user_id: userUuid,
+                title: 'Updated Lynx Post',
+                description: 'Updated desc',
+                content: '<p>Updated</p>',
+                image: 'https://example.com/i.png',
+                categories: ['Rust', 'Lynx'],
+                slug: 'lynx-post',
+                isOwner: true,
+                canEdit: true,
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/me/posts')) {
+        expect((init?.headers as Record<string, string>)?.Authorization).toBe('Bearer jwt-token-123');
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              posts: [
+                {
+                  id: postUuid,
+                  _id: postUuid,
+                  user_id: userUuid,
+                  title: 'Updated Lynx Post',
+                  slug: 'lynx-post',
+                  isOwner: true,
+                  canEdit: true,
+                },
+              ],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
       if (url.includes('/api/categories/ru')) {
         return Promise.resolve(new Response(JSON.stringify(['Rust', 'Runtime']), { status: 200 }));
       }
@@ -336,6 +421,21 @@ describe('API client (normalizePost, Bearer auth, ApiError)', () => {
       content: '<p>Hello</p>',
     });
     expect(created.post.id).toBe(createdPostUuid);
+
+    const updated = await updatePost(postUuid, {
+      title: 'Updated Lynx Post',
+      description: 'Updated desc',
+      image: 'https://example.com/i.png',
+      categories: ['Rust', 'Lynx'],
+      content: '<p>Updated</p>',
+    });
+    expect(updated.post.title).toBe('Updated Lynx Post');
+    expect(updated.post.slug).toBe('lynx-post');
+    expect(updated.post.canEdit).toBe(true);
+
+    const myPosts = await getMyPosts();
+    expect(myPosts.posts).toHaveLength(1);
+    expect(myPosts.posts[0].canEdit).toBe(true);
 
     const cats = await getCategories('ru');
     expect(cats).toEqual(['Rust', 'Runtime']);

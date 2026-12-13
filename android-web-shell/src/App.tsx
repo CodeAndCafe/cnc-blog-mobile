@@ -18,12 +18,15 @@ interface ExtendedAndroidBridge extends NativeAndroidBridge {
   setThemePreference?: (pref: string) => void;
   setThemePreset?: (preset: string) => void;
   openExternalUrl?: (url: string) => boolean;
+  shareText?: (title: string, text: string, url: string) => boolean;
+  copyToClipboard?: (text: string) => boolean;
 }
 
 declare global {
   interface Window {
     __cncSystemThemeChanged?: (theme: ThemeMode) => void;
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;
+    __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
   }
 }
 
@@ -127,6 +130,37 @@ function isSafeHttpsUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw);
     return parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function fallbackCopyToClipboard(text: string): boolean {
+  if (!text) return false;
+  try {
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.clipboard &&
+      typeof navigator.clipboard.writeText === 'function'
+    ) {
+      void navigator.clipboard.writeText(text).catch(() => {});
+      return true;
+    }
+  } catch {
+    // Fall through to execCommand fallback.
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', 'true');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    textarea.style.pointerEvents = 'none';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
   } catch {
     return false;
   }
@@ -346,6 +380,11 @@ export function App() {
     safeAreaTop: initialProps.safeAreaTop,
     safeAreaBottom: initialProps.safeAreaBottom,
   });
+  const imeInsetsRef = useRef<{ imeBottom: number; imeVisible: boolean }>({
+    imeBottom: 0,
+    imeVisible: false,
+  });
+  const lastViewportHeightRef = useRef<number>(0);
 
   useLayoutEffect(() => {
     themePreferenceRef.current = initialProps.themePreference;
@@ -433,6 +472,40 @@ export function App() {
           }
           window.open(url, '_blank', 'noopener,noreferrer');
           return { opened: true };
+        }
+
+        case 'share.native': {
+          const title = typeof data?.title === 'string' ? data.title.trim() : '';
+          const text = typeof data?.text === 'string' ? data.text.trim() : '';
+          const url = typeof data?.url === 'string' ? data.url.trim() : '';
+          if (url && !isSafeHttpsUrl(url)) {
+            return { shared: false };
+          }
+          if (!title && !text && !url) {
+            return { shared: false };
+          }
+          if (bridge && typeof bridge.shareText === 'function') {
+            const shared = Boolean(bridge.shareText(title, text, url));
+            return { shared };
+          }
+          if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+            void navigator.share({ title, text: text || title, url }).catch(() => {});
+            return { shared: true };
+          }
+          const copied = fallbackCopyToClipboard(url || text || title);
+          return { shared: copied, copiedFallback: true };
+        }
+
+        case 'clipboard.write': {
+          const text = typeof data?.text === 'string' ? data.text.trim() : '';
+          if (!text) {
+            return { copied: false };
+          }
+          if (bridge && typeof bridge.copyToClipboard === 'function') {
+            const copied = Boolean(bridge.copyToClipboard(text));
+            return { copied };
+          }
+          return { copied: fallbackCopyToClipboard(text) };
         }
 
         case 'nav.canGoBack': {
@@ -530,6 +603,100 @@ export function App() {
       }
     };
 
+    const measureHostViewportHeight = (): number => {
+      const elHeight = el.clientHeight > 0 ? el.clientHeight : 0;
+      const vvHeight =
+        typeof window.visualViewport?.height === 'number' &&
+        Number.isFinite(window.visualViewport.height) &&
+        window.visualViewport.height > 0
+          ? window.visualViewport.height
+          : 0;
+      const winHeight =
+        typeof window.innerHeight === 'number' &&
+        Number.isFinite(window.innerHeight) &&
+        window.innerHeight > 0
+          ? window.innerHeight
+          : 0;
+      if (elHeight > 0 && vvHeight > 0) {
+        return Math.round(Math.min(elHeight, vvHeight));
+      }
+      return Math.round(elHeight || vvHeight || winHeight);
+    };
+
+    lastViewportHeightRef.current = measureHostViewportHeight();
+
+    const emitImeInsets = (
+      imeBottomRaw: number,
+      imeVisibleRaw: boolean,
+      syncGlobalProps: boolean,
+    ) => {
+      const imeBottom =
+        typeof imeBottomRaw === 'number' && Number.isFinite(imeBottomRaw) && imeBottomRaw >= 0
+          ? imeBottomRaw
+          : 0;
+      const imeVisible = Boolean(imeVisibleRaw) || imeBottom > 0;
+      const viewportHeight = measureHostViewportHeight();
+      const previousViewportHeight = lastViewportHeightRef.current;
+      if (viewportHeight > 0) {
+        lastViewportHeightRef.current = viewportHeight;
+      }
+      const shrunk =
+        previousViewportHeight > 0 &&
+        viewportHeight > 0 &&
+        viewportHeight < previousViewportHeight - 1;
+      const imeChanged =
+        imeInsetsRef.current.imeBottom !== imeBottom ||
+        imeInsetsRef.current.imeVisible !== imeVisible;
+      imeInsetsRef.current = { imeBottom, imeVisible };
+
+      if (lynxViewRef.current) {
+        if (syncGlobalProps || imeChanged) {
+          lynxViewRef.current.globalProps = {
+            ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+            imeBottom,
+            imeVisible,
+          };
+        }
+        lynxViewRef.current.sendGlobalEvent('imeInsetsChanged', [
+          {
+            imeBottom,
+            imeVisible,
+            viewportHeight,
+            previousViewportHeight,
+            shrunk,
+          },
+        ]);
+      }
+    };
+
+    window.__cncImeInsets = (imeBottomDp: number, imeVisible: boolean) => {
+      emitImeInsets(imeBottomDp, imeVisible, true);
+    };
+
+    const handleHostViewportResize = () => {
+      const nextHeight = measureHostViewportHeight();
+      if (nextHeight <= 0 || nextHeight === lastViewportHeightRef.current) {
+        return;
+      }
+      emitImeInsets(imeInsetsRef.current.imeBottom, imeInsetsRef.current.imeVisible, false);
+    };
+
+    const visualViewport = window.visualViewport;
+    visualViewport?.addEventListener?.('resize', handleHostViewportResize);
+    window.addEventListener('resize', handleHostViewportResize);
+
+    let hostResizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      try {
+        hostResizeObserver = new ResizeObserver(() => {
+          handleHostViewportResize();
+        });
+        hostResizeObserver.observe(el);
+      } catch {
+        hostResizeObserver = null;
+      }
+    }
+
     let mediaQuery: MediaQueryList | null = null;
     const handleMediaChange = (evt: MediaQueryListEvent) => {
       dispatchSystemTheme(evt.matches ? 'dark' : 'light');
@@ -572,6 +739,10 @@ export function App() {
       delete window.__cncSsoSession;
       delete window.__cncSystemThemeChanged;
       delete window.__cncSafeAreaInsets;
+      delete window.__cncImeInsets;
+      visualViewport?.removeEventListener?.('resize', handleHostViewportResize);
+      window.removeEventListener('resize', handleHostViewportResize);
+      hostResizeObserver?.disconnect();
       mediaQuery?.removeEventListener?.('change', handleMediaChange);
       for (const mq of a11yQueries) {
         if (typeof mq.removeEventListener === 'function') {
@@ -600,6 +771,14 @@ export function App() {
       settled = true;
       setShellState('ready');
       lynxViewRef.current?.sendGlobalEvent('safeAreaInsetsChanged', [safeAreaRef.current]);
+      if (imeInsetsRef.current.imeVisible || imeInsetsRef.current.imeBottom > 0) {
+        lynxViewRef.current?.sendGlobalEvent('imeInsetsChanged', [
+          {
+            ...imeInsetsRef.current,
+            viewportHeight: lastViewportHeightRef.current,
+          },
+        ]);
+      }
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);

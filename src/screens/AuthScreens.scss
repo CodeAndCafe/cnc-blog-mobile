@@ -829,6 +829,147 @@
   text-overflow: ellipsis;
 }
 
+/* My Posts section */
+.profile-posts-card {
+  padding: 18px 20px;
+  gap: 12px;
+}
+
+.profile-posts-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+}
+
+.profile-posts-count-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: none;
+  background-color: var(--surface-control-tonal);
+  box-shadow: var(--tonal-specular-inset);
+  flex-shrink: 0;
+}
+
+.profile-posts-count-text {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-01);
+}
+
+.profile-posts-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 8px;
+}
+
+.profile-post-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  min-height: 54px;
+  padding: 10px 12px;
+  gap: 10px;
+  border-radius: 16px;
+  border: none;
+  background-color: var(--surface-control-tonal);
+  box-shadow: var(--tonal-specular-inset);
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: opacity 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+
+  &:active {
+    opacity: 0.84;
+    box-shadow: var(--tonal-active-glow);
+    transform: scale(0.985);
+  }
+}
+
+.profile-post-meta {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.profile-post-title {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 19px;
+  color: var(--color-01);
+  overflow-wrap: anywhere;
+}
+
+.profile-post-date {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-post-edit-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 0 12px;
+  gap: 5px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-card);
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+
+  &:active {
+    opacity: 0.82;
+    transform: scale(0.96);
+  }
+}
+
+.profile-post-edit-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-01);
+  white-space: nowrap;
+}
+
+.profile-posts-error-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 10px;
+}
+
+.profile-posts-error-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--color-05);
+}
+
 /* Web Ecosystem section */
 .profile-ecosystem-card {
   padding: 18px 20px;

@@ -245,6 +245,7 @@ page {
 .app-shell.a11y-reduce-transparency .notif-toast-card,
 .app-shell.a11y-reduce-transparency .notif-sheet-card,
 .app-shell.a11y-reduce-transparency .forward-sheet-card,
+.app-shell.a11y-reduce-transparency .external-share-sheet-card,
 .app-shell.a11y-reduce-transparency .chat-sheet-card,
 .app-shell.a11y-reduce-transparency .chat-thread-header,
 .app-shell.a11y-reduce-transparency .chat-composer,
@@ -271,6 +272,7 @@ page {
 
 .app-shell.a11y-reduce-transparency .notif-sheet-card,
 .app-shell.a11y-reduce-transparency .forward-sheet-card,
+.app-shell.a11y-reduce-transparency .external-share-sheet-card,
 .app-shell.a11y-reduce-transparency .chat-sheet-card {
   background-color: var(--surface-glass-sheet);
   background-image: none;
@@ -300,6 +302,9 @@ page {
 .app-shell.a11y-reduce-transparency .notif-sheet-tab,
 .app-shell.a11y-reduce-transparency .notif-toast-dismiss-btn,
 .app-shell.a11y-reduce-transparency .forward-sheet-close,
+.app-shell.a11y-reduce-transparency .external-share-sheet-close,
+.app-shell.a11y-reduce-transparency .external-share-copy-btn,
+.app-shell.a11y-reduce-transparency .external-share-forward-row,
 .app-shell.a11y-reduce-transparency .forward-tab-pill,
 .app-shell.a11y-reduce-transparency .forward-new-group-toggle {
   border: 1px solid var(--border-strong);
@@ -315,6 +320,7 @@ page {
 .app-shell.a11y-more-contrast .notif-toast-card,
 .app-shell.a11y-more-contrast .notif-sheet-card,
 .app-shell.a11y-more-contrast .forward-sheet-card,
+.app-shell.a11y-more-contrast .external-share-sheet-card,
 .app-shell.a11y-more-contrast .chat-sheet-card,
 .app-shell.a11y-more-contrast .notif-sheet-status,
 .app-shell.a11y-more-contrast .notif-sheet-mark-all,
@@ -322,6 +328,10 @@ page {
 .app-shell.a11y-more-contrast .notif-sheet-tab,
 .app-shell.a11y-more-contrast .notif-toast-dismiss-btn,
 .app-shell.a11y-more-contrast .forward-sheet-close,
+.app-shell.a11y-more-contrast .external-share-sheet-close,
+.app-shell.a11y-more-contrast .external-share-copy-btn,
+.app-shell.a11y-more-contrast .external-share-tile,
+.app-shell.a11y-more-contrast .external-share-forward-row,
 .app-shell.a11y-more-contrast .forward-tab-pill,
 .app-shell.a11y-more-contrast .forward-new-group-toggle,
 .app-shell.a11y-more-contrast .lynx-input-box,
@@ -351,6 +361,7 @@ page {
 .app-shell.a11y-reduce-motion .notif-toast-card,
 .app-shell.a11y-reduce-motion .notif-sheet-card,
 .app-shell.a11y-reduce-motion .forward-sheet-card,
+.app-shell.a11y-reduce-motion .external-share-sheet-card,
 .app-shell.a11y-reduce-motion .chat-sheet-card,
 .app-shell.a11y-reduce-motion .chat-conv-card,
 .app-shell.a11y-reduce-motion .chat-composer-send,

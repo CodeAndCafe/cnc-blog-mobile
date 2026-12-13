@@ -3,13 +3,16 @@ import dayjs from 'dayjs';
 
 import {
   ApiError,
+  canEditPost,
   createPost,
   getAbout,
   getCategories,
   getEffectiveApiBaseUrl,
   getHealth,
+  getPostDetail,
   getPublicCv,
   resolveMediaUrl,
+  updatePost,
   uploadImage,
 } from '../api/client';
 import { BrandLogo } from '../components/BrandLogo';
@@ -30,7 +33,12 @@ import {
   type TeamMemberKey,
 } from '../data/aboutTeam';
 import { useApp } from '../store/AppContext';
-import type { IAboutResponse, IHealthResponse, IPostItem } from '../types/models';
+import type {
+  IAboutResponse,
+  IHealthResponse,
+  IPostItem,
+  IUpdatePostPayload,
+} from '../types/models';
 import { getAuthorInitials } from '../utils/time';
 import './NewPostAndAboutScreens.scss';
 
@@ -75,14 +83,6 @@ function escapeHtmlText(text: string): string {
 export function isAllowedCoverImageUrl(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) {
-    return false;
-  }
-  const lower = trimmed.toLowerCase();
-  if (
-    !lower.startsWith('http://') &&
-    !lower.startsWith('https://') &&
-    !lower.startsWith('/images/')
-  ) {
     return false;
   }
   return resolveMediaUrl(trimmed).length > 0;
@@ -179,23 +179,39 @@ interface FieldErrors {
   content?: string;
 }
 
-export function NewPostScreen() {
-  const { t, auth, navigateAuth, openPost, bumpPostsVersion } = useApp();
+export interface NewPostScreenProps {
+  editingSlugOrId?: string;
+  initialPost?: IPostItem;
+}
 
+export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenProps = {}) {
+  const { t, auth, navigateAuth, openPost, bumpPostsVersion, goBack, finishEditPost } = useApp();
+
+  const isEditMode = Boolean(editingSlugOrId);
   const primaryIconColor = 'var(--color-01)';
 
   const [mode, setMode] = useState<ComposerMode>('edit');
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [image, setImage] = useState('');
+  const [editingPost, setEditingPost] = useState<IPostItem | null>(initialPost ?? null);
+  const [loadingExisting, setLoadingExisting] = useState<boolean>(
+    Boolean(editingSlugOrId && !initialPost?.content?.trim()),
+  );
+  const [loadExistingError, setLoadExistingError] = useState<string | null>(null);
+  const [loadExistingTick, setLoadExistingTick] = useState<number>(0);
+
+  const initialCoverImage = initialPost?.image || initialPost?.rawImage || '';
+  const [title, setTitle] = useState(initialPost?.title ?? '');
+  const [description, setDescription] = useState(initialPost?.description ?? '');
+  const [image, setImage] = useState(initialCoverImage);
   const [coverPreviewError, setCoverPreviewError] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
   const [failedPresets, setFailedPresets] = useState<Record<string, boolean>>({});
-  const [categories, setCategories] = useState<string[]>([]);
+  const [categories, setCategories] = useState<string[]>(
+    initialPost?.categories ? [...initialPost.categories] : [],
+  );
   const [categoryInput, setCategoryInput] = useState('');
   const [categorySuggestions, setCategorySuggestions] = useState<string[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
-  const [content, setContent] = useState('');
+  const [content, setContent] = useState(initialPost?.content ?? '');
   const [confirmReset, setConfirmReset] = useState(false);
 
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -203,10 +219,64 @@ export function NewPostScreen() {
   const [submitting, setSubmitting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const initialPostRef = useRef<IPostItem | undefined>(initialPost);
+  initialPostRef.current = initialPost;
+  const originalImageRef = useRef<string>(initialCoverImage);
+  const hasUserEditedRef = useRef<boolean>(false);
 
   const formattedContent = useMemo(() => formatContentToHtml(content), [content]);
   const isCategoryLimitReached = categories.length >= MAX_CATEGORIES;
   const resolvedCoverPreview = useMemo(() => resolveMediaUrl(image), [image]);
+
+  useEffect(() => {
+    if (!editingSlugOrId || !auth.isLoggedIn) {
+      return;
+    }
+    let cancelled = false;
+    const hasSeedContent = Boolean(initialPostRef.current?.content?.trim());
+    if (!hasSeedContent) {
+      setLoadingExisting(true);
+    }
+    setLoadExistingError(null);
+
+    getPostDetail(editingSlugOrId, auth.token ?? undefined)
+      .then((fresh) => {
+        if (cancelled) {
+          return;
+        }
+        const freshCover = fresh.image || fresh.rawImage || '';
+        originalImageRef.current = freshCover;
+        setEditingPost(fresh);
+        if (!hasUserEditedRef.current) {
+          setTitle(fresh.title || '');
+          setDescription(fresh.description || '');
+          setImage(freshCover);
+          setCategories(fresh.categories ? [...fresh.categories] : []);
+          setContent(fresh.content || '');
+        }
+        setLoadingExisting(false);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        if (!hasSeedContent) {
+          setLoadExistingError(
+            err instanceof Error && err.message ? err.message : t('pages.editPost.loadError'),
+          );
+        }
+        setLoadingExisting(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [editingSlugOrId, auth.isLoggedIn, auth.token, loadExistingTick, t]);
+
+  const isAuthorizedToEdit = useMemo(
+    () => !isEditMode || !editingPost || canEditPost(editingPost, auth),
+    [isEditMode, editingPost, auth],
+  );
 
   const isDirty = useMemo(
     () =>
@@ -250,19 +320,22 @@ export function NewPostScreen() {
 
   const previewPost = useMemo<IPostItem>(
     () => ({
-      id: 'draft-preview',
-      _id: 'draft-preview',
+      id: editingPost?.id || 'draft-preview',
+      _id: editingPost?._id || editingPost?.id || 'draft-preview',
       title: title.trim() || t('pages.newPost.postTitlePlaceholder'),
       description: description.trim() || t('pages.newPost.descriptionPlaceholder'),
       content: formattedContent,
       image: coverPreviewError ? '' : resolvedCoverPreview,
       categories,
-      slug: 'draft-preview',
-      createdAt: new Date().toISOString(),
-      user_id: auth.userId ?? undefined,
-      author: auth.user?.username ?? t('common.anonymous'),
+      slug: editingPost?.slug || 'draft-preview',
+      createdAt: editingPost?.createdAt || new Date().toISOString(),
+      updatedAt: editingPost?.updatedAt,
+      user_id: editingPost?.user_id ?? auth.userId ?? undefined,
+      author: editingPost?.author ?? auth.user?.username ?? t('common.anonymous'),
+      ...(editingPost?.authorProfile ? { authorProfile: editingPost.authorProfile } : {}),
     }),
     [
+      editingPost,
       title,
       description,
       formattedContent,
@@ -331,6 +404,7 @@ export function NewPostScreen() {
       if (!trimmed || categories.length >= MAX_CATEGORIES) {
         return;
       }
+      hasUserEditedRef.current = true;
       const alreadyExists = categories.some(
         (existing) => existing.toLowerCase() === trimmed.toLowerCase(),
       );
@@ -345,6 +419,7 @@ export function NewPostScreen() {
   );
 
   const removeCategory = useCallback((target: string) => {
+    hasUserEditedRef.current = true;
     setCategories((prev) => prev.filter((item) => item !== target));
   }, []);
 
@@ -396,6 +471,7 @@ export function NewPostScreen() {
           .then((res) => {
             const uploadedUrl = res.filePath || res.url || '';
             if (uploadedUrl) {
+              hasUserEditedRef.current = true;
               setImage(uploadedUrl);
               setCoverPreviewError(false);
               clearFieldError('image');
@@ -435,18 +511,23 @@ export function NewPostScreen() {
     const cleanImage = image.trim();
     const cleanContent = formattedContent.trim();
 
+    const isUnchangedLegacyImage =
+      isEditMode &&
+      cleanImage.length > 0 &&
+      cleanImage === originalImageRef.current.trim();
+
     if (!cleanTitle) {
       nextErrors.title = t('pages.newPost.validation_title');
     }
     if (!cleanDescription) {
       nextErrors.description = t('pages.newPost.validation_description');
     }
-    if (!cleanImage) {
+    if (!isEditMode && !cleanImage) {
       nextErrors.image = t('pages.newPost.validation_image');
-    } else if (!isAllowedCoverImageUrl(cleanImage)) {
+    } else if (cleanImage && !isUnchangedLegacyImage && !isAllowedCoverImageUrl(cleanImage)) {
       nextErrors.image = t('pages.newPost.validation_image_url');
     }
-    if (categories.length === 0) {
+    if (!isEditMode && categories.length === 0) {
       nextErrors.categories = t('pages.newPost.validation_categories');
     }
     if (!cleanContent) {
@@ -455,7 +536,10 @@ export function NewPostScreen() {
 
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
-      setSubmitError(Object.values(nextErrors)[0] ?? t('pages.newPost.publishFailed'));
+      setSubmitError(
+        Object.values(nextErrors)[0] ??
+          (isEditMode ? t('pages.editPost.saveFailed') : t('pages.newPost.publishFailed')),
+      );
       if (mode === 'preview') {
         setMode('edit');
       }
@@ -467,28 +551,44 @@ export function NewPostScreen() {
     setSubmitting(true);
 
     try {
-      const res = await createPost(
-        {
+      if (isEditMode && editingSlugOrId) {
+        const targetRef = editingPost?.id || editingPost?.slug || editingSlugOrId;
+        const updatePayload: IUpdatePostPayload = {
           title: cleanTitle,
           description: cleanDescription,
-          image: cleanImage,
-          categories,
           content: cleanContent,
-        },
-        auth.token ?? undefined,
-      );
+          categories,
+          image: cleanImage,
+        };
+        const res = await updatePost(targetRef, updatePayload, auth.token ?? undefined);
+        finishEditPost(res.post);
+      } else {
+        const res = await createPost(
+          {
+            title: cleanTitle,
+            description: cleanDescription,
+            image: cleanImage,
+            categories,
+            content: cleanContent,
+          },
+          auth.token ?? undefined,
+        );
 
-      bumpPostsVersion();
-      resetForm();
-      openPost(res.post.slug || res.post.id || res.post._id, res.post);
+        bumpPostsVersion();
+        resetForm();
+        openPost(res.post.slug || res.post.id || res.post._id, res.post);
+      }
     } catch (err) {
+      const fallbackError = isEditMode
+        ? t('pages.editPost.saveFailed')
+        : t('pages.newPost.publishFailed');
       const errMessage =
         err instanceof ApiError
           ? err.message
           : err instanceof Error
             ? err.message
-            : t('pages.newPost.publishFailed');
-      setSubmitError(errMessage || t('pages.newPost.publishFailed'));
+            : fallbackError;
+      setSubmitError(errMessage || fallbackError);
     } finally {
       setSubmitting(false);
     }
@@ -500,9 +600,13 @@ export function NewPostScreen() {
     image,
     categories,
     formattedContent,
+    isEditMode,
+    editingSlugOrId,
+    editingPost,
     t,
     mode,
     auth.token,
+    finishEditPost,
     bumpPostsVersion,
     resetForm,
     openPost,
@@ -532,14 +636,92 @@ export function NewPostScreen() {
     );
   }
 
+  if (isEditMode && loadingExisting && !editingPost?.content?.trim()) {
+    return (
+      <scroll-view className="screen-scroll" scroll-orientation="vertical">
+        <view className="screen-container compose-gate-screen">
+          <view className="card-surface compose-gate-card">
+            <text className="compose-gate-message">{t('pages.editPost.loading')}</text>
+          </view>
+        </view>
+      </scroll-view>
+    );
+  }
+
+  if (isEditMode && loadExistingError && !editingPost?.content?.trim()) {
+    return (
+      <scroll-view className="screen-scroll" scroll-orientation="vertical">
+        <view className="screen-container compose-gate-screen">
+          <view className="card-surface compose-gate-card">
+            <text className="compose-gate-title">{t('pages.editPost.loadError')}</text>
+            <text className="compose-gate-message">{loadExistingError}</text>
+            <view
+              className="btn-primary compose-gate-cta"
+              accessibility-element
+              accessibility-label={t('common.retry')}
+              bindtap={() => setLoadExistingTick((prev) => prev + 1)}
+            >
+              <text className="btn-primary-text">{t('common.retry')}</text>
+            </view>
+            <view
+              className="btn-outline compose-gate-cta"
+              accessibility-element
+              accessibility-label={t('common.back')}
+              bindtap={goBack}
+            >
+              <text className="btn-outline-text">{t('common.back')}</text>
+            </view>
+          </view>
+        </view>
+      </scroll-view>
+    );
+  }
+
+  if (isEditMode && !loadingExisting && editingPost && !isAuthorizedToEdit) {
+    return (
+      <scroll-view className="screen-scroll" scroll-orientation="vertical">
+        <view className="screen-container compose-gate-screen">
+          <view className="card-surface compose-gate-card">
+            <view className="compose-gate-badge">
+              <NavIcon name="edit" size={26} color={primaryIconColor} />
+            </view>
+            <text className="compose-gate-title">{t('pages.editPost.unauthorizedTitle')}</text>
+            <text className="compose-gate-message">{t('pages.editPost.unauthorizedMessage')}</text>
+            <view
+              className="btn-outline compose-gate-cta"
+              accessibility-element
+              accessibility-label={t('common.back')}
+              bindtap={goBack}
+            >
+              <text className="btn-outline-text">{t('common.back')}</text>
+            </view>
+          </view>
+        </view>
+      </scroll-view>
+    );
+  }
+
   return (
     <view className="compose-screen-shell">
       <scroll-view className="screen-scroll" scroll-orientation="vertical">
         <view className="screen-container write-about-screen compose-scroll-container">
           <view className="compose-header">
-            <text className="section-heading">{t('pages.newPost.title')}</text>
-            <text className="muted-text">{t('pages.newPost.subtitle')}</text>
+            <text className="section-heading">
+              {isEditMode ? t('pages.editPost.title') : t('pages.newPost.title')}
+            </text>
+            <text className="muted-text">
+              {isEditMode ? t('pages.editPost.subtitle') : t('pages.newPost.subtitle')}
+            </text>
           </view>
+
+          {isEditMode && !!editingPost?.slug && (
+            <view className="compose-slug-note">
+              <text className="compose-slug-path" text-maxline="1">
+                {`/blogs/${editingPost.slug}`}
+              </text>
+              <text className="compose-slug-hint">{t('pages.editPost.slugNote')}</text>
+            </view>
+          )}
 
           <view className="compose-segmented">
             <view
@@ -610,9 +792,11 @@ export function NewPostScreen() {
                   placeholder={t('pages.newPost.postTitlePlaceholder')}
                   value={title}
                   onChange={(val) => {
+                    hasUserEditedRef.current = true;
                     setTitle(val);
                     clearFieldError('title');
                   }}
+                  maxLength={300}
                   confirmType="next"
                   clearable
                   error={fieldErrors.title}
@@ -624,11 +808,13 @@ export function NewPostScreen() {
                   placeholder={t('pages.newPost.descriptionPlaceholder')}
                   value={description}
                   onChange={(val) => {
+                    hasUserEditedRef.current = true;
                     setDescription(val);
                     clearFieldError('description');
                   }}
                   multiline
                   rows={3}
+                  maxLength={1000}
                   error={fieldErrors.description}
                   disabled={submitting}
                 />
@@ -658,6 +844,7 @@ export function NewPostScreen() {
                           if (submitting || uploadingCover) {
                             return;
                           }
+                          hasUserEditedRef.current = true;
                           setImage(preset.url);
                           setCoverPreviewError(false);
                           clearFieldError('image');
@@ -714,10 +901,12 @@ export function NewPostScreen() {
                   placeholder={t('pages.newPost.coverImagePlaceholder')}
                   value={image}
                   onChange={(val) => {
+                    hasUserEditedRef.current = true;
                     setImage(val);
                     setCoverPreviewError(false);
                     clearFieldError('image');
                   }}
+                  maxLength={1000000}
                   clearable
                   error={fieldErrors.image}
                   disabled={submitting || uploadingCover}
@@ -832,11 +1021,13 @@ export function NewPostScreen() {
                   placeholder={t('pages.newPost.contentPlaceholder')}
                   value={content}
                   onChange={(val) => {
+                    hasUserEditedRef.current = true;
                     setContent(val);
                     clearFieldError('content');
                   }}
                   multiline
-                  rows={5}
+                  rows={isEditMode ? 8 : 5}
+                  maxLength={200000}
                   error={fieldErrors.content}
                   disabled={submitting}
                 />
@@ -846,7 +1037,11 @@ export function NewPostScreen() {
         </view>
       </scroll-view>
 
-      <view className="compose-docked-footer">
+      <view
+        className={
+          isEditMode ? 'compose-docked-footer compose-docked-footer--edit' : 'compose-docked-footer'
+        }
+      >
         {!!submitError && (
           <text className="compose-docked-error" text-maxline="2">
             {submitError}
@@ -854,7 +1049,43 @@ export function NewPostScreen() {
         )}
 
         <view className="compose-actions-row">
-          {confirmReset ? (
+          {isEditMode ? (
+            <>
+              <view
+                className={
+                  submitting || uploadingCover
+                    ? 'btn-outline compose-reset-btn btn-primary--disabled'
+                    : 'btn-outline compose-reset-btn'
+                }
+                accessibility-element
+                accessibility-label={t('common.cancel')}
+                bindtap={() => {
+                  if (!submitting && !uploadingCover) {
+                    goBack();
+                  }
+                }}
+              >
+                <text className="btn-outline-text">{t('common.cancel')}</text>
+              </view>
+
+              <view
+                className={
+                  submitting || uploadingCover
+                    ? 'btn-primary compose-publish-btn btn-primary--disabled'
+                    : 'btn-primary compose-publish-btn'
+                }
+                accessibility-element
+                accessibility-label={t('pages.editPost.saveBtn')}
+                bindtap={() => {
+                  void handlePublish();
+                }}
+              >
+                <text className="btn-primary-text">
+                  {submitting ? t('pages.editPost.saving') : t('pages.editPost.saveBtn')}
+                </text>
+              </view>
+            </>
+          ) : confirmReset ? (
             <>
               <view
                 className="btn-danger compose-confirm-reset-btn"

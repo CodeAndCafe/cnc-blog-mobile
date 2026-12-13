@@ -21,6 +21,8 @@ class AndroidBridge(
     private val onThemePresetChanged: (String) -> Unit = {},
     private val onOpenRauthySso: (String) -> Unit,
     private val onOpenExternalUrl: (String) -> Boolean,
+    private val onShareText: (String, String, String) -> Boolean = { _, _, _ -> false },
+    private val onCopyToClipboard: (String) -> Boolean = { false },
 ) {
 
     @JavascriptInterface
@@ -118,5 +120,38 @@ class AndroidBridge(
             return false
         }
         return onOpenExternalUrl(trimmed)
+    }
+
+    @JavascriptInterface
+    fun shareText(title: String?, text: String?, url: String?): Boolean {
+        val cleanTitle = title?.trim().orEmpty().take(300)
+        val cleanText = text?.trim().orEmpty().take(2000)
+        val cleanUrl = url?.trim().orEmpty().take(2048)
+
+        if (cleanUrl.isNotEmpty()) {
+            val uri = try {
+                Uri.parse(cleanUrl)
+            } catch (_: Throwable) {
+                return false
+            }
+            if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) {
+                return false
+            }
+        }
+
+        if (cleanTitle.isEmpty() && cleanText.isEmpty() && cleanUrl.isEmpty()) {
+            return false
+        }
+
+        return onShareText(cleanTitle, cleanText, cleanUrl)
+    }
+
+    @JavascriptInterface
+    fun copyToClipboard(text: String?): Boolean {
+        val cleanText = text?.trim().orEmpty()
+        if (cleanText.isEmpty() || cleanText.length > 8192) {
+            return false
+        }
+        return onCopyToClipboard(cleanText)
     }
 }

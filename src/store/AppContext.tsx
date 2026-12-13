@@ -100,6 +100,8 @@ export interface AppContextValue {
   navigateReplace: (route: ReplaceableRoute) => void;
   registerBackHandler: (id: string, priority: number, handler: BackHandler) => () => void;
   openPost: (slugOrTitle: string, post?: IPostItem, highlightCommentId?: string) => void;
+  openEditPost: (post: IPostItem) => void;
+  finishEditPost: (updatedPost: IPostItem) => void;
   openChat: (conversationId?: string) => void;
   openAbout: () => void;
   navigateAuth: (screen: AuthScreenName) => void;
@@ -135,6 +137,11 @@ export interface AppContextValue {
   forwardModalHint: string | null;
   openForwardPost: (post: IPostItem, hint?: string | null) => void;
   closeForwardPost: () => void;
+  externalSharePost: IPostItem | null;
+  openExternalShare: (post: IPostItem) => void;
+  closeExternalShare: () => void;
+  shareNative: (payload: { title: string; text?: string; url: string }) => Promise<boolean>;
+  copyTextToClipboard: (text: string) => Promise<boolean>;
   dmPostAuthor: (post: IPostItem) => Promise<void>;
   markChatRead: (conversationId: string) => Promise<void>;
   openExternalUrl: (url: string) => boolean;
@@ -464,6 +471,7 @@ function routeToTab(route: ScreenRoute): TabKey {
   switch (route.name) {
     case 'home':
     case 'post-detail':
+    case 'edit-post':
       return 'home';
     case 'chat':
       return 'chat';
@@ -625,6 +633,7 @@ export function AppProvider({
   >({});
   const [forwardModalPost, setForwardModalPost] = useState<IPostItem | null>(null);
   const [forwardModalHint, setForwardModalHint] = useState<string | null>(null);
+  const [externalSharePost, setExternalSharePost] = useState<IPostItem | null>(null);
   const [chatThreadActiveState, setChatThreadActiveState] = useState<boolean>(false);
 
   const backHandlersRef = useRef<Map<string, RegisteredBackHandler>>(new Map());
@@ -1106,8 +1115,152 @@ export function AppProvider({
     return false;
   }, []);
 
+  const shareNative = useCallback(
+    async (payload: { title: string; text?: string; url: string }): Promise<boolean> => {
+      const title = payload.title?.trim() || '';
+      const text = payload.text?.trim() || title;
+      const safeUrl = payload.url ? (isValidHttpsUrl(payload.url) ?? '') : '';
+      if (!title && !text && !safeUrl) {
+        return false;
+      }
+
+      const bridge = getNativeBridge();
+      if (bridge && typeof bridge.call === 'function') {
+        try {
+          const bridgeShared = await new Promise<boolean>((resolve) => {
+            let settled = false;
+            const finish = (ok: boolean) => {
+              if (!settled) {
+                settled = true;
+                resolve(ok);
+              }
+            };
+            const timer = setTimeout(() => finish(true), 350);
+            bridge.call?.('share.native', { title, text, url: safeUrl }, (res: unknown) => {
+              clearTimeout(timer);
+              if (res === false) {
+                finish(false);
+                return;
+              }
+              if (res && typeof res === 'object' && 'shared' in res) {
+                finish(Boolean((res as { shared?: unknown }).shared));
+                return;
+              }
+              finish(true);
+            });
+          });
+          if (bridgeShared) {
+            return true;
+          }
+        } catch {
+          // Fall through to Web Share API
+        }
+      }
+
+      try {
+        const nav =
+          typeof navigator !== 'undefined'
+            ? (navigator as unknown as {
+                share?: (data: { title?: string; text?: string; url?: string }) => Promise<void>;
+              })
+            : undefined;
+        if (nav && typeof nav.share === 'function') {
+          await nav.share({
+            title: title || undefined,
+            text: text || undefined,
+            url: safeUrl || undefined,
+          });
+          return true;
+        }
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === 'AbortError') {
+          return true;
+        }
+      }
+
+      return false;
+    },
+    [],
+  );
+
+  const copyTextToClipboard = useCallback(async (rawText: string): Promise<boolean> => {
+    const cleanText = rawText.trim();
+    if (!cleanText) {
+      return false;
+    }
+
+    const bridge = getNativeBridge();
+    if (bridge && typeof bridge.call === 'function') {
+      try {
+        const bridgeCopied = await new Promise<boolean>((resolve) => {
+          let settled = false;
+          const finish = (ok: boolean) => {
+            if (!settled) {
+              settled = true;
+              resolve(ok);
+            }
+          };
+          const timer = setTimeout(() => finish(true), 350);
+          bridge.call?.('clipboard.write', { text: cleanText }, (res: unknown) => {
+            clearTimeout(timer);
+            if (res === false) {
+              finish(false);
+              return;
+            }
+            if (res && typeof res === 'object' && 'copied' in res) {
+              finish(Boolean((res as { copied?: unknown }).copied));
+              return;
+            }
+            finish(true);
+          });
+        });
+        if (bridgeCopied) {
+          return true;
+        }
+      } catch {
+        // Fall through to clipboard API
+      }
+    }
+
+    try {
+      const nav =
+        typeof navigator !== 'undefined'
+          ? (navigator as unknown as {
+              clipboard?: { writeText?: (value: string) => Promise<void> };
+            })
+          : undefined;
+      if (nav?.clipboard && typeof nav.clipboard.writeText === 'function') {
+        await nav.clipboard.writeText(cleanText);
+        return true;
+      }
+    } catch {
+      // Fall through to execCommand fallback
+    }
+
+    try {
+      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+        const textarea = document.createElement('textarea');
+        textarea.value = cleanText;
+        textarea.setAttribute('readonly', 'true');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        const ok =
+          typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+        document.body.removeChild(textarea);
+        return ok;
+      }
+    } catch {
+      // Ignore DOM clipboard fallback errors
+    }
+
+    return false;
+  }, []);
+
   const navigateTab = useCallback((tab: TabKey) => {
     setNotificationsOpen(false);
+    setExternalSharePost(null);
     const currentTab = activeTabRef.current;
     const loggedIn = isLoggedInRef.current;
 
@@ -1202,6 +1355,7 @@ export function AppProvider({
         newTop &&
         newTop.name === nextRoute.name &&
         nextRoute.name !== 'post-detail' &&
+        nextRoute.name !== 'edit-post' &&
         nextRoute.name !== 'chat'
       ) {
         return { ...prev, [currentTab]: base };
@@ -1234,6 +1388,79 @@ export function AppProvider({
     },
     [],
   );
+
+  const openEditPost = useCallback((post: IPostItem) => {
+    setNotificationsOpen(false);
+    const slugOrId = post.id || post.slug || post._id;
+    if (!slugOrId) {
+      return;
+    }
+    const tab = activeTabRef.current;
+    setTabStacks((prev) => {
+      const stack = prev[tab] ?? [rootRouteForTab(tab, isLoggedInRef.current)];
+      const top = stack[stack.length - 1];
+      if (top && top.name === 'edit-post' && top.slugOrId === slugOrId) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [tab]: [...stack, { name: 'edit-post', slugOrId, initialPost: post }],
+      };
+    });
+  }, []);
+
+  const finishEditPost = useCallback((updatedPost: IPostItem) => {
+    setNotificationsOpen(false);
+    setPostsVersion((prev) => prev + 1);
+    const canonicalRef = updatedPost.slug || updatedPost.id || updatedPost._id;
+    const tab = activeTabRef.current;
+    setTabStacks((prev) => {
+      const stack = prev[tab] ?? [rootRouteForTab(tab, isLoggedInRef.current)];
+      const top = stack[stack.length - 1];
+      const below = stack.length >= 2 ? stack[stack.length - 2] : undefined;
+
+      if (top?.name === 'edit-post' && below?.name === 'post-detail') {
+        return {
+          ...prev,
+          [tab]: [
+            ...stack.slice(0, -2),
+            {
+              ...below,
+              slugOrTitle: canonicalRef || below.slugOrTitle,
+              initialPost: updatedPost,
+            },
+          ],
+        };
+      }
+
+      if (top?.name === 'edit-post') {
+        const base = stack.slice(0, -1);
+        return {
+          ...prev,
+          [tab]: [
+            ...base,
+            {
+              name: 'post-detail',
+              slugOrTitle: canonicalRef,
+              initialPost: updatedPost,
+            },
+          ],
+        };
+      }
+
+      return {
+        ...prev,
+        [tab]: [
+          ...stack,
+          {
+            name: 'post-detail',
+            slugOrTitle: canonicalRef,
+            initialPost: updatedPost,
+          },
+        ],
+      };
+    });
+  }, []);
 
   const openChat = useCallback((conversationId?: string) => {
     setNotificationsOpen(false);
@@ -1586,6 +1813,7 @@ export function AppProvider({
   const openForwardPost = useCallback(
     (post: IPostItem, hint: string | null = null) => {
       setNotificationsOpen(false);
+      setExternalSharePost(null);
       if (!token) {
         navigateAuth('login');
         return;
@@ -1599,6 +1827,17 @@ export function AppProvider({
   const closeForwardPost = useCallback(() => {
     setForwardModalPost(null);
     setForwardModalHint(null);
+  }, []);
+
+  const openExternalShare = useCallback((post: IPostItem) => {
+    setNotificationsOpen(false);
+    setForwardModalPost(null);
+    setForwardModalHint(null);
+    setExternalSharePost(post);
+  }, []);
+
+  const closeExternalShare = useCallback(() => {
+    setExternalSharePost(null);
   }, []);
 
   const markChatRead = useCallback(
@@ -2031,6 +2270,8 @@ export function AppProvider({
       navigateReplace,
       registerBackHandler,
       openPost,
+      openEditPost,
+      finishEditPost,
       openChat,
       openAbout,
       navigateAuth,
@@ -2066,6 +2307,11 @@ export function AppProvider({
       forwardModalHint,
       openForwardPost,
       closeForwardPost,
+      externalSharePost,
+      openExternalShare,
+      closeExternalShare,
+      shareNative,
+      copyTextToClipboard,
       dmPostAuthor,
       markChatRead,
       openExternalUrl,
@@ -2094,6 +2340,8 @@ export function AppProvider({
       navigateReplace,
       registerBackHandler,
       openPost,
+      openEditPost,
+      finishEditPost,
       openChat,
       openAbout,
       navigateAuth,
@@ -2129,6 +2377,11 @@ export function AppProvider({
       forwardModalHint,
       openForwardPost,
       closeForwardPost,
+      externalSharePost,
+      openExternalShare,
+      closeExternalShare,
+      shareNative,
+      copyTextToClipboard,
       dmPostAuthor,
       markChatRead,
       openExternalUrl,

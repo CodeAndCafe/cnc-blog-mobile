@@ -40,6 +40,7 @@
     "brand": "Code & Cafe",
     "back": "Quay lại",
     "article": "Bài viết",
+    "editPost": "Sửa bài viết",
     "login": "Đăng nhập",
     "account": "Tài khoản",
     "close": "Đóng",
@@ -199,7 +200,9 @@
       "not_found": "Không tìm thấy bài viết",
       "load_error": "Không tải được nội dung bài viết này.",
       "published_on": "Ngày đăng",
+      "updated_on": "Đã cập nhật",
       "author_label": "Tác giả",
+      "editPost": "Sửa bài viết",
       "empty_content": "Bài viết này chưa có nội dung."
     },
     "login": {
@@ -299,6 +302,10 @@
       "presetRose": "Sakura Velvet",
       "presetRoseDesc": "Hồng trầm tinh tế",
       "webEcosystemTitle": "Tính năng Web Code & Cafe",
+      "myPostsTitle": "Bài viết của tôi",
+      "myPostsEmpty": "Bạn chưa đăng bài viết nào.",
+      "myPostsLoadError": "Không tải được danh sách bài viết của bạn.",
+      "myPostsEditBtn": "Sửa",
       "openMyCv": "CV công khai của bạn",
       "openCvStudio": "CV Studio",
       "openInterviews": "Mục phỏng vấn",
@@ -347,6 +354,18 @@
       "validation_categories": "Thêm ít nhất một chuyên mục.",
       "publishFailed": "Không đăng được bài viết."
     },
+    "editPost": {
+      "title": "Chỉnh sửa bài viết",
+      "subtitle": "Cập nhật nội dung bài viết đã đăng trên Code & Cafe",
+      "loading": "Đang tải nội dung bài viết...",
+      "loadError": "Không tải được bài viết để chỉnh sửa.",
+      "unauthorizedTitle": "Không có quyền chỉnh sửa",
+      "unauthorizedMessage": "Bạn chỉ chỉnh sửa được bài viết do chính tài khoản mình đăng.",
+      "saveBtn": "Lưu thay đổi",
+      "saving": "Đang lưu...",
+      "saveFailed": "Không lưu được thay đổi bài viết.",
+      "slugNote": "Đường dẫn bài viết giữ nguyên sau khi lưu để các liên kết và bình luận cũ không bị lỗi."
+    },
     "about": {
       "title": "Giới thiệu Code & Cafe",
       "heroBadge": "Code & Cafe · 3 kỹ sư",
@@ -383,5 +402,18 @@
       "techStackTitle": "Công nghệ ứng dụng di động",
       "techStackDesc": "Xây dựng bằng Lynx (ReactLynx + Rspeedy + TypeScript + SCSS) nối tới Code & Cafe Rust API."
     }
+  },
+  "share": {
+    "button": "Chia sẻ",
+    "title": "Chia sẻ bài viết",
+    "subtitle": "Gửi bài viết ra mạng xã hội hoặc ứng dụng khác",
+    "nativeShare": "Chia sẻ qua ứng dụng khác",
+    "nativeShareHint": "Zalo, Messenger, Gmail, SMS và các app trên máy",
+    "copyLink": "Sao chép link",
+    "copied": "Đã sao chép",
+    "copiedFallback": "Đã sao chép liên kết bài viết vào bộ nhớ tạm.",
+    "platformsLabel": "Chia sẻ nhanh lên nền tảng",
+    "forwardInApp": "Chuyển tiếp trong CNC Messenger",
+    "forwardInAppHint": "Gửi vào nhóm hoặc nhắn riêng trên Code & Cafe"
   }
 }

@@ -4,6 +4,7 @@ import './styles/app.scss';
 
 import { getLynxRuntime } from './api/client';
 import { BottomTabBar } from './components/BottomTabBar';
+import { ExternalShareSheet } from './components/ExternalShareSheet';
 import { ForwardPostSheet } from './components/ForwardPostSheet';
 import { HeaderBar } from './components/HeaderBar';
 import { NotificationsSheet } from './components/NotificationsSheet';
@@ -228,6 +229,14 @@ function AppShell() {
             highlightCommentId={route.highlightCommentId}
           />
         );
+      case 'edit-post':
+        return (
+          <NewPostScreen
+            key={`edit-${route.slugOrId}`}
+            editingSlugOrId={route.slugOrId}
+            initialPost={route.initialPost}
+          />
+        );
       case 'chat':
         return <ChatScreen initialConversationId={route.conversationId} />;
       case 'write':
@@ -249,6 +258,7 @@ function AppShell() {
   const hideBottomTabBar =
     hideShellChrome ||
     route.name === 'post-detail' ||
+    route.name === 'edit-post' ||
     route.name === 'register' ||
     route.name === 'forgot-password' ||
     route.name === 'about';
@@ -280,6 +290,7 @@ function AppShell() {
       {!hideBottomTabBar && <BottomTabBar />}
       <NotificationsSheet />
       <ForwardPostSheet />
+      <ExternalShareSheet />
       <NotificationToast />
     </view>
   );

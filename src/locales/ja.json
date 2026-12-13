@@ -40,6 +40,7 @@
     "brand": "Code & Cafe",
     "back": "戻る",
     "article": "記事",
+    "editPost": "記事を編集",
     "login": "ログイン",
     "account": "アカウント",
     "close": "閉じる",
@@ -199,7 +200,9 @@
       "not_found": "記事が見つかりません",
       "load_error": "この記事を読み込めませんでした。",
       "published_on": "公開日",
+      "updated_on": "更新日",
       "author_label": "著者",
+      "editPost": "記事を編集",
       "empty_content": "この記事にはまだ本文がありません。"
     },
     "login": {
@@ -299,6 +302,10 @@
       "presetRose": "Sakura Velvet",
       "presetRoseDesc": "落ち着いたローズピンク",
       "webEcosystemTitle": "Code & Cafe Web 機能",
+      "myPostsTitle": "自分の記事",
+      "myPostsEmpty": "まだ投稿した記事はありません。",
+      "myPostsLoadError": "自分の記事を読み込めませんでした。",
+      "myPostsEditBtn": "編集",
       "openMyCv": "自分の公開CV",
       "openCvStudio": "CV Studio",
       "openInterviews": "面接体験記",
@@ -347,6 +354,18 @@
       "validation_categories": "カテゴリーを1つ以上追加してください。",
       "publishFailed": "記事の公開に失敗しました。"
     },
+    "editPost": {
+      "title": "記事を編集",
+      "subtitle": "Code & Cafe に公開済みの記事を更新します",
+      "loading": "記事を読み込み中...",
+      "loadError": "編集する記事を読み込めませんでした。",
+      "unauthorizedTitle": "この記事を編集できません",
+      "unauthorizedMessage": "自分のアカウントで投稿した記事のみ編集できます。",
+      "saveBtn": "変更を保存",
+      "saving": "保存中...",
+      "saveFailed": "記事の変更を保存できませんでした。",
+      "slugNote": "既存のリンクやコメントを保つため、記事URLスラッグは変更されません。"
+    },
     "about": {
       "title": "Code & Cafeについて",
       "heroBadge": "Code & Cafe · エンジニア3名",
@@ -383,5 +402,18 @@
       "techStackTitle": "モバイル技術スタック",
       "techStackDesc": "Lynx (ReactLynx + Rspeedy + TypeScript + SCSS) と Code & Cafe Rust API で構築されています。"
     }
+  },
+  "share": {
+    "button": "共有",
+    "title": "記事を共有",
+    "subtitle": "SNSや他のアプリにこの記事を送る",
+    "nativeShare": "他のアプリで共有",
+    "nativeShareHint": "LINE、Messenger、メールなど端末のアプリ",
+    "copyLink": "リンクをコピー",
+    "copied": "コピー済み",
+    "copiedFallback": "記事のリンクをクリップボードにコピーしました。",
+    "platformsLabel": "SNSへすばやく共有",
+    "forwardInApp": "CNC Messenger で転送",
+    "forwardInAppHint": "Code & Cafe のグループやDMへ送信"
   }
 }

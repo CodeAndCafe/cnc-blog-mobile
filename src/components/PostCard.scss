@@ -283,6 +283,13 @@
   box-shadow: var(--tonal-specular-inset);
 }
 
+.post-card-action-pill--edit {
+  border: none;
+  background-color: var(--prominent-fill);
+  background-image: var(--prominent-sheen);
+  box-shadow: var(--prominent-shadow);
+}
+
 .post-card-action-text {
   font-size: 12px;
   font-weight: 700;
@@ -293,6 +300,10 @@
 
 .post-card-action-text--primary {
   color: var(--color-01);
+}
+
+.post-card-action-text--edit {
+  color: #ffffff;
 }
 
 .app-shell.a11y-more-contrast .post-card {

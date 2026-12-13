@@ -82,7 +82,7 @@ function CompactSkeletonCard() {
 }
 
 export function HomeScreen() {
-  const { t, openPost, postsVersion } = useApp();
+  const { t, auth, openPost, postsVersion } = useApp();
 
   const [refreshTick, setRefreshTick] = useState(0);
   const [page, setPage] = useState(1);
@@ -107,7 +107,7 @@ export function HomeScreen() {
     setLoading(true);
     setError(null);
 
-    getPosts(page, POSTS_PAGE_SIZE)
+    getPosts(page, POSTS_PAGE_SIZE, auth.token ?? undefined)
       .then((res) => {
         if (cancelled) {
           return;
@@ -133,7 +133,7 @@ export function HomeScreen() {
     return () => {
       cancelled = true;
     };
-  }, [page, postsVersion, refreshTick, retryTick]);
+  }, [page, postsVersion, refreshTick, retryTick, auth.token]);
 
   // Debounced category search via getCategories(query)
   useEffect(() => {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from '@lynx-js/reac
 
 import {
   ApiError,
+  canEditPost,
   createPostComment,
   deleteComment,
   getLynxRuntime,
@@ -337,8 +338,18 @@ export function PostDetailScreen({
   initialPost,
   highlightCommentId,
 }: PostDetailScreenProps) {
-  const { t, locale, auth, openPost, navigateAuth, postsVersion, openForwardPost, dmPostAuthor } =
-    useApp();
+  const {
+    t,
+    locale,
+    auth,
+    openPost,
+    openEditPost,
+    navigateAuth,
+    postsVersion,
+    openForwardPost,
+    openExternalShare,
+    dmPostAuthor,
+  } = useApp();
 
   const primaryIconColor = 'var(--color-01)';
 
@@ -403,6 +414,12 @@ export function PostDetailScreen({
   }, [highlightCommentId]);
 
   useEffect(() => {
+    if (initialPost) {
+      setPost(initialPost);
+    }
+  }, [initialPost]);
+
+  useEffect(() => {
     setCoverImageError(false);
   }, [post?.image]);
 
@@ -427,7 +444,7 @@ export function PostDetailScreen({
     setErrorKind(null);
     setErrorDetail(null);
 
-    getPostDetail(slugOrTitle)
+    getPostDetail(slugOrTitle, auth.token ?? undefined)
       .then((fresh) => {
         if (cancelled) {
           return;
@@ -438,9 +455,13 @@ export function PostDetailScreen({
           description: fresh.description || seedPost?.description || '',
           content: fresh.content || seedPost?.content || '',
           image: fresh.image || seedPost?.image || '',
+          ...(fresh.rawImage || (!fresh.image && seedPost?.rawImage)
+            ? { rawImage: fresh.rawImage ?? seedPost?.rawImage }
+            : {}),
           categories:
             fresh.categories.length > 0 ? fresh.categories : (seedPost?.categories ?? []),
           createdAt: fresh.createdAt || seedPost?.createdAt || '',
+          updatedAt: fresh.updatedAt || seedPost?.updatedAt,
           user_id: fresh.user_id || seedPost?.user_id,
           author: fresh.author || seedPost?.author,
           authorProfile: fresh.authorProfile ?? seedPost?.authorProfile,
@@ -464,7 +485,7 @@ export function PostDetailScreen({
     return () => {
       cancelled = true;
     };
-  }, [slugOrTitle, reloadTick]);
+  }, [slugOrTitle, reloadTick, auth.token, postsVersion]);
 
   useEffect(() => {
     if (!activePostRef) {
@@ -969,13 +990,14 @@ export function PostDetailScreen({
       item.author.username &&
         authorDisplayName.trim().toLowerCase() !== item.author.username.trim().toLowerCase(),
     );
-    const isPostAuthor = Boolean(post?.user_id && item.author.id === post.user_id);
+    const postOwnerId = post?.user_id || post?.authorProfile?.id;
+    const isPostAuthor = Boolean(postOwnerId && item.author.id === postOwnerId);
     const isCommentOwner = Boolean(
       auth.isLoggedIn && (item.isOwner || (auth.userId && item.author.id === auth.userId)),
     );
     const canDelete = Boolean(
       isCommentOwner ||
-        (auth.isLoggedIn && auth.userId && post?.user_id && post.user_id === auth.userId),
+        (auth.isLoggedIn && auth.userId && postOwnerId && postOwnerId === auth.userId),
     );
     const relativeTime = formatRelativeTime(item.createdAt, t, locale);
     const wasEdited = isEditedComment(item.createdAt, item.updatedAt);
@@ -1152,6 +1174,17 @@ export function PostDetailScreen({
   };
 
   const formattedDate = post ? formatPostDate(post.createdAt, locale, false) : '';
+  const wasPostUpdated = useMemo(() => {
+    if (!post?.createdAt || !post?.updatedAt || post.createdAt === post.updatedAt) {
+      return false;
+    }
+    const createdMs = Date.parse(post.createdAt);
+    const updatedMs = Date.parse(post.updatedAt);
+    return Number.isFinite(createdMs) && Number.isFinite(updatedMs) && updatedMs - createdMs > 60_000;
+  }, [post?.createdAt, post?.updatedAt]);
+  const formattedUpdatedDate =
+    wasPostUpdated && post?.updatedAt ? formatPostDate(post.updatedAt, locale, false) : '';
+  const isPostOwner = useMemo(() => canEditPost(post, auth), [post, auth]);
   const postAuthorDisplay =
     post?.authorProfile?.fullName?.trim() ||
     post?.authorProfile?.username?.trim() ||
@@ -1167,12 +1200,26 @@ export function PostDetailScreen({
     replyTarget && sortedComments.some((item) => item.id === replyTarget.rootParentId),
   );
 
+  const handleEditPost = useCallback(() => {
+    if (!post || !isPostOwner) {
+      return;
+    }
+    openEditPost(post);
+  }, [post, isPostOwner, openEditPost]);
+
   const handleForwardPost = useCallback(() => {
     if (!post) {
       return;
     }
     openForwardPost(post);
   }, [post, openForwardPost]);
+
+  const handleExternalShare = useCallback(() => {
+    if (!post) {
+      return;
+    }
+    openExternalShare(post);
+  }, [post, openExternalShare]);
 
   const handleDmAuthor = useCallback(async () => {
     if (!post || dmSubmitting) {
@@ -1249,9 +1296,14 @@ export function PostDetailScreen({
             )}
 
             <view className="post-detail-header">
-              {(!!formattedDate || !!postAuthorDisplay) && (
+              {(!!formattedDate || !!formattedUpdatedDate || !!postAuthorDisplay) && (
                 <view className="post-detail-meta">
                   {!!formattedDate && <text className="post-detail-date">{formattedDate}</text>}
+                  {!!formattedUpdatedDate && (
+                    <text className="post-detail-date">
+                      {`${t('pages.detail.updated_on')} ${formattedUpdatedDate}`}
+                    </text>
+                  )}
                   {!!postAuthorDisplay && (
                     <text className="post-detail-author">
                       {`${t('pages.detail.author_label')} ${postAuthorDisplay}`}
@@ -1275,34 +1327,64 @@ export function PostDetailScreen({
               )}
 
               <view className="post-detail-share-bar">
+                {isPostOwner && (
+                  <view
+                    className="post-detail-share-btn post-detail-share-btn--edit"
+                    accessibility-element
+                    accessibility-label={t('pages.detail.editPost')}
+                    bindtap={handleEditPost}
+                  >
+                    <NavIcon name="edit" size={16} color="#ffffff" />
+                    <text className="post-detail-share-text post-detail-share-text--edit">
+                      {t('pages.detail.editPost')}
+                    </text>
+                  </view>
+                )}
+
                 <view
                   className="post-detail-share-btn post-detail-share-btn--primary"
-                  bindtap={handleForwardPost}
+                  accessibility-element
+                  accessibility-label={t('share.button')}
+                  bindtap={handleExternalShare}
                 >
                   <NavIcon name="share" size={16} color={primaryIconColor} />
                   <text className="post-detail-share-text post-detail-share-text--primary">
-                    {t('chat.forwardGroup')}
+                    {t('share.button')}
                   </text>
                 </view>
 
                 <view
-                  className={
-                    dmSubmitting
-                      ? 'post-detail-share-btn post-detail-share-btn--disabled'
-                      : 'post-detail-share-btn'
-                  }
-                  bindtap={() => {
-                    void handleDmAuthor();
-                  }}
+                  className="post-detail-share-btn"
+                  accessibility-element
+                  accessibility-label={t('chat.forwardGroup')}
+                  bindtap={handleForwardPost}
                 >
-                  <NavIcon name="chat" size={16} color={primaryIconColor} />
-                  <text className="post-detail-share-text">{t('chat.dmAuthor')}</text>
-                  {!!postAuthorHandle && (
-                    <text className="post-detail-share-handle" text-maxline="1">
-                      {postAuthorHandle}
-                    </text>
-                  )}
+                  <NavIcon name="send" size={16} color={primaryIconColor} />
+                  <text className="post-detail-share-text">
+                    {t('chat.forwardGroup')}
+                  </text>
                 </view>
+
+                {!isPostOwner && (
+                  <view
+                    className={
+                      dmSubmitting
+                        ? 'post-detail-share-btn post-detail-share-btn--disabled'
+                        : 'post-detail-share-btn'
+                    }
+                    bindtap={() => {
+                      void handleDmAuthor();
+                    }}
+                  >
+                    <NavIcon name="chat" size={16} color={primaryIconColor} />
+                    <text className="post-detail-share-text">{t('chat.dmAuthor')}</text>
+                    {!!postAuthorHandle && (
+                      <text className="post-detail-share-handle" text-maxline="1">
+                        {postAuthorHandle}
+                      </text>
+                    )}
+                  </view>
+                )}
               </view>
             </view>
 

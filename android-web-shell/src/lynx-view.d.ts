@@ -8,6 +8,11 @@ export interface NativeAndroidBridge {
   openRauthySso(url: string): void;
   setCanGoBack(canGoBack: boolean): void;
   setTheme(theme: string): void;
+  setThemePreference?: (pref: string) => void;
+  setThemePreset?: (preset: string) => void;
+  openExternalUrl?: (url: string) => boolean;
+  shareText?: (title: string, text: string, url: string) => boolean;
+  copyToClipboard?: (text: string) => boolean;
 }
 
 interface LynxViewJSXProps
@@ -38,6 +43,7 @@ declare global {
     __cncAndroidBack?: () => void;
     __cncSsoSession?: (token: string, userId: string) => void;
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;
+    __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
   }
 }
 

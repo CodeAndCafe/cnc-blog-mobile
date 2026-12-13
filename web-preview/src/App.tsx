@@ -64,6 +64,7 @@ declare global {
     __cncSsoSession?: (token: string, userId: string) => void;
     __cncSystemThemeChanged?: (theme: ThemeMode) => void;
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;
+    __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
   }
 }
 
@@ -234,6 +235,11 @@ export function App() {
   const [viewportPreset, setViewportPreset] = useState<ThemePresetId>(initialProps.themePreset);
   const themePreferenceRef = useRef<ThemePreference>(initialProps.themePreference);
   const systemThemeRef = useRef<ThemeMode>(initialProps.systemTheme);
+  const imeInsetsRef = useRef<{ imeBottom: number; imeVisible: boolean }>({
+    imeBottom: 0,
+    imeVisible: false,
+  });
+  const lastViewportHeightRef = useRef<number>(0);
 
   useLayoutEffect(() => {
     themePreferenceRef.current = initialProps.themePreference;
@@ -288,6 +294,71 @@ export function App() {
           }
           window.open(url, '_blank', 'noopener,noreferrer');
           return { opened: true };
+        }
+        case 'share.native': {
+          const title = typeof data?.title === 'string' ? data.title.trim() : '';
+          const text = typeof data?.text === 'string' ? data.text.trim() : '';
+          const url = typeof data?.url === 'string' ? data.url.trim() : '';
+          if (url && !isSafeHttpsUrl(url)) {
+            return { shared: false };
+          }
+          if (!title && !text && !url) {
+            return { shared: false };
+          }
+          if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+            void navigator.share({ title, text: text || title, url }).catch(() => {});
+            return { shared: true };
+          }
+          try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+              void navigator.clipboard.writeText(url || text || title).catch(() => {});
+              return { shared: true, copiedFallback: true };
+            }
+          } catch {
+            // Fall through to execCommand fallback.
+          }
+          try {
+            const textarea = document.createElement('textarea');
+            textarea.value = url || text || title;
+            textarea.setAttribute('readonly', 'true');
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            const copied = document.execCommand('copy');
+            document.body.removeChild(textarea);
+            return { shared: copied, copiedFallback: true };
+          } catch {
+            return { shared: false };
+          }
+        }
+        case 'clipboard.write': {
+          const text = typeof data?.text === 'string' ? data.text.trim() : '';
+          if (!text) {
+            return { copied: false };
+          }
+          try {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+              void navigator.clipboard.writeText(text).catch(() => {});
+              return { copied: true };
+            }
+          } catch {
+            // Fall through to execCommand fallback.
+          }
+          try {
+            const textarea = document.createElement('textarea');
+            textarea.value = text;
+            textarea.setAttribute('readonly', 'true');
+            textarea.style.position = 'fixed';
+            textarea.style.opacity = '0';
+            document.body.appendChild(textarea);
+            textarea.select();
+            const copied = document.execCommand('copy');
+            document.body.removeChild(textarea);
+            return { copied };
+          } catch {
+            return { copied: false };
+          }
         }
         case 'nav.canGoBack': {
           setCanGoBack(Boolean(data?.canGoBack));
@@ -379,6 +450,100 @@ export function App() {
       }
     };
 
+    const measureHostViewportHeight = (): number => {
+      const elHeight = el.clientHeight > 0 ? el.clientHeight : 0;
+      const vvHeight =
+        typeof window.visualViewport?.height === 'number' &&
+        Number.isFinite(window.visualViewport.height) &&
+        window.visualViewport.height > 0
+          ? window.visualViewport.height
+          : 0;
+      const winHeight =
+        typeof window.innerHeight === 'number' &&
+        Number.isFinite(window.innerHeight) &&
+        window.innerHeight > 0
+          ? window.innerHeight
+          : 0;
+      if (elHeight > 0 && vvHeight > 0) {
+        return Math.round(Math.min(elHeight, vvHeight));
+      }
+      return Math.round(elHeight || vvHeight || winHeight);
+    };
+
+    lastViewportHeightRef.current = measureHostViewportHeight();
+
+    const emitImeInsets = (
+      imeBottomRaw: number,
+      imeVisibleRaw: boolean,
+      syncGlobalProps: boolean,
+    ) => {
+      const imeBottom =
+        typeof imeBottomRaw === 'number' && Number.isFinite(imeBottomRaw) && imeBottomRaw >= 0
+          ? imeBottomRaw
+          : 0;
+      const imeVisible = Boolean(imeVisibleRaw) || imeBottom > 0;
+      const viewportHeight = measureHostViewportHeight();
+      const previousViewportHeight = lastViewportHeightRef.current;
+      if (viewportHeight > 0) {
+        lastViewportHeightRef.current = viewportHeight;
+      }
+      const shrunk =
+        previousViewportHeight > 0 &&
+        viewportHeight > 0 &&
+        viewportHeight < previousViewportHeight - 1;
+      const imeChanged =
+        imeInsetsRef.current.imeBottom !== imeBottom ||
+        imeInsetsRef.current.imeVisible !== imeVisible;
+      imeInsetsRef.current = { imeBottom, imeVisible };
+
+      if (lynxViewRef.current) {
+        if (syncGlobalProps || imeChanged) {
+          lynxViewRef.current.globalProps = {
+            ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+            imeBottom,
+            imeVisible,
+          };
+        }
+        lynxViewRef.current.sendGlobalEvent('imeInsetsChanged', [
+          {
+            imeBottom,
+            imeVisible,
+            viewportHeight,
+            previousViewportHeight,
+            shrunk,
+          },
+        ]);
+      }
+    };
+
+    window.__cncImeInsets = (imeBottomDp: number, imeVisible: boolean) => {
+      emitImeInsets(imeBottomDp, imeVisible, true);
+    };
+
+    const handleHostViewportResize = () => {
+      const nextHeight = measureHostViewportHeight();
+      if (nextHeight <= 0 || nextHeight === lastViewportHeightRef.current) {
+        return;
+      }
+      emitImeInsets(imeInsetsRef.current.imeBottom, imeInsetsRef.current.imeVisible, false);
+    };
+
+    const visualViewport = window.visualViewport;
+    visualViewport?.addEventListener?.('resize', handleHostViewportResize);
+    window.addEventListener('resize', handleHostViewportResize);
+
+    let hostResizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      try {
+        hostResizeObserver = new ResizeObserver(() => {
+          handleHostViewportResize();
+        });
+        hostResizeObserver.observe(el);
+      } catch {
+        hostResizeObserver = null;
+      }
+    }
+
     let mediaQuery: MediaQueryList | null = null;
     const handleMediaChange = (evt: MediaQueryListEvent) => {
       dispatchSystemTheme(evt.matches ? 'dark' : 'light');
@@ -421,6 +586,10 @@ export function App() {
       delete window.__cncSsoSession;
       delete window.__cncSystemThemeChanged;
       delete window.__cncSafeAreaInsets;
+      delete window.__cncImeInsets;
+      visualViewport?.removeEventListener?.('resize', handleHostViewportResize);
+      window.removeEventListener('resize', handleHostViewportResize);
+      hostResizeObserver?.disconnect();
       mediaQuery?.removeEventListener?.('change', handleMediaChange);
       for (const mq of a11yQueries) {
         if (typeof mq.removeEventListener === 'function') {

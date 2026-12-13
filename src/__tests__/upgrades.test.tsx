@@ -765,8 +765,12 @@ describe('AuthScreens & NewPostScreen security / validation', () => {
 
     expect(isAllowedCoverImageUrl('https://cdn.codeandcafe.com/a.png')).toBe(true);
     expect(isAllowedCoverImageUrl('/images/hero.png')).toBe(true);
+    expect(isAllowedCoverImageUrl('/uploads/legacy-cover.webp')).toBe(true);
+    expect(isAllowedCoverImageUrl('data:image/png;base64,iVBORw0KGgo=')).toBe(true);
     expect(isAllowedCoverImageUrl('javascript:alert(1)')).toBe(false);
     expect(isAllowedCoverImageUrl('data:image/svg+xml,<svg/>')).toBe(false);
+    expect(isAllowedCoverImageUrl('data:text/html,<script>alert(1)</script>')).toBe(false);
+    expect(isAllowedCoverImageUrl('//evil.example/a.png')).toBe(false);
     expect(isAllowedCoverImageUrl('ftp://example.com/a.png')).toBe(false);
 
     const sanitized = formatContentToHtml(
