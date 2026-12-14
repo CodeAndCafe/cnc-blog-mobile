@@ -146,7 +146,6 @@
     "loadMessagesError": "メッセージを読み込めませんでした。更新をタップして再試行してください。",
     "startDirectError": "ダイレクトチャットを開始できませんでした。",
     "addMembersError": "グループにメンバーを追加できませんでした。",
-    "forwardGroup": "グループへ転送",
     "dmAuthor": "著者にDM",
     "forwardTitle": "記事をチャットへ転送",
     "forwardHintPlaceholder": "メモを追加（任意）...",

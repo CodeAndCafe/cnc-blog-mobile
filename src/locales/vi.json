@@ -146,7 +146,6 @@
     "loadMessagesError": "Không tải được tin nhắn. Nhấn Làm mới để thử lại.",
     "startDirectError": "Không mở được cuộc trò chuyện riêng.",
     "addMembersError": "Không thêm được thành viên vào nhóm.",
-    "forwardGroup": "Chuyển tiếp nhóm",
     "dmAuthor": "Nhắn tác giả",
     "forwardTitle": "Chuyển tiếp bài viết",
     "forwardHintPlaceholder": "Thêm lời nhắn (tùy chọn)...",

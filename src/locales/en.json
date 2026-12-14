@@ -146,7 +146,6 @@
     "loadMessagesError": "Could not load messages. Tap Refresh to retry.",
     "startDirectError": "Could not open direct chat.",
     "addMembersError": "Could not add members to this group.",
-    "forwardGroup": "Forward Group",
     "dmAuthor": "DM Author",
     "forwardTitle": "Forward post to chat",
     "forwardHintPlaceholder": "Add a note (optional)...",
