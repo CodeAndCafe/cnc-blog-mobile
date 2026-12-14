@@ -35,6 +35,7 @@ import type {
   IPostAuthorProfile,
   IPostItem,
   IPostList,
+  IPostTranslations,
   IPublicCvData,
   IPublicCvResponse,
   IPublicCvUser,
@@ -46,9 +47,11 @@ import type {
   IUpdatePostResponse,
   IUploadImageResponse,
   IUserProfile,
+  LanguageCode,
   NotificationStreamPayload,
   RawPostItem,
 } from '../types/models';
+import { POST_LOCALE_ORDER, isSupportedPostLocale } from '../utils/postLocalization';
 
 export const DEFAULT_PRODUCTION_API_URL = 'https://api.codeandcafe.com';
 
@@ -434,12 +437,76 @@ export function normalizePost(raw: RawPostItem): IPostItem {
       ? cleanedRawImage
       : undefined;
 
+  const rawDefaultLocale =
+    typeof raw.defaultLocale === 'string' ? raw.defaultLocale.trim().toLowerCase() : '';
+  const defaultLocale: LanguageCode | undefined = isSupportedPostLocale(rawDefaultLocale)
+    ? rawDefaultLocale
+    : undefined;
+
+  let translations: IPostTranslations | undefined;
+  if (raw.translations && typeof raw.translations === 'object' && !Array.isArray(raw.translations)) {
+    const normalizedTranslations: IPostTranslations = {};
+    for (const [rawKey, rawEntry] of Object.entries(raw.translations as Record<string, unknown>)) {
+      const normalizedKey = rawKey.trim().toLowerCase();
+      if (
+        !isSupportedPostLocale(normalizedKey) ||
+        !rawEntry ||
+        typeof rawEntry !== 'object' ||
+        Array.isArray(rawEntry)
+      ) {
+        continue;
+      }
+      const entry = rawEntry as Record<string, unknown>;
+      const entryTitle = typeof entry.title === 'string' ? entry.title : '';
+      const entryDescription = typeof entry.description === 'string' ? entry.description : '';
+      const entryContent = typeof entry.content === 'string' ? entry.content : undefined;
+      if (
+        entryTitle.trim().length > 0 ||
+        entryDescription.trim().length > 0 ||
+        (entryContent !== undefined && entryContent.trim().length > 0)
+      ) {
+        normalizedTranslations[normalizedKey] =
+          entryContent !== undefined
+            ? { title: entryTitle, description: entryDescription, content: entryContent }
+            : { title: entryTitle, description: entryDescription };
+      }
+    }
+    if (Object.keys(normalizedTranslations).length > 0) {
+      translations = normalizedTranslations;
+    }
+  }
+
+  let availableLocales: LanguageCode[] | undefined;
+  if (Array.isArray(raw.availableLocales)) {
+    const seen = new Set<LanguageCode>();
+    const normalizedLocales: LanguageCode[] = [];
+    for (const item of raw.availableLocales) {
+      const normalizedCode = typeof item === 'string' ? item.trim().toLowerCase() : '';
+      if (isSupportedPostLocale(normalizedCode) && !seen.has(normalizedCode)) {
+        seen.add(normalizedCode);
+        normalizedLocales.push(normalizedCode);
+      }
+    }
+    if (normalizedLocales.length > 0) {
+      availableLocales = normalizedLocales;
+    }
+  }
+  if (!availableLocales && translations) {
+    const derived = POST_LOCALE_ORDER.filter((loc) => Boolean(translations?.[loc]));
+    if (derived.length > 0) {
+      availableLocales = derived;
+    }
+  }
+
   return {
     id: resolvedId || fallbackOid,
     _id: String(fallbackOid),
     title: typeof raw.title === 'string' ? raw.title : '',
     description: typeof raw.description === 'string' ? raw.description : '',
     content: typeof raw.content === 'string' ? raw.content : '',
+    ...(defaultLocale ? { defaultLocale } : {}),
+    ...(availableLocales ? { availableLocales } : {}),
+    ...(translations ? { translations } : {}),
     image: resolvedImage,
     ...(legacyRawImage ? { rawImage: legacyRawImage } : {}),
     categories: Array.isArray(raw.categories)

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from '@lynx-js/reac
 import { createGroupChat, forwardPostToChat, getChatUsers, resolveMediaUrl } from '../api/client';
 import { useApp } from '../store/AppContext';
 import type { IChatUserDirectory } from '../types/models';
+import { resolveLocalizedPost } from '../utils/postLocalization';
 import { BrandLogo } from './BrandLogo';
 import { LynxInput } from './LynxInput';
 import { NavIcon } from './NavIcons';
@@ -35,6 +36,7 @@ function getTouchY(e: TouchLikeEvent): number | null {
 export function ForwardPostSheet() {
   const {
     t,
+    locale,
     auth,
     chatConversations,
     forwardModalPost,
@@ -279,6 +281,7 @@ export function ForwardPostSheet() {
     return null;
   }
 
+  const localizedPost = resolveLocalizedPost(post, locale);
   const authorDisplay =
     post.authorProfile?.fullName || post.authorProfile?.username || post.author || '';
   const resolvedThumb = resolveMediaUrl(post.image);
@@ -351,11 +354,11 @@ export function ForwardPostSheet() {
               )}
               <view className="forward-post-preview-meta">
                 <text className="forward-post-preview-title" text-maxline="2">
-                  {post.title}
+                  {localizedPost?.title || post.title}
                 </text>
-                {!!post.description && (
+                {!!(localizedPost?.description || post.description) && (
                   <text className="forward-post-preview-desc" text-maxline="1">
-                    {post.description}
+                    {localizedPost?.description || post.description}
                   </text>
                 )}
                 {!!authorDisplay && (

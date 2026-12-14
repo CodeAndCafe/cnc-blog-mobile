@@ -230,7 +230,9 @@
       "updated_on": "更新日",
       "author_label": "著者",
       "editPost": "記事を編集",
-      "empty_content": "この記事にはまだ本文がありません。"
+      "empty_content": "この記事にはまだ本文がありません。",
+      "availableLanguages": "記事の言語",
+      "fallbackNotice": "この言語の翻訳はまだありません。{{language}}版を表示しています。"
     },
     "login": {
       "title": "アカウントにサインイン",
@@ -407,6 +409,12 @@
       "validation_image": "カバー画像URLを入力してください。",
       "validation_image_url": "カバー画像URLは http://、https://、または /images/ で始まる必要があります。",
       "validation_categories": "カテゴリーを1つ以上追加してください。",
+      "validation_incomplete_locale": "{{language}}のタイトル・概要・本文をすべて入力するか、このタブを空にしてください。",
+      "languageVersions": "記事の言語",
+      "completedLanguages": "{{count}}/{{total}} 作成済み",
+      "defaultLocaleBadge": "既定",
+      "setAsDefault": "既定に設定",
+      "editingLanguageHint": "編集中: {{language}}",
       "publishFailed": "記事の公開に失敗しました。"
     },
     "editPost": {

@@ -3,6 +3,7 @@ import { useEffect, useState } from '@lynx-js/react';
 import { resolveMediaUrl, canEditPost } from '../api/client';
 import { useOptionalApp } from '../store/AppContext';
 import type { IPostItem } from '../types/models';
+import { resolveLocalizedPost } from '../utils/postLocalization';
 import { formatPostDate } from '../utils/time';
 import { BrandLogo } from './BrandLogo';
 import { CategoryTag } from './CategoryTag';
@@ -31,6 +32,8 @@ export function PostCard({
   onEditPost,
 }: PostCardProps) {
   const app = useOptionalApp();
+  const activeLocale = app?.locale || 'vi';
+  const localized = resolveLocalizedPost(post, activeLocale);
   const isCompact = variant === 'compact';
   const formattedDate = formatPostDate(post.createdAt, app?.locale, isCompact);
   const shouldShowActions = showActions ?? variant === 'featured';
@@ -135,12 +138,12 @@ export function PostCard({
               className={isCompact ? 'post-card-title post-card-title--compact' : 'post-card-title'}
               text-maxline="2"
             >
-              {post.title}
+              {localized.title}
             </text>
             <text className="post-card-arrow">↗</text>
           </view>
 
-          {!!post.description && (
+          {!!localized.description && (
             <text
               className={
                 isCompact
@@ -149,7 +152,7 @@ export function PostCard({
               }
               text-maxline={isCompact ? '1' : '2'}
             >
-              {post.description}
+              {localized.description}
             </text>
           )}
 

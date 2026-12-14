@@ -186,6 +186,15 @@
   word-break: break-word;
 }
 
+.external-share-post-desc {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-05);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .external-share-post-url {
   font-size: 11px;
   line-height: 15px;

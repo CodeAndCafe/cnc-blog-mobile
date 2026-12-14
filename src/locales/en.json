@@ -230,7 +230,9 @@
       "updated_on": "Updated",
       "author_label": "Written by",
       "editPost": "Edit Post",
-      "empty_content": "This article has no body content yet."
+      "empty_content": "This article has no body content yet.",
+      "availableLanguages": "Article language",
+      "fallbackNotice": "Not available in this language yet. Showing {{language}}."
     },
     "login": {
       "title": "Sign in to your account",
@@ -407,6 +409,12 @@
       "validation_image": "Cover image URL is required.",
       "validation_image_url": "Cover image URL must start with http://, https://, or /images/.",
       "validation_categories": "Add at least one category.",
+      "validation_incomplete_locale": "Complete title, description, and content for {{language}}, or clear that tab.",
+      "languageVersions": "Article Languages",
+      "completedLanguages": "{{count}}/{{total}} ready",
+      "defaultLocaleBadge": "Default",
+      "setAsDefault": "Set as default",
+      "editingLanguageHint": "Editing: {{language}}",
       "publishFailed": "Failed to publish post."
     },
     "editPost": {

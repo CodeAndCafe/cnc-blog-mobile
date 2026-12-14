@@ -26,6 +26,7 @@ import type {
   IPostItem,
   IReplyToUser,
 } from '../types/models';
+import { POST_LOCALE_SHORT_LABELS, resolveLocalizedPost } from '../utils/postLocalization';
 import { formatPostDate, formatRelativeTime, getAuthorInitials } from '../utils/time';
 import './PostDetailScreen.scss';
 
@@ -341,6 +342,7 @@ export function PostDetailScreen({
   const {
     t,
     locale,
+    setLocale,
     auth,
     openPost,
     openEditPost,
@@ -456,6 +458,15 @@ export function PostDetailScreen({
           image: fresh.image || seedPost?.image || '',
           ...(fresh.rawImage || (!fresh.image && seedPost?.rawImage)
             ? { rawImage: fresh.rawImage ?? seedPost?.rawImage }
+            : {}),
+          ...(fresh.defaultLocale ?? seedPost?.defaultLocale
+            ? { defaultLocale: fresh.defaultLocale ?? seedPost?.defaultLocale }
+            : {}),
+          ...(fresh.availableLocales ?? seedPost?.availableLocales
+            ? { availableLocales: fresh.availableLocales ?? seedPost?.availableLocales }
+            : {}),
+          ...(fresh.translations ?? seedPost?.translations
+            ? { translations: fresh.translations ?? seedPost?.translations }
             : {}),
           categories:
             fresh.categories.length > 0 ? fresh.categories : (seedPost?.categories ?? []),
@@ -1172,6 +1183,8 @@ export function PostDetailScreen({
     );
   };
 
+  const localizedPost = useMemo(() => resolveLocalizedPost(post, locale), [post, locale]);
+  const showLocaleSwitcher = localizedPost.availableLocales.length > 1;
   const formattedDate = post ? formatPostDate(post.createdAt, locale, false) : '';
   const wasPostUpdated = useMemo(() => {
     if (!post?.createdAt || !post?.updatedAt || post.createdAt === post.updatedAt) {
@@ -1288,7 +1301,10 @@ export function PostDetailScreen({
             )}
 
             <view className="post-detail-header">
-              {(!!formattedDate || !!formattedUpdatedDate || !!postAuthorDisplay) && (
+              {(!!formattedDate ||
+                !!formattedUpdatedDate ||
+                !!postAuthorDisplay ||
+                showLocaleSwitcher) && (
                 <view className="post-detail-meta">
                   {!!formattedDate && <text className="post-detail-date">{formattedDate}</text>}
                   {!!formattedUpdatedDate && (
@@ -1301,13 +1317,59 @@ export function PostDetailScreen({
                       {`${t('pages.detail.author_label')} ${postAuthorDisplay}`}
                     </text>
                   )}
+                  {showLocaleSwitcher && (
+                    <view
+                      className="post-detail-locale-switcher"
+                      accessibility-element={false}
+                      accessibility-label={t('pages.detail.availableLanguages')}
+                    >
+                      {localizedPost.availableLocales.map((loc) => {
+                        const active = localizedPost.resolvedLocale === loc;
+                        return (
+                          <view
+                            key={loc}
+                            className={
+                              active
+                                ? 'post-detail-locale-pill post-detail-locale-pill--active'
+                                : 'post-detail-locale-pill'
+                            }
+                            accessibility-element={true}
+                            accessibility-label={t(`common.language.${loc}`)}
+                            accessibility-traits={active ? 'selected' : 'button'}
+                            bindtap={() => setLocale(loc)}
+                          >
+                            <text
+                              className={
+                                active
+                                  ? 'post-detail-locale-pill-text post-detail-locale-pill-text--active'
+                                  : 'post-detail-locale-pill-text'
+                              }
+                            >
+                              {POST_LOCALE_SHORT_LABELS[loc]}
+                            </text>
+                          </view>
+                        );
+                      })}
+                    </view>
+                  )}
                 </view>
               )}
 
-              <text className="post-detail-title">{post.title || slugOrTitle}</text>
+              {localizedPost.isFallback && (
+                <view className="post-detail-fallback-note">
+                  <NavIcon name="globe" size={14} color="var(--ink-muted)" />
+                  <text className="post-detail-fallback-text">
+                    {t('pages.detail.fallbackNotice', {
+                      language: t(`common.language.${localizedPost.resolvedLocale}`),
+                    })}
+                  </text>
+                </view>
+              )}
 
-              {!!post.description && (
-                <text className="post-detail-description">{post.description}</text>
+              <text className="post-detail-title">{localizedPost.title || slugOrTitle}</text>
+
+              {!!localizedPost.description && (
+                <text className="post-detail-description">{localizedPost.description}</text>
               )}
 
               {post.categories.length > 0 && (
@@ -1380,7 +1442,7 @@ export function PostDetailScreen({
             )}
 
             <view className="post-detail-body-card">
-              {loading && !post.content.trim() ? (
+              {loading && !localizedPost.content.trim() ? (
                 <view className="post-detail-body-skeleton">
                   <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
                   <view className="skeleton-block post-detail-skel post-detail-skeleton-line" />
@@ -1390,7 +1452,7 @@ export function PostDetailScreen({
                 </view>
               ) : (
                 <HtmlRichContent
-                  html={post.content}
+                  html={localizedPost.content}
                   emptyText={t('pages.detail.empty_content')}
                 />
               )}

@@ -157,6 +157,14 @@ export interface IPostAuthorProfile {
   avatarUrl: string;
 }
 
+export interface IPostTranslation {
+  title: string;
+  description: string;
+  content?: string;
+}
+
+export type IPostTranslations = Partial<Record<LanguageCode, IPostTranslation>>;
+
 export interface RawPostItem {
   id?: string | number;
   post_id?: string | number;
@@ -169,6 +177,9 @@ export interface RawPostItem {
   title?: string;
   description?: string;
   content?: string;
+  defaultLocale?: LanguageCode;
+  availableLocales?: LanguageCode[];
+  translations?: IPostTranslations;
   image?: string;
   categories?: string[];
   slug?: string;
@@ -185,6 +196,9 @@ export interface IPostItem {
   title: string;
   description: string;
   content: string;
+  defaultLocale?: LanguageCode;
+  availableLocales?: LanguageCode[];
+  translations?: IPostTranslations;
   image: string;
   rawImage?: string;
   categories: string[];
@@ -215,6 +229,9 @@ export interface ICreatePostPayload {
   image: string;
   categories: string[];
   content: string;
+  defaultLocale?: LanguageCode;
+  availableLocales?: LanguageCode[];
+  translations?: IPostTranslations;
   user_id?: string;
   status?: number;
 }
@@ -228,6 +245,9 @@ export interface IUpdatePostPayload {
   title: string;
   description: string;
   content: string;
+  defaultLocale?: LanguageCode;
+  availableLocales?: LanguageCode[];
+  translations?: IPostTranslations;
   image?: string;
   categories?: string[];
 }

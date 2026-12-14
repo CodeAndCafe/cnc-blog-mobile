@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from '@lynx-js/reac
 
 import { resolveMediaUrl } from '../api/client';
 import { useApp } from '../store/AppContext';
+import { resolveLocalizedPost } from '../utils/postLocalization';
 import {
   buildCanonicalPostUrl,
   buildMobileSharePlatforms,
@@ -38,6 +39,7 @@ function getTouchY(e: TouchLikeEvent): number | null {
 export function ExternalShareSheet() {
   const {
     t,
+    locale,
     externalSharePost,
     closeExternalShare,
     openForwardPost,
@@ -90,8 +92,15 @@ export function ExternalShareSheet() {
     };
   }, [clearCopyTimer]);
 
+  const localizedPost = useMemo(
+    () => (post ? resolveLocalizedPost(post, locale) : null),
+    [post, locale],
+  );
   const canonicalUrl = useMemo(() => (post ? buildCanonicalPostUrl(post) : ''), [post]);
-  const platforms = useMemo(() => (post ? buildMobileSharePlatforms(post) : []), [post]);
+  const platforms = useMemo(
+    () => (post ? buildMobileSharePlatforms(post, locale) : []),
+    [post, locale],
+  );
 
   const markCopiedFeedback = useCallback(
     (banner?: string) => {
@@ -123,7 +132,7 @@ export function ExternalShareSheet() {
     if (!post) {
       return;
     }
-    const payload = buildNativeSharePayload(post);
+    const payload = buildNativeSharePayload(post, locale);
     const shared = await shareNative(payload);
     if (!shared) {
       const copiedOk = await copyTextToClipboard(payload.url);
@@ -131,7 +140,7 @@ export function ExternalShareSheet() {
         markCopiedFeedback(t('share.copiedFallback'));
       }
     }
-  }, [post, shareNative, copyTextToClipboard, markCopiedFeedback, t]);
+  }, [post, locale, shareNative, copyTextToClipboard, markCopiedFeedback, t]);
 
   const handleSelectPlatform = useCallback(
     (option: MobileShareOption) => {
@@ -255,8 +264,13 @@ export function ExternalShareSheet() {
               )}
               <view className="external-share-post-meta">
                 <text className="external-share-post-title" text-maxline="2">
-                  {post.title}
+                  {localizedPost?.title || post.title}
                 </text>
+                {!!localizedPost?.description && (
+                  <text className="external-share-post-desc" text-maxline="1">
+                    {localizedPost.description}
+                  </text>
+                )}
                 <text className="external-share-post-url" text-maxline="1">
                   {canonicalUrl}
                 </text>

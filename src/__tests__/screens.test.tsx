@@ -439,6 +439,14 @@ describe('CNC Blog Mobile Screens', () => {
         image: 'https://example.com/cover.png',
         categories: ['Lynx'],
         content: '<p>Hello CNC Blog</p>',
+        defaultLocale: 'en',
+        translations: {
+          en: {
+            title: 'Publishing from Lynx',
+            description: 'End-to-end composer test',
+            content: '<p>Hello CNC Blog</p>',
+          },
+        },
       });
       expect(navigatedRoute.name).toBe('post-detail');
     });
@@ -2339,6 +2347,14 @@ describe('CNC Blog Mobile Screens', () => {
         content: '<h2>Updated Heading</h2><p>Freshly revised content.</p>',
         image: 'https://example.com/legacy-cover.png',
         categories: ['Rust', 'Legacy'],
+        defaultLocale: 'vi',
+        translations: {
+          vi: {
+            title: 'Legacy Rust Notes (Revised)',
+            description: 'Old summary before editing',
+            content: '<h2>Updated Heading</h2><p>Freshly revised content.</p>',
+          },
+        },
       });
       expect(observedRoute.name).toBe('post-detail');
       expect(getByText('Legacy Rust Notes (Revised)')).toBeTruthy();

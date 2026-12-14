@@ -7,6 +7,7 @@ import { NavIcon } from '../components/NavIcons';
 import { PostCard } from '../components/PostCard';
 import { useApp } from '../store/AppContext';
 import type { IPostItem } from '../types/models';
+import { resolveLocalizedPost } from '../utils/postLocalization';
 import './HomeScreen.scss';
 
 const POSTS_PAGE_SIZE = 6;
@@ -82,7 +83,7 @@ function CompactSkeletonCard() {
 }
 
 export function HomeScreen() {
-  const { t, auth, openPost, postsVersion } = useApp();
+  const { t, locale, auth, openPost, postsVersion } = useApp();
 
   const [refreshTick, setRefreshTick] = useState(0);
   const [page, setPage] = useState(1);
@@ -242,8 +243,12 @@ export function HomeScreen() {
     if (trimmedSearch) {
       const q = trimmedSearch.toLowerCase();
       result = result.filter((post) => {
-        const titleMatch = post.title.toLowerCase().includes(q);
-        const descMatch = post.description.toLowerCase().includes(q);
+        const localized = resolveLocalizedPost(post, locale);
+        const titleMatch =
+          localized.title.toLowerCase().includes(q) || post.title.toLowerCase().includes(q);
+        const descMatch =
+          localized.description.toLowerCase().includes(q) ||
+          post.description.toLowerCase().includes(q);
         const catMatch = post.categories.some((cat) => cat.toLowerCase().includes(q));
         const authorMatch = (
           post.authorProfile?.fullName ||
@@ -257,7 +262,7 @@ export function HomeScreen() {
       });
     }
     return result;
-  }, [posts, selectedCategory, trimmedSearch]);
+  }, [posts, selectedCategory, trimmedSearch, locale]);
 
   const isFilterActive = selectedCategory !== null || trimmedSearch.length > 0;
   const isPrevDisabled = loading || page <= 1;

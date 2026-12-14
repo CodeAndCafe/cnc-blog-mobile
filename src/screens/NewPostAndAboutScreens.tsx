@@ -35,10 +35,18 @@ import {
 import { useApp } from '../store/AppContext';
 import type {
   IAboutResponse,
+  ICreatePostPayload,
   IHealthResponse,
   IPostItem,
+  IPostTranslations,
   IUpdatePostPayload,
+  LanguageCode,
 } from '../types/models';
+import {
+  POST_LOCALE_ORDER,
+  POST_LOCALE_SHORT_LABELS,
+  isSupportedPostLocale,
+} from '../utils/postLocalization';
 import { getAuthorInitials } from '../utils/time';
 import './NewPostAndAboutScreens.scss';
 
@@ -179,28 +187,136 @@ interface FieldErrors {
   content?: string;
 }
 
+interface LocaleDraft {
+  title: string;
+  description: string;
+  content: string;
+}
+
+type LocaleDrafts = Record<LanguageCode, LocaleDraft>;
+type DraftStatus = 'empty' | 'partial' | 'complete';
+
+function createEmptyDrafts(): LocaleDrafts {
+  return {
+    vi: { title: '', description: '', content: '' },
+    en: { title: '', description: '', content: '' },
+    ja: { title: '', description: '', content: '' },
+  };
+}
+
+function getDraftStatus(draft: LocaleDraft): DraftStatus {
+  const hasTitle = draft.title.trim().length > 0;
+  const hasDesc = draft.description.trim().length > 0;
+  const hasContent = draft.content.trim().length > 0;
+  if (!hasTitle && !hasDesc && !hasContent) {
+    return 'empty';
+  }
+  if (hasTitle && hasDesc && hasContent) {
+    return 'complete';
+  }
+  return 'partial';
+}
+
+function hasPostBodyContent(post: IPostItem | null | undefined): boolean {
+  if (!post) {
+    return false;
+  }
+  if (post.content?.trim()) {
+    return true;
+  }
+  if (post.translations && typeof post.translations === 'object') {
+    return POST_LOCALE_ORDER.some((loc) => Boolean(post.translations?.[loc]?.content?.trim()));
+  }
+  return false;
+}
+
+function seedDraftsFromPost(
+  post: IPostItem | null | undefined,
+  appLocale: LanguageCode,
+): {
+  drafts: LocaleDrafts;
+  defaultLocale: LanguageCode;
+  activeLocale: LanguageCode;
+} {
+  const safeAppLocale: LanguageCode = isSupportedPostLocale(appLocale) ? appLocale : 'vi';
+  if (!post) {
+    return {
+      drafts: createEmptyDrafts(),
+      defaultLocale: safeAppLocale,
+      activeLocale: safeAppLocale,
+    };
+  }
+
+  const resolvedDefault: LanguageCode = isSupportedPostLocale(post.defaultLocale)
+    ? post.defaultLocale
+    : 'vi';
+  const drafts = createEmptyDrafts();
+
+  if (post.translations && typeof post.translations === 'object') {
+    for (const loc of POST_LOCALE_ORDER) {
+      const entry = post.translations[loc];
+      if (entry) {
+        drafts[loc] = {
+          title: typeof entry.title === 'string' ? entry.title : '',
+          description: typeof entry.description === 'string' ? entry.description : '',
+          content: typeof entry.content === 'string' ? entry.content : '',
+        };
+      }
+    }
+  }
+
+  if (
+    getDraftStatus(drafts[resolvedDefault]) === 'empty' &&
+    (post.title?.trim() || post.description?.trim() || post.content?.trim())
+  ) {
+    drafts[resolvedDefault] = {
+      title: post.title || '',
+      description: post.description || '',
+      content: post.content || '',
+    };
+  } else if (!drafts[resolvedDefault].content.trim() && post.content?.trim()) {
+    drafts[resolvedDefault] = {
+      ...drafts[resolvedDefault],
+      content: post.content,
+    };
+  }
+
+  const activeLocale: LanguageCode =
+    getDraftStatus(drafts[safeAppLocale]) !== 'empty' ? safeAppLocale : resolvedDefault;
+
+  return {
+    drafts,
+    defaultLocale: resolvedDefault,
+    activeLocale,
+  };
+}
+
 export interface NewPostScreenProps {
   editingSlugOrId?: string;
   initialPost?: IPostItem;
 }
 
 export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenProps = {}) {
-  const { t, auth, navigateAuth, openPost, bumpPostsVersion, goBack, finishEditPost } = useApp();
+  const { t, locale, auth, navigateAuth, openPost, bumpPostsVersion, goBack, finishEditPost } =
+    useApp();
 
   const isEditMode = Boolean(editingSlugOrId);
   const primaryIconColor = 'var(--color-01)';
 
+  const [initialSeed] = useState(() => seedDraftsFromPost(initialPost, locale));
+
   const [mode, setMode] = useState<ComposerMode>('edit');
   const [editingPost, setEditingPost] = useState<IPostItem | null>(initialPost ?? null);
   const [loadingExisting, setLoadingExisting] = useState<boolean>(
-    Boolean(editingSlugOrId && !initialPost?.content?.trim()),
+    Boolean(editingSlugOrId && !hasPostBodyContent(initialPost)),
   );
   const [loadExistingError, setLoadExistingError] = useState<string | null>(null);
   const [loadExistingTick, setLoadExistingTick] = useState<number>(0);
 
   const initialCoverImage = initialPost?.image || initialPost?.rawImage || '';
-  const [title, setTitle] = useState(initialPost?.title ?? '');
-  const [description, setDescription] = useState(initialPost?.description ?? '');
+  const [drafts, setDrafts] = useState<LocaleDrafts>(() => initialSeed.drafts);
+  const [defaultLocale, setDefaultLocale] = useState<LanguageCode>(() => initialSeed.defaultLocale);
+  const [activeLocale, setActiveLocale] = useState<LanguageCode>(() => initialSeed.activeLocale);
   const [image, setImage] = useState(initialCoverImage);
   const [coverPreviewError, setCoverPreviewError] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
@@ -211,7 +327,6 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
   const [categoryInput, setCategoryInput] = useState('');
   const [categorySuggestions, setCategorySuggestions] = useState<string[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
-  const [content, setContent] = useState(initialPost?.content ?? '');
   const [confirmReset, setConfirmReset] = useState(false);
 
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -223,17 +338,37 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
   initialPostRef.current = initialPost;
   const originalImageRef = useRef<string>(initialCoverImage);
   const hasUserEditedRef = useRef<boolean>(false);
+  const hasUserSwitchedTabRef = useRef<boolean>(false);
+  const localeRef = useRef<LanguageCode>(locale);
+  localeRef.current = locale;
+
+  const activeDraft = drafts[activeLocale];
+  const title = activeDraft.title;
+  const description = activeDraft.description;
+  const content = activeDraft.content;
 
   const formattedContent = useMemo(() => formatContentToHtml(content), [content]);
   const isCategoryLimitReached = categories.length >= MAX_CATEGORIES;
   const resolvedCoverPreview = useMemo(() => resolveMediaUrl(image), [image]);
+  const completedLocalesCount = useMemo(
+    () => POST_LOCALE_ORDER.filter((loc) => getDraftStatus(drafts[loc]) === 'complete').length,
+    [drafts],
+  );
+
+  useEffect(() => {
+    if (!isEditMode && !hasUserEditedRef.current && !hasUserSwitchedTabRef.current) {
+      const safeLocale: LanguageCode = isSupportedPostLocale(locale) ? locale : 'vi';
+      setActiveLocale(safeLocale);
+      setDefaultLocale(safeLocale);
+    }
+  }, [locale, isEditMode]);
 
   useEffect(() => {
     if (!editingSlugOrId || !auth.isLoggedIn) {
       return;
     }
     let cancelled = false;
-    const hasSeedContent = Boolean(initialPostRef.current?.content?.trim());
+    const hasSeedContent = hasPostBodyContent(initialPostRef.current);
     if (!hasSeedContent) {
       setLoadingExisting(true);
     }
@@ -248,11 +383,14 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
         originalImageRef.current = freshCover;
         setEditingPost(fresh);
         if (!hasUserEditedRef.current) {
-          setTitle(fresh.title || '');
-          setDescription(fresh.description || '');
+          const seeded = seedDraftsFromPost(fresh, localeRef.current);
+          setDrafts(seeded.drafts);
+          setDefaultLocale(seeded.defaultLocale);
+          if (!hasUserSwitchedTabRef.current) {
+            setActiveLocale(seeded.activeLocale);
+          }
           setImage(freshCover);
           setCategories(fresh.categories ? [...fresh.categories] : []);
-          setContent(fresh.content || '');
         }
         setLoadingExisting(false);
       })
@@ -278,18 +416,15 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     [isEditMode, editingPost, auth],
   );
 
-  const isDirty = useMemo(
-    () =>
-      Boolean(
-        title.trim() ||
-          description.trim() ||
-          image.trim() ||
-          categories.length > 0 ||
-          categoryInput.trim() ||
-          content.trim(),
-      ),
-    [title, description, image, categories.length, categoryInput, content],
-  );
+  const isDirty = useMemo(() => {
+    const anyDraftText = POST_LOCALE_ORDER.some((loc) => {
+      const d = drafts[loc];
+      return Boolean(d.title.trim() || d.description.trim() || d.content.trim());
+    });
+    return Boolean(
+      anyDraftText || image.trim() || categories.length > 0 || categoryInput.trim(),
+    );
+  }, [drafts, image, categories.length, categoryInput]);
 
   const canUploadCoverFile = useMemo(
     () =>
@@ -423,20 +558,52 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     setCategories((prev) => prev.filter((item) => item !== target));
   }, []);
 
+  const updateActiveDraftField = useCallback(
+    (field: keyof LocaleDraft, value: string) => {
+      hasUserEditedRef.current = true;
+      setDrafts((prev) => ({
+        ...prev,
+        [activeLocale]: {
+          ...prev[activeLocale],
+          [field]: value,
+        },
+      }));
+    },
+    [activeLocale],
+  );
+
+  const handleSelectLocaleTab = useCallback((nextLocale: LanguageCode) => {
+    hasUserSwitchedTabRef.current = true;
+    setActiveLocale(nextLocale);
+    setFieldErrors((prev) => {
+      if (!prev.title && !prev.description && !prev.content) {
+        return prev;
+      }
+      const next = { ...prev };
+      delete next.title;
+      delete next.description;
+      delete next.content;
+      return next;
+    });
+  }, []);
+
   const resetForm = useCallback(() => {
-    setTitle('');
-    setDescription('');
+    const safeLocale: LanguageCode = isSupportedPostLocale(locale) ? locale : 'vi';
+    setDrafts(createEmptyDrafts());
+    setActiveLocale(safeLocale);
+    setDefaultLocale(safeLocale);
+    hasUserEditedRef.current = false;
+    hasUserSwitchedTabRef.current = false;
     setImage('');
     setCoverPreviewError(false);
     setCategories([]);
     setCategoryInput('');
     setCategorySuggestions([]);
-    setContent('');
     setFieldErrors({});
     setSubmitError(null);
     setConfirmReset(false);
     setMode('edit');
-  }, []);
+  }, [locale]);
 
   const handleUploadCoverImage = useCallback(() => {
     if (submitting || uploadingCover || !canUploadCoverFile) {
@@ -505,23 +672,49 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     }
     setConfirmReset(false);
 
-    const nextErrors: FieldErrors = {};
-    const cleanTitle = title.trim();
-    const cleanDescription = description.trim();
     const cleanImage = image.trim();
-    const cleanContent = formattedContent.trim();
-
     const isUnchangedLegacyImage =
       isEditMode &&
       cleanImage.length > 0 &&
       cleanImage === originalImageRef.current.trim();
 
-    if (!cleanTitle) {
-      nextErrors.title = t('pages.newPost.validation_title');
+    const normalizedTranslations: IPostTranslations = {};
+    const completedLocales: LanguageCode[] = [];
+    let firstPartialLocale: LanguageCode | null = null;
+    let partialFieldErrors: FieldErrors = {};
+
+    for (const loc of POST_LOCALE_ORDER) {
+      const rawDraft = drafts[loc];
+      const cleanTitle = rawDraft.title.trim();
+      const cleanDescription = rawDraft.description.trim();
+      const cleanContent = formatContentToHtml(rawDraft.content).trim();
+      const hasAny = Boolean(cleanTitle || cleanDescription || cleanContent);
+      const hasAll = Boolean(cleanTitle && cleanDescription && cleanContent);
+
+      if (hasAll) {
+        completedLocales.push(loc);
+        normalizedTranslations[loc] = {
+          title: cleanTitle,
+          description: cleanDescription,
+          content: cleanContent,
+        };
+      } else if (hasAny && !firstPartialLocale) {
+        firstPartialLocale = loc;
+        partialFieldErrors = {};
+        if (!cleanTitle) {
+          partialFieldErrors.title = t('pages.newPost.validation_title');
+        }
+        if (!cleanDescription) {
+          partialFieldErrors.description = t('pages.newPost.validation_description');
+        }
+        if (!cleanContent) {
+          partialFieldErrors.content = t('pages.newPost.validation_content');
+        }
+      }
     }
-    if (!cleanDescription) {
-      nextErrors.description = t('pages.newPost.validation_description');
-    }
+
+    const nextErrors: FieldErrors = {};
+
     if (!isEditMode && !cleanImage) {
       nextErrors.image = t('pages.newPost.validation_image');
     } else if (cleanImage && !isUnchangedLegacyImage && !isAllowedCoverImageUrl(cleanImage)) {
@@ -530,8 +723,37 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     if (!isEditMode && categories.length === 0) {
       nextErrors.categories = t('pages.newPost.validation_categories');
     }
-    if (!cleanContent) {
+
+    if (firstPartialLocale) {
+      Object.assign(nextErrors, partialFieldErrors);
+      setActiveLocale(firstPartialLocale);
+      setFieldErrors(nextErrors);
+      const localeName = t(`common.language.${firstPartialLocale}`);
+      setSubmitError(
+        completedLocales.length > 0 || firstPartialLocale !== activeLocale
+          ? t('pages.newPost.validation_incomplete_locale', { language: localeName })
+          : (Object.values(partialFieldErrors)[0] ??
+              t('pages.newPost.validation_incomplete_locale', { language: localeName })),
+      );
+      if (mode === 'preview') {
+        setMode('edit');
+      }
+      return;
+    }
+
+    if (completedLocales.length === 0) {
+      nextErrors.title = t('pages.newPost.validation_title');
+      nextErrors.description = t('pages.newPost.validation_description');
       nextErrors.content = t('pages.newPost.validation_content');
+      setFieldErrors(nextErrors);
+      setSubmitError(
+        Object.values(nextErrors)[0] ??
+          (isEditMode ? t('pages.editPost.saveFailed') : t('pages.newPost.publishFailed')),
+      );
+      if (mode === 'preview') {
+        setMode('edit');
+      }
+      return;
     }
 
     if (Object.keys(nextErrors).length > 0) {
@@ -546,6 +768,17 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
       return;
     }
 
+    const effectiveDefaultLocale: LanguageCode = completedLocales.includes(defaultLocale)
+      ? defaultLocale
+      : completedLocales.includes(activeLocale)
+        ? activeLocale
+        : completedLocales[0];
+
+    const primaryEntry = normalizedTranslations[effectiveDefaultLocale]!;
+    const cleanTitle = primaryEntry.title;
+    const cleanDescription = primaryEntry.description;
+    const cleanContent = primaryEntry.content ?? '';
+
     setFieldErrors({});
     setSubmitError(null);
     setSubmitting(true);
@@ -559,20 +792,22 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
           content: cleanContent,
           categories,
           image: cleanImage,
+          defaultLocale: effectiveDefaultLocale,
+          translations: normalizedTranslations,
         };
         const res = await updatePost(targetRef, updatePayload, auth.token ?? undefined);
         finishEditPost(res.post);
       } else {
-        const res = await createPost(
-          {
-            title: cleanTitle,
-            description: cleanDescription,
-            image: cleanImage,
-            categories,
-            content: cleanContent,
-          },
-          auth.token ?? undefined,
-        );
+        const createPayload: ICreatePostPayload = {
+          title: cleanTitle,
+          description: cleanDescription,
+          image: cleanImage,
+          categories,
+          content: cleanContent,
+          defaultLocale: effectiveDefaultLocale,
+          translations: normalizedTranslations,
+        };
+        const res = await createPost(createPayload, auth.token ?? undefined);
 
         bumpPostsVersion();
         resetForm();
@@ -595,11 +830,11 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
   }, [
     submitting,
     uploadingCover,
-    title,
-    description,
+    drafts,
+    defaultLocale,
+    activeLocale,
     image,
     categories,
-    formattedContent,
     isEditMode,
     editingSlugOrId,
     editingPost,
@@ -636,7 +871,7 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     );
   }
 
-  if (isEditMode && loadingExisting && !editingPost?.content?.trim()) {
+  if (isEditMode && loadingExisting && !hasPostBodyContent(editingPost)) {
     return (
       <scroll-view className="screen-scroll" scroll-orientation="vertical">
         <view className="screen-container compose-gate-screen">
@@ -648,7 +883,7 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     );
   }
 
-  if (isEditMode && loadExistingError && !editingPost?.content?.trim()) {
+  if (isEditMode && loadExistingError && !hasPostBodyContent(editingPost)) {
     return (
       <scroll-view className="screen-scroll" scroll-orientation="vertical">
         <view className="screen-container compose-gate-screen">
@@ -766,6 +1001,103 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
             </view>
           </view>
 
+          <view className="card-surface compose-locale-card">
+            <view className="compose-locale-header">
+              <text className="compose-locale-title">{t('pages.newPost.languageVersions')}</text>
+              <text className="compose-locale-summary" text-maxline="1">
+                {t('pages.newPost.completedLanguages', {
+                  count: completedLocalesCount,
+                  total: POST_LOCALE_ORDER.length,
+                })}
+              </text>
+            </view>
+
+            <view className="compose-locale-tabs">
+              {POST_LOCALE_ORDER.map((loc) => {
+                const isActive = activeLocale === loc;
+                const isDefault = defaultLocale === loc;
+                const status = getDraftStatus(drafts[loc]);
+                return (
+                  <view
+                    key={loc}
+                    className={
+                      isActive
+                        ? 'compose-locale-tab compose-locale-tab--active'
+                        : 'compose-locale-tab'
+                    }
+                    accessibility-element={true}
+                    accessibility-label={`${POST_LOCALE_SHORT_LABELS[loc]} ${t(`common.language.${loc}`)}`}
+                    accessibility-traits={isActive ? 'selected' : 'button'}
+                    bindtap={() => handleSelectLocaleTab(loc)}
+                  >
+                    <view
+                      className={
+                        status === 'complete'
+                          ? 'compose-locale-dot compose-locale-dot--complete'
+                          : status === 'partial'
+                            ? 'compose-locale-dot compose-locale-dot--partial'
+                            : 'compose-locale-dot'
+                      }
+                    />
+                    <text
+                      className={
+                        isActive
+                          ? 'compose-locale-tab-code compose-locale-tab-code--active'
+                          : 'compose-locale-tab-code'
+                      }
+                    >
+                      {POST_LOCALE_SHORT_LABELS[loc]}
+                    </text>
+                    {isDefault && (
+                      <view
+                        className={
+                          isActive
+                            ? 'compose-locale-default-tag compose-locale-default-tag--active'
+                            : 'compose-locale-default-tag'
+                        }
+                      >
+                        <text
+                          className={
+                            isActive
+                              ? 'compose-locale-default-tag-text compose-locale-default-tag-text--active'
+                              : 'compose-locale-default-tag-text'
+                          }
+                          text-maxline="1"
+                        >
+                          {t('pages.newPost.defaultLocaleBadge')}
+                        </text>
+                      </view>
+                    )}
+                  </view>
+                );
+              })}
+            </view>
+
+            <view className="compose-locale-footer">
+              <text className="compose-locale-active-hint" text-maxline="1">
+                {t('pages.newPost.editingLanguageHint', {
+                  language: t(`common.language.${activeLocale}`),
+                })}
+              </text>
+              {defaultLocale !== activeLocale && (
+                <view
+                  className="compose-set-default-btn"
+                  accessibility-element={true}
+                  accessibility-label={t('pages.newPost.setAsDefault')}
+                  accessibility-traits="button"
+                  bindtap={() => {
+                    hasUserEditedRef.current = true;
+                    setDefaultLocale(activeLocale);
+                  }}
+                >
+                  <text className="compose-set-default-text" text-maxline="1">
+                    {t('pages.newPost.setAsDefault')}
+                  </text>
+                </view>
+              )}
+            </view>
+          </view>
+
           {!!submitError && (
             <view className="status-banner status-banner--error">
               <text className="status-banner-text status-banner-text--error">{submitError}</text>
@@ -792,8 +1124,7 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
                   placeholder={t('pages.newPost.postTitlePlaceholder')}
                   value={title}
                   onChange={(val) => {
-                    hasUserEditedRef.current = true;
-                    setTitle(val);
+                    updateActiveDraftField('title', val);
                     clearFieldError('title');
                   }}
                   maxLength={300}
@@ -808,8 +1139,7 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
                   placeholder={t('pages.newPost.descriptionPlaceholder')}
                   value={description}
                   onChange={(val) => {
-                    hasUserEditedRef.current = true;
-                    setDescription(val);
+                    updateActiveDraftField('description', val);
                     clearFieldError('description');
                   }}
                   multiline
@@ -1021,8 +1351,7 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
                   placeholder={t('pages.newPost.contentPlaceholder')}
                   value={content}
                   onChange={(val) => {
-                    hasUserEditedRef.current = true;
-                    setContent(val);
+                    updateActiveDraftField('content', val);
                     clearFieldError('content');
                   }}
                   multiline

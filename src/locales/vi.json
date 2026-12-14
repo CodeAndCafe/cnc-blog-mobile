@@ -230,7 +230,9 @@
       "updated_on": "Đã cập nhật",
       "author_label": "Tác giả",
       "editPost": "Sửa bài viết",
-      "empty_content": "Bài viết này chưa có nội dung."
+      "empty_content": "Bài viết này chưa có nội dung.",
+      "availableLanguages": "Ngôn ngữ bài viết",
+      "fallbackNotice": "Chưa có bản dịch cho ngôn ngữ này. Đang hiển thị bản {{language}}."
     },
     "login": {
       "title": "Đăng nhập vào tài khoản của bạn",
@@ -407,6 +409,12 @@
       "validation_image": "Nhập URL ảnh bìa.",
       "validation_image_url": "URL ảnh bìa phải bắt đầu bằng http://, https:// hoặc /images/.",
       "validation_categories": "Thêm ít nhất một chuyên mục.",
+      "validation_incomplete_locale": "Điền đủ tiêu đề, mô tả và nội dung cho bản {{language}}, hoặc xóa trống tab này.",
+      "languageVersions": "Ngôn ngữ bài viết",
+      "completedLanguages": "{{count}}/{{total}} đã đủ",
+      "defaultLocaleBadge": "Mặc định",
+      "setAsDefault": "Đặt làm mặc định",
+      "editingLanguageHint": "Đang soạn: {{language}}",
       "publishFailed": "Không đăng được bài viết."
     },
     "editPost": {

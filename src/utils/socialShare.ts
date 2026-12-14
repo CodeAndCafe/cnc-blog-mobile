@@ -1,4 +1,5 @@
-import type { IPostItem } from '../types/models';
+import type { IPostItem, LanguageCode } from '../types/models';
+import { resolveLocalizedPost } from './postLocalization';
 
 export const PUBLIC_SITE_ORIGIN = 'https://codeandcafe.com';
 
@@ -41,16 +42,24 @@ export function buildCanonicalPostUrl(
   return `${PUBLIC_SITE_ORIGIN}/blogs/${encodedPath}`;
 }
 
-export function buildNativeSharePayload(post: IPostItem): NativeSharePayload {
-  const title = post.title?.trim() || 'Code & Cafe';
-  const description = post.description?.trim() || '';
+export function buildNativeSharePayload(
+  post: IPostItem,
+  locale?: LanguageCode,
+): NativeSharePayload {
+  const localized = resolveLocalizedPost(post, locale ?? post.defaultLocale ?? 'vi');
+  const title = localized.title.trim() || 'Code & Cafe';
+  const description = localized.description.trim() || '';
   const url = buildCanonicalPostUrl(post);
   const text = description ? `${title}\n${description}` : title;
   return { title, text, url };
 }
 
-export function buildMobileSharePlatforms(post: IPostItem): MobileShareOption[] {
-  const title = post.title?.trim() || 'Code & Cafe';
+export function buildMobileSharePlatforms(
+  post: IPostItem,
+  locale?: LanguageCode,
+): MobileShareOption[] {
+  const localized = resolveLocalizedPost(post, locale ?? post.defaultLocale ?? 'vi');
+  const title = localized.title.trim() || 'Code & Cafe';
   const url = buildCanonicalPostUrl(post);
   const encodedUrl = encodeURIComponent(url);
   const encodedTitle = encodeURIComponent(title);

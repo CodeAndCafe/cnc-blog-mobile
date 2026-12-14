@@ -22,6 +22,7 @@ import {
   type MobileThemePresetCategory,
 } from '../styles/themePresets';
 import type { IPostItem, LanguageCode, ThemePreference } from '../types/models';
+import { formatPostLocalesIndicator, resolveLocalizedPost } from '../utils/postLocalization';
 import { formatPostDate, type TranslateFn } from '../utils/time';
 import './AuthScreens.scss';
 
@@ -2032,7 +2033,11 @@ export function ProfileScreen() {
                   ) : (
                     <view className="profile-posts-list">
                       {visiblePosts.map((item, idx) => {
+                        const localized = resolveLocalizedPost(item, locale);
                         const postDate = formatPostDate(item.createdAt, locale, true);
+                        const localesIndicator = formatPostLocalesIndicator(
+                          localized.availableLocales,
+                        );
                         const postRef = item.slug || item.id || item._id;
                         return (
                           <view
@@ -2048,18 +2053,30 @@ export function ProfileScreen() {
                             >
                               <view className="profile-post-meta">
                                 <text className="profile-post-title" text-maxline="2">
-                                  {item.title}
+                                  {localized.title}
                                 </text>
-                                {!!postDate && (
-                                  <text className="profile-post-date" text-maxline="1">
-                                    {postDate}
-                                  </text>
+                                {(!!postDate || !!localesIndicator) && (
+                                  <view className="profile-post-subrow">
+                                    {!!postDate && (
+                                      <text className="profile-post-date" text-maxline="1">
+                                        {postDate}
+                                      </text>
+                                    )}
+                                    {!!postDate && !!localesIndicator && (
+                                      <text className="profile-post-sep">·</text>
+                                    )}
+                                    {!!localesIndicator && (
+                                      <text className="profile-post-locales" text-maxline="1">
+                                        {localesIndicator}
+                                      </text>
+                                    )}
+                                  </view>
                                 )}
                               </view>
                               <view
                                 className="profile-post-edit-btn"
                                 accessibility-element={true}
-                                accessibility-label={`${t('pages.detail.editPost')} ${item.title}`}
+                                accessibility-label={`${t('pages.detail.editPost')} ${localized.title}`}
                                 accessibility-traits="button"
                                 catchtap={() => openEditPost(item)}
                               >
