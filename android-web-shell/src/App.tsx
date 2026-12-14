@@ -10,7 +10,15 @@ type ThemePresetId =
   | 'cyber-indigo'
   | 'matcha-zen'
   | 'nordic-aurora'
-  | 'rose-noir';
+  | 'rose-noir'
+  | 'catppuccin'
+  | 'tokyo-night'
+  | 'dracula'
+  | 'gruvbox'
+  | 'solarized'
+  | 'kanagawa'
+  | 'monokai-pro'
+  | 'geist-mono';
 type LocaleCode = 'en' | 'vi' | 'ja';
 type ShellState = 'loading' | 'ready' | 'error';
 
@@ -20,13 +28,36 @@ interface ExtendedAndroidBridge extends NativeAndroidBridge {
   openExternalUrl?: (url: string) => boolean;
   shareText?: (title: string, text: string, url: string) => boolean;
   copyToClipboard?: (text: string) => boolean;
+  getBubbleStatus?: () => string;
+  requestNotificationPermission?: () => boolean;
+  openBubbleSettings?: () => boolean;
+  setSystemBubbleEnabled?: (enabled: boolean) => boolean;
+  showChatBubble?: (payloadJson: string) => boolean;
+  dismissChatBubble?: (conversationId: string) => boolean;
+  openConversationInMainApp?: (conversationId: string) => boolean;
+  closeBubble?: () => boolean;
 }
+
+type BubblePreferenceMode = 'all' | 'selected' | 'none';
+
+type NativeChatBubbleStatus = {
+  bubblesSupported: boolean;
+  notificationsEnabled: boolean;
+  bubblesAllowed: boolean;
+  bubblePreference: BubblePreferenceMode;
+  globalBubblesEnabled: boolean;
+  permissionGranted: boolean;
+  serviceRunning: boolean;
+};
 
 declare global {
   interface Window {
     __cncSystemThemeChanged?: (theme: ThemeMode) => void;
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;
     __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
+    __cncOpenConversation?: (conversationId: string) => void;
+    __cncCloseChatThread?: () => void;
+    __cncBubbleStatusChanged?: (statusJson: string) => void;
   }
 }
 
@@ -34,6 +65,7 @@ type AndroidGlobalProps = {
   apiBaseUrl: string;
   token?: string;
   userId?: string;
+  chatBubblePrefs?: string;
   theme: ThemeMode;
   themePreference: ThemePreference;
   themePreset: ThemePresetId;
@@ -43,6 +75,17 @@ type AndroidGlobalProps = {
   ssoSupported: boolean;
   safeAreaTop: number;
   safeAreaBottom: number;
+  isBubble: boolean;
+  initialConversationId?: string;
+  bubblesSupported: boolean;
+  notificationsEnabled: boolean;
+  bubblesAllowed: boolean;
+  bubblePreference: BubblePreferenceMode;
+  globalBubblesEnabled: boolean;
+  permissionGranted: boolean;
+  bubblesEnabled: boolean;
+  systemBubbleEnabled: boolean;
+  serviceRunning: boolean;
   reduceTransparency: boolean;
   reduceMotion: boolean;
   moreContrast: boolean;
@@ -58,7 +101,23 @@ const DEFAULT_API_BASE_URL = 'https://api.codeandcafe.com';
 const MOBILE_PREFIX = '/_mobile/';
 const BUNDLE_URL = '/_mobile/main.web.bundle';
 const STORAGE_PREFIX = 'codeandcafe_mobile_';
-const ALLOWED_STORAGE_KEYS = new Set(['token', 'userId', 'theme', 'themePreset', 'locale']);
+const ALLOWED_STORAGE_KEYS = new Set([
+  'token',
+  'userId',
+  'theme',
+  'themePreset',
+  'locale',
+  'chatBubblePrefs',
+]);
+const DEFAULT_BUBBLE_STATUS: NativeChatBubbleStatus = {
+  bubblesSupported: false,
+  notificationsEnabled: false,
+  bubblesAllowed: false,
+  bubblePreference: 'none',
+  globalBubblesEnabled: false,
+  permissionGranted: false,
+  serviceRunning: false,
+};
 
 const PRESET_CANVAS: Record<ThemePresetId, { light: string; dark: string; fgLight: string; fgDark: string }> = {
   'apple-glass': { light: '#f2f2f7', dark: '#07080c', fgLight: '#1c1c1e', fgDark: '#f5f5f7' },
@@ -67,6 +126,14 @@ const PRESET_CANVAS: Record<ThemePresetId, { light: string; dark: string; fgLigh
   'matcha-zen': { light: '#f2f5f0', dark: '#0b120e', fgLight: '#19241b', fgDark: '#ecf4ee' },
   'nordic-aurora': { light: '#eef3f8', dark: '#0c131d', fgLight: '#14202e', fgDark: '#edf4fb' },
   'rose-noir': { light: '#faf2f4', dark: '#141019', fgLight: '#281820', fgDark: '#f7eef3' },
+  catppuccin: { light: '#eff1f5', dark: '#181825', fgLight: '#353852', fgDark: '#cdd6f4' },
+  'tokyo-night': { light: '#eceef5', dark: '#1a1b26', fgLight: '#1f2c52', fgDark: '#c0caf5' },
+  dracula: { light: '#f5f0dc', dark: '#21222c', fgLight: '#1f1f1f', fgDark: '#f8f8f2' },
+  gruvbox: { light: '#f5edcc', dark: '#1d2021', fgLight: '#282828', fgDark: '#ebdbb2' },
+  solarized: { light: '#fdf6e3', dark: '#002b36', fgLight: '#173c47', fgDark: '#e4ecea' },
+  kanagawa: { light: '#f2ecbc', dark: '#1f1f28', fgLight: '#2d2d3d', fgDark: '#dcd7ba' },
+  'monokai-pro': { light: '#f5efec', dark: '#2d2a2e', fgLight: '#29242a', fgDark: '#fcfcfa' },
+  'geist-mono': { light: '#fafafa', dark: '#000000', fgLight: '#171717', fgDark: '#ededed' },
 };
 
 function normalizeThemePreset(raw: unknown): ThemePresetId {
@@ -212,6 +279,64 @@ function fallbackStorageRemove(key: string): void {
   }
 }
 
+function normalizeBubblePreference(raw: unknown): BubblePreferenceMode {
+  if (raw === 'all' || raw === 'selected' || raw === 'none') {
+    return raw;
+  }
+  return 'none';
+}
+
+function parseBubbleStatus(raw: unknown): NativeChatBubbleStatus {
+  try {
+    const obj =
+      typeof raw === 'string' && raw.trim().length > 0
+        ? (JSON.parse(raw) as Record<string, unknown>)
+        : raw && typeof raw === 'object'
+          ? (raw as Record<string, unknown>)
+          : null;
+    if (!obj) {
+      return { ...DEFAULT_BUBBLE_STATUS };
+    }
+    const bubblesSupported = Boolean(obj.bubblesSupported ?? obj.supported);
+    const notificationsEnabled = Boolean(obj.notificationsEnabled);
+    const bubblesAllowed = Boolean(obj.bubblesAllowed);
+    const bubblePreference = normalizeBubblePreference(obj.bubblePreference);
+    const globalBubblesEnabled =
+      typeof obj.globalBubblesEnabled === 'boolean'
+        ? obj.globalBubblesEnabled
+        : bubblesSupported;
+    const permissionGranted =
+      typeof obj.permissionGranted === 'boolean' ? obj.permissionGranted : notificationsEnabled;
+    const serviceRunning = Boolean(obj.serviceRunning);
+    return {
+      bubblesSupported,
+      notificationsEnabled,
+      bubblesAllowed,
+      bubblePreference,
+      globalBubblesEnabled,
+      permissionGranted,
+      serviceRunning,
+    };
+  } catch {
+    return { ...DEFAULT_BUBBLE_STATUS };
+  }
+}
+
+function readBubbleQueryParams(): { isBubble?: boolean; initialConversationId?: string } {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const bubbleRaw = params.get('bubble')?.trim().toLowerCase();
+    const isBubble = bubbleRaw === '1' || bubbleRaw === 'true';
+    const conversationId = params.get('conversationId')?.trim() || undefined;
+    return {
+      ...(bubbleRaw !== undefined ? { isBubble } : {}),
+      ...(conversationId ? { initialConversationId: conversationId } : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
 function readInitialGlobalProps(): AndroidGlobalProps {
   let raw: Record<string, unknown> = {};
   const bridge = getAndroidBridge();
@@ -232,12 +357,14 @@ function readInitialGlobalProps(): AndroidGlobalProps {
     raw = {
       token: fallbackStorageGet('token'),
       userId: fallbackStorageGet('userId'),
+      chatBubblePrefs: fallbackStorageGet('chatBubblePrefs'),
       themePreference: fallbackStorageGet('theme'),
       themePreset: fallbackStorageGet('themePreset'),
       locale: fallbackStorageGet('locale'),
     };
   }
 
+  const queryBubble = readBubbleQueryParams();
   const apiBaseUrl =
     typeof raw.apiBaseUrl === 'string' && raw.apiBaseUrl.trim().length > 0
       ? raw.apiBaseUrl.trim().replace(/\/+$/, '')
@@ -245,6 +372,10 @@ function readInitialGlobalProps(): AndroidGlobalProps {
   const token = typeof raw.token === 'string' && raw.token.trim().length > 0 ? raw.token : undefined;
   const userId =
     typeof raw.userId === 'string' && raw.userId.trim().length > 0 ? raw.userId : undefined;
+  const chatBubblePrefs =
+    typeof raw.chatBubblePrefs === 'string' && raw.chatBubblePrefs.trim().length > 0
+      ? raw.chatBubblePrefs
+      : fallbackStorageGet('chatBubblePrefs');
 
   const systemTheme: ThemeMode =
     raw.systemTheme === 'light' || raw.systemTheme === 'dark'
@@ -261,11 +392,62 @@ function readInitialGlobalProps(): AndroidGlobalProps {
     typeof raw.safeAreaBottom === 'number' && Number.isFinite(raw.safeAreaBottom)
       ? raw.safeAreaBottom
       : 0;
+  const isBubble =
+    typeof raw.isBubble === 'boolean' ? raw.isBubble : Boolean(queryBubble.isBubble);
+  const initialConversationId =
+    typeof raw.initialConversationId === 'string' && raw.initialConversationId.trim().length > 0
+      ? raw.initialConversationId.trim()
+      : queryBubble.initialConversationId;
+  let liveStatus: NativeChatBubbleStatus | null = null;
+  if (bridge && typeof bridge.getBubbleStatus === 'function') {
+    try {
+      liveStatus = parseBubbleStatus(bridge.getBubbleStatus());
+    } catch {
+      liveStatus = null;
+    }
+  }
+
+  const bubblesSupported =
+    typeof raw.bubblesSupported === 'boolean'
+      ? raw.bubblesSupported
+      : (liveStatus?.bubblesSupported ?? false);
+  const notificationsEnabled =
+    typeof raw.notificationsEnabled === 'boolean'
+      ? raw.notificationsEnabled
+      : (liveStatus?.notificationsEnabled ?? false);
+  const bubblePreference =
+    typeof raw.bubblePreference === 'string'
+      ? normalizeBubblePreference(raw.bubblePreference)
+      : (liveStatus?.bubblePreference ?? 'none');
+  const globalBubblesEnabled =
+    typeof raw.globalBubblesEnabled === 'boolean'
+      ? raw.globalBubblesEnabled
+      : (liveStatus?.globalBubblesEnabled ?? bubblesSupported);
+  const bubblesAllowed =
+    typeof raw.bubblesAllowed === 'boolean'
+      ? raw.bubblesAllowed
+      : (liveStatus?.bubblesAllowed ??
+        (typeof raw.bubblesEnabled === 'boolean' ? raw.bubblesEnabled : false));
+  const permissionGranted =
+    typeof raw.permissionGranted === 'boolean'
+      ? raw.permissionGranted
+      : (liveStatus?.permissionGranted ?? notificationsEnabled);
+  const bubblesEnabled =
+    typeof raw.bubblesEnabled === 'boolean'
+      ? raw.bubblesEnabled
+      : bubblesSupported && notificationsEnabled && bubblesAllowed && permissionGranted;
+  const systemBubbleEnabled =
+    typeof raw.systemBubbleEnabled === 'boolean' ? raw.systemBubbleEnabled : true;
+  const serviceRunning =
+    typeof raw.serviceRunning === 'boolean'
+      ? raw.serviceRunning
+      : (liveStatus?.serviceRunning ?? false);
 
   return {
     apiBaseUrl,
     ...(token ? { token } : {}),
     ...(userId ? { userId } : {}),
+    ...(chatBubblePrefs ? { chatBubblePrefs } : {}),
     theme,
     themePreference,
     themePreset,
@@ -275,6 +457,17 @@ function readInitialGlobalProps(): AndroidGlobalProps {
     ssoSupported,
     safeAreaTop,
     safeAreaBottom,
+    isBubble,
+    ...(initialConversationId ? { initialConversationId } : {}),
+    bubblesSupported,
+    notificationsEnabled,
+    bubblesAllowed,
+    bubblePreference,
+    globalBubblesEnabled,
+    permissionGranted,
+    bubblesEnabled,
+    systemBubbleEnabled,
+    serviceRunning,
     ...detectA11yFlags(),
   };
 }
@@ -385,6 +578,10 @@ export function App() {
     imeVisible: false,
   });
   const lastViewportHeightRef = useRef<number>(0);
+  const lynxReadyRef = useRef<boolean>(false);
+  const pendingOpenConversationRef = useRef<string | null>(null);
+  const pendingCloseChatThreadRef = useRef<boolean>(false);
+  const pendingBubbleStatusRef = useRef<NativeChatBubbleStatus | null>(null);
 
   useLayoutEffect(() => {
     themePreferenceRef.current = initialProps.themePreference;
@@ -552,6 +749,127 @@ export function App() {
           return { ok: true };
         }
 
+        case 'chat.getBubbleStatus': {
+          if (bridge && typeof bridge.getBubbleStatus === 'function') {
+            try {
+              return parseBubbleStatus(bridge.getBubbleStatus());
+            } catch {
+              return { ...DEFAULT_BUBBLE_STATUS };
+            }
+          }
+          return { ...DEFAULT_BUBBLE_STATUS };
+        }
+
+        case 'chat.requestNotificationPermission': {
+          if (bridge && typeof bridge.requestNotificationPermission === 'function') {
+            const requested = Boolean(bridge.requestNotificationPermission());
+            return { requested };
+          }
+          return { requested: false };
+        }
+
+        case 'chat.openBubbleSettings': {
+          if (bridge && typeof bridge.openBubbleSettings === 'function') {
+            const opened = Boolean(bridge.openBubbleSettings());
+            return { opened };
+          }
+          return { opened: false };
+        }
+
+        case 'chat.setSystemBubbleEnabled': {
+          const enabled = Boolean(data?.enabled);
+          if (lynxViewRef.current) {
+            lynxViewRef.current.globalProps = {
+              ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+              systemBubbleEnabled: enabled,
+            };
+          }
+          if (bridge && typeof bridge.setSystemBubbleEnabled === 'function') {
+            const applied = Boolean(bridge.setSystemBubbleEnabled(enabled));
+            let status: NativeChatBubbleStatus | undefined;
+            if (typeof bridge.getBubbleStatus === 'function') {
+              try {
+                status = parseBubbleStatus(bridge.getBubbleStatus());
+              } catch {
+                status = undefined;
+              }
+            }
+            return {
+              enabled: applied ? enabled : !enabled,
+              ...(status ? { status } : {}),
+            };
+          }
+          return { enabled: false };
+        }
+
+        case 'chat.showBubble': {
+          const conversationId =
+            typeof data?.conversationId === 'string' ? data.conversationId.trim() : '';
+          if (!conversationId) {
+            return { shown: false };
+          }
+          if (bridge && typeof bridge.showChatBubble === 'function') {
+            try {
+              const payloadJson = JSON.stringify({
+                conversationId,
+                title: typeof data?.title === 'string' ? data.title : '',
+                senderName: typeof data?.senderName === 'string' ? data.senderName : '',
+                messageText: typeof data?.messageText === 'string' ? data.messageText : '',
+                ...(typeof data?.avatarUrl === 'string' && data.avatarUrl.trim().length > 0
+                  ? { avatarUrl: data.avatarUrl.trim() }
+                  : {}),
+                isGroup: Boolean(data?.isGroup),
+                autoExpand: Boolean(data?.autoExpand),
+                ...(typeof data?.unreadCount === 'number' && Number.isFinite(data.unreadCount)
+                  ? { unreadCount: Math.max(0, Math.round(data.unreadCount)) }
+                  : {}),
+                ...(typeof data?.timestampMs === 'number' && Number.isFinite(data.timestampMs)
+                  ? { timestampMs: data.timestampMs }
+                  : {}),
+              });
+              const shown = Boolean(bridge.showChatBubble(payloadJson));
+              return { shown };
+            } catch {
+              return { shown: false };
+            }
+          }
+          return { shown: false };
+        }
+
+        case 'chat.dismissBubble': {
+          const conversationId =
+            typeof data?.conversationId === 'string' ? data.conversationId.trim() : '';
+          if (!conversationId) {
+            return { dismissed: false };
+          }
+          if (bridge && typeof bridge.dismissChatBubble === 'function') {
+            const dismissed = Boolean(bridge.dismissChatBubble(conversationId));
+            return { dismissed };
+          }
+          return { dismissed: false };
+        }
+
+        case 'chat.openInMainApp': {
+          const conversationId =
+            typeof data?.conversationId === 'string' ? data.conversationId.trim() : '';
+          if (!conversationId) {
+            return { opened: false };
+          }
+          if (bridge && typeof bridge.openConversationInMainApp === 'function') {
+            const opened = Boolean(bridge.openConversationInMainApp(conversationId));
+            return { opened };
+          }
+          return { opened: false };
+        }
+
+        case 'chat.closeBubble': {
+          if (bridge && typeof bridge.closeBubble === 'function') {
+            const closed = Boolean(bridge.closeBubble());
+            return { closed };
+          }
+          return { closed: false };
+        }
+
         default:
           return undefined;
       }
@@ -582,6 +900,50 @@ export function App() {
     };
     window.__cncSsoSession = (token: string, userId: string) => {
       lynxViewRef.current?.sendGlobalEvent('ssoSession', [{ token, userId }]);
+    };
+    window.__cncOpenConversation = (conversationId: string) => {
+      const cleanId = typeof conversationId === 'string' ? conversationId.trim() : '';
+      if (!cleanId) return;
+      pendingCloseChatThreadRef.current = false;
+      if (lynxReadyRef.current && lynxViewRef.current) {
+        lynxViewRef.current.sendGlobalEvent('openConversation', [{ conversationId: cleanId }]);
+      } else {
+        pendingOpenConversationRef.current = cleanId;
+      }
+    };
+    window.__cncCloseChatThread = () => {
+      pendingOpenConversationRef.current = null;
+      if (lynxReadyRef.current && lynxViewRef.current) {
+        lynxViewRef.current.sendGlobalEvent('closeChatThread', []);
+      } else {
+        pendingCloseChatThreadRef.current = true;
+      }
+    };
+    window.__cncBubbleStatusChanged = (statusJson: string) => {
+      const parsedStatus = parseBubbleStatus(statusJson);
+      const bubblesEnabled =
+        parsedStatus.bubblesSupported &&
+        parsedStatus.notificationsEnabled &&
+        parsedStatus.bubblesAllowed &&
+        parsedStatus.permissionGranted;
+      if (lynxViewRef.current) {
+        lynxViewRef.current.globalProps = {
+          ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+          bubblesSupported: parsedStatus.bubblesSupported,
+          notificationsEnabled: parsedStatus.notificationsEnabled,
+          bubblesAllowed: parsedStatus.bubblesAllowed,
+          bubblePreference: parsedStatus.bubblePreference,
+          globalBubblesEnabled: parsedStatus.globalBubblesEnabled,
+          permissionGranted: parsedStatus.permissionGranted,
+          bubblesEnabled,
+          serviceRunning: parsedStatus.serviceRunning,
+        };
+      }
+      if (lynxReadyRef.current && lynxViewRef.current) {
+        lynxViewRef.current.sendGlobalEvent('bubbleStatusChanged', [parsedStatus]);
+      } else {
+        pendingBubbleStatusRef.current = parsedStatus;
+      }
     };
     window.__cncSystemThemeChanged = (nextSystemTheme: ThemeMode) => {
       dispatchSystemTheme(nextSystemTheme);
@@ -734,12 +1096,35 @@ export function App() {
       // Ignore matchMedia listener errors in older WebViews.
     }
 
+    const syncLiveBubbleStatus = () => {
+      const bridge = getAndroidBridge();
+      if (bridge && typeof bridge.getBubbleStatus === 'function') {
+        try {
+          window.__cncBubbleStatusChanged?.(bridge.getBubbleStatus());
+        } catch {
+          // Ignore transient bridge errors during activity focus transitions.
+        }
+      }
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        syncLiveBubbleStatus();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', syncLiveBubbleStatus);
+
     return () => {
       delete window.__cncAndroidBack;
       delete window.__cncSsoSession;
+      delete window.__cncOpenConversation;
+      delete window.__cncCloseChatThread;
+      delete window.__cncBubbleStatusChanged;
       delete window.__cncSystemThemeChanged;
       delete window.__cncSafeAreaInsets;
       delete window.__cncImeInsets;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', syncLiveBubbleStatus);
       visualViewport?.removeEventListener?.('resize', handleHostViewportResize);
       window.removeEventListener('resize', handleHostViewportResize);
       hostResizeObserver?.disconnect();
@@ -758,6 +1143,7 @@ export function App() {
     const el = lynxViewRef.current;
     if (!el) return;
 
+    lynxReadyRef.current = false;
     setShellState('loading');
     setErrorMessage('');
 
@@ -769,6 +1155,7 @@ export function App() {
     const markReady = () => {
       if (settled) return;
       settled = true;
+      lynxReadyRef.current = true;
       setShellState('ready');
       lynxViewRef.current?.sendGlobalEvent('safeAreaInsetsChanged', [safeAreaRef.current]);
       if (imeInsetsRef.current.imeVisible || imeInsetsRef.current.imeBottom > 0) {
@@ -778,6 +1165,22 @@ export function App() {
             viewportHeight: lastViewportHeightRef.current,
           },
         ]);
+      }
+      if (pendingOpenConversationRef.current) {
+        const queuedConversationId = pendingOpenConversationRef.current;
+        pendingOpenConversationRef.current = null;
+        pendingCloseChatThreadRef.current = false;
+        lynxViewRef.current?.sendGlobalEvent('openConversation', [
+          { conversationId: queuedConversationId },
+        ]);
+      } else if (pendingCloseChatThreadRef.current) {
+        pendingCloseChatThreadRef.current = false;
+        lynxViewRef.current?.sendGlobalEvent('closeChatThread', []);
+      }
+      if (pendingBubbleStatusRef.current) {
+        const queuedStatus = pendingBubbleStatusRef.current;
+        pendingBubbleStatusRef.current = null;
+        lynxViewRef.current?.sendGlobalEvent('bubbleStatusChanged', [queuedStatus]);
       }
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);

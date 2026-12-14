@@ -98,6 +98,7 @@
     inset 0 1px 1px rgba(255, 255, 255, 0.95),
     inset 0 0 14px rgba(255, 255, 255, 0.45);
   --prominent-fill: #0071e3;
+  --prominent-fg: #ffffff;
   --prominent-sheen: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.22) 0%,
@@ -244,6 +245,7 @@
     inset 0 1px 1px rgba(255, 255, 255, 0.34),
     inset 0 0 14px rgba(255, 255, 255, 0.14);
   --prominent-fill: #0a84ff;
+  --prominent-fg: #ffffff;
   --prominent-sheen: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.24) 0%,
@@ -920,6 +922,1107 @@
     to top,
     rgba(20, 16, 25, 0.26) 0%,
     rgba(20, 16, 25, 0) 60%
+  );
+}
+
+/* 7. Catppuccin (catppuccin) - Soothing Pastel Latte & Mocha Mauve */
+.app-shell.theme-light.preset-catppuccin {
+  --color-11: #eff1f5;
+  --canvas-bg: #eff1f5;
+  --surface-card: #fafbfe;
+  --surface-elevated: #e6e9ef;
+  --surface-input: rgba(80, 83, 110, 0.10);
+  --code-bg: #e6e9ef;
+  --color-11-opacity: rgba(239, 241, 245, 0.92);
+
+  --color-01: #353852;
+  --color-05: #50536e;
+  --ink-muted: #5b5e78;
+  --placeholder-ink: #5b5e78;
+  --color-12: #24273a;
+  --color-13: #e6e9ef;
+  --color-14: #353852;
+
+  --color-02: #8839ef;
+  --color-03: #7227d6;
+  --color-06: #7227d6;
+  --color-10: #4c4f69;
+  --brand-code-end: #5c46e8;
+  --brand-amp: #a85218;
+  --brand-accent-ink: #7227d6;
+  --accent-ink: #7227d6;
+  --success-ink: #26732a;
+  --danger-ink: #c4123b;
+  --info-ink: #1e5cd9;
+  --warning-ink: #ab4807;
+
+  --border-color-01: rgba(53, 56, 82, 0.34);
+  --border-subtle: rgba(53, 56, 82, 0.10);
+  --border-strong: rgba(53, 56, 82, 0.22);
+  --surface-pill: rgba(136, 57, 239, 0.11);
+  --surface-control-tonal: rgba(80, 83, 110, 0.10);
+  --focus-ring: rgba(136, 57, 239, 0.24);
+  --avatar-fallback-bg: linear-gradient(145deg, #8839ef, #353852);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(250, 251, 254, 0.62) 0%,
+    rgba(239, 241, 245, 0.32) 52%,
+    rgba(245, 247, 252, 0.44) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(250, 251, 254, 0.80) 0%,
+    rgba(239, 241, 245, 0.70) 100%
+  );
+  --prominent-fill: #8839ef;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.45),
+    0 6px 18px rgba(136, 57, 239, 0.24);
+  --pill-selected-bg: #353852;
+  --pill-selected-fg: #fafbfe;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(239, 241, 245, 0.24) 0%,
+    rgba(239, 241, 245, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(239, 241, 245, 0.24) 0%,
+    rgba(239, 241, 245, 0) 60%
+  );
+}
+
+.app-shell.theme-dark.preset-catppuccin {
+  --color-11: #181825;
+  --canvas-bg: #181825;
+  --surface-card: #1e1e2e;
+  --surface-elevated: #313244;
+  --surface-input: rgba(186, 194, 222, 0.14);
+  --code-bg: #313244;
+  --color-11-opacity: rgba(24, 24, 37, 0.92);
+
+  --color-01: #cdd6f4;
+  --color-05: #bac2de;
+  --ink-muted: #98a0bc;
+  --placeholder-ink: #a6adc8;
+  --color-12: #cdd6f4;
+  --color-13: #313244;
+  --color-14: #181825;
+
+  --color-02: #8f44f5;
+  --color-03: #7a2ee0;
+  --color-06: #cba6f7;
+  --color-10: #45475a;
+  --brand-code-end: #b4befe;
+  --brand-amp: #d9823b;
+  --brand-accent-ink: #cba6f7;
+  --accent-ink: #cba6f7;
+  --success-ink: #a6e3a1;
+  --danger-ink: #f38ba8;
+  --info-ink: #89b4fa;
+  --warning-ink: #fab387;
+
+  --border-color-01: #cdd6f4;
+  --border-subtle: rgba(205, 214, 244, 0.11);
+  --border-strong: rgba(205, 214, 244, 0.22);
+  --surface-pill: rgba(203, 166, 247, 0.18);
+  --surface-control-tonal: rgba(186, 194, 222, 0.14);
+  --focus-ring: rgba(203, 166, 247, 0.30);
+  --avatar-fallback-bg: linear-gradient(145deg, #8f44f5, #313244);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(205, 214, 244, 0.14) 0%,
+    rgba(30, 30, 46, 0.38) 52%,
+    rgba(24, 24, 37, 0.48) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(38, 38, 58, 0.82) 0%,
+    rgba(24, 24, 37, 0.74) 100%
+  );
+  --prominent-fill: #8f44f5;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
+    0 6px 20px rgba(143, 68, 245, 0.30);
+  --pill-selected-bg: #cdd6f4;
+  --pill-selected-fg: #181825;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(24, 24, 37, 0.26) 0%,
+    rgba(24, 24, 37, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(24, 24, 37, 0.26) 0%,
+    rgba(24, 24, 37, 0) 60%
+  );
+}
+
+/* 8. Tokyo Night (tokyo-night) - Midnight Navy & Electric Tokyo Blue */
+.app-shell.theme-light.preset-tokyo-night {
+  --color-11: #eceef5;
+  --canvas-bg: #eceef5;
+  --surface-card: #f8f9fc;
+  --surface-elevated: #e1e2e7;
+  --surface-input: rgba(61, 76, 117, 0.10);
+  --code-bg: #e1e2e7;
+  --color-11-opacity: rgba(236, 238, 245, 0.92);
+
+  --color-01: #1f2c52;
+  --color-05: #3d4c75;
+  --ink-muted: #4a5880;
+  --placeholder-ink: #4a5880;
+  --color-12: #161f3d;
+  --color-13: #e1e2e7;
+  --color-14: #1f2c52;
+
+  --color-02: #2260c4;
+  --color-03: #194da3;
+  --color-06: #1e55b3;
+  --color-10: #374772;
+  --brand-code-end: #683fd1;
+  --brand-amp: #a85218;
+  --brand-accent-ink: #1e55b3;
+  --accent-ink: #1e55b3;
+  --success-ink: #1f6e49;
+  --danger-ink: #c21d4f;
+  --info-ink: #1e55b3;
+  --warning-ink: #944d00;
+
+  --border-color-01: rgba(31, 44, 82, 0.34);
+  --border-subtle: rgba(31, 44, 82, 0.10);
+  --border-strong: rgba(31, 44, 82, 0.22);
+  --surface-pill: rgba(34, 96, 196, 0.11);
+  --surface-control-tonal: rgba(61, 76, 117, 0.10);
+  --focus-ring: rgba(34, 96, 196, 0.24);
+  --avatar-fallback-bg: linear-gradient(145deg, #2260c4, #1f2c52);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(248, 249, 252, 0.62) 0%,
+    rgba(236, 238, 245, 0.32) 52%,
+    rgba(244, 246, 252, 0.44) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(248, 249, 252, 0.80) 0%,
+    rgba(236, 238, 245, 0.70) 100%
+  );
+  --prominent-fill: #2260c4;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.45),
+    0 6px 18px rgba(34, 96, 196, 0.24);
+  --pill-selected-bg: #1f2c52;
+  --pill-selected-fg: #f8f9fc;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(236, 238, 245, 0.24) 0%,
+    rgba(236, 238, 245, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(236, 238, 245, 0.24) 0%,
+    rgba(236, 238, 245, 0) 60%
+  );
+}
+
+.app-shell.theme-dark.preset-tokyo-night {
+  --color-11: #1a1b26;
+  --canvas-bg: #1a1b26;
+  --surface-card: #24283b;
+  --surface-elevated: #2f354d;
+  --surface-input: rgba(169, 177, 214, 0.15);
+  --code-bg: #2f354d;
+  --color-11-opacity: rgba(26, 27, 38, 0.92);
+
+  --color-01: #c0caf5;
+  --color-05: #a9b1d6;
+  --ink-muted: #929cc4;
+  --placeholder-ink: #9aa5ce;
+  --color-12: #c0caf5;
+  --color-13: #2f354d;
+  --color-14: #1a1b26;
+
+  --color-02: #396ce0;
+  --color-03: #2b59c4;
+  --color-06: #7aa2f7;
+  --color-10: #414868;
+  --brand-code-end: #7dcfff;
+  --brand-amp: #d9823b;
+  --brand-accent-ink: #7aa2f7;
+  --accent-ink: #7aa2f7;
+  --success-ink: #9ece6a;
+  --danger-ink: #f7768e;
+  --info-ink: #7dcfff;
+  --warning-ink: #e0af68;
+
+  --border-color-01: #c0caf5;
+  --border-subtle: rgba(192, 202, 245, 0.11);
+  --border-strong: rgba(192, 202, 245, 0.22);
+  --surface-pill: rgba(122, 162, 247, 0.18);
+  --surface-control-tonal: rgba(169, 177, 214, 0.15);
+  --focus-ring: rgba(122, 162, 247, 0.30);
+  --avatar-fallback-bg: linear-gradient(145deg, #396ce0, #24283b);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(192, 202, 245, 0.14) 0%,
+    rgba(36, 40, 59, 0.38) 52%,
+    rgba(26, 27, 38, 0.48) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(40, 46, 68, 0.82) 0%,
+    rgba(26, 27, 38, 0.74) 100%
+  );
+  --prominent-fill: #396ce0;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
+    0 6px 20px rgba(57, 108, 224, 0.30);
+  --pill-selected-bg: #c0caf5;
+  --pill-selected-fg: #1a1b26;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(26, 27, 38, 0.26) 0%,
+    rgba(26, 27, 38, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(26, 27, 38, 0.26) 0%,
+    rgba(26, 27, 38, 0) 60%
+  );
+}
+
+/* 9. Dracula (dracula) - Alucard Parchment & Gothic Vampire Purple */
+.app-shell.theme-light.preset-dracula {
+  --color-11: #f5f0dc;
+  --canvas-bg: #f5f0dc;
+  --surface-card: #fffbeb;
+  --surface-elevated: #e8e2cc;
+  --surface-input: rgba(77, 72, 56, 0.10);
+  --code-bg: #e8e2cc;
+  --color-11-opacity: rgba(245, 240, 220, 0.92);
+
+  --color-01: #1f1f1f;
+  --color-05: #4d4838;
+  --ink-muted: #5d5742;
+  --placeholder-ink: #5d5742;
+  --color-12: #141414;
+  --color-13: #e8e2cc;
+  --color-14: #1f1f1f;
+
+  --color-02: #644ac9;
+  --color-03: #5038b0;
+  --color-06: #583ebd;
+  --color-10: #4d4838;
+  --brand-code-end: #a3144d;
+  --brand-amp: #a85218;
+  --brand-accent-ink: #583ebd;
+  --accent-ink: #583ebd;
+  --success-ink: #14710a;
+  --danger-ink: #b82d1f;
+  --info-ink: #036a96;
+  --warning-ink: #9c4710;
+
+  --border-color-01: rgba(31, 31, 31, 0.34);
+  --border-subtle: rgba(77, 72, 56, 0.12);
+  --border-strong: rgba(77, 72, 56, 0.24);
+  --surface-pill: rgba(100, 74, 201, 0.11);
+  --surface-control-tonal: rgba(77, 72, 56, 0.10);
+  --focus-ring: rgba(100, 74, 201, 0.24);
+  --avatar-fallback-bg: linear-gradient(145deg, #644ac9, #1f1f1f);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(255, 251, 235, 0.64) 0%,
+    rgba(245, 240, 220, 0.34) 52%,
+    rgba(252, 247, 228, 0.46) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(255, 251, 235, 0.82) 0%,
+    rgba(245, 240, 220, 0.72) 100%
+  );
+  --prominent-fill: #644ac9;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.45),
+    0 6px 18px rgba(100, 74, 201, 0.24);
+  --pill-selected-bg: #1f1f1f;
+  --pill-selected-fg: #fffbeb;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(245, 240, 220, 0.24) 0%,
+    rgba(245, 240, 220, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(245, 240, 220, 0.24) 0%,
+    rgba(245, 240, 220, 0) 60%
+  );
+}
+
+.app-shell.theme-dark.preset-dracula {
+  --color-11: #21222c;
+  --canvas-bg: #21222c;
+  --surface-card: #282a36;
+  --surface-elevated: #383b4c;
+  --surface-input: rgba(200, 204, 224, 0.14);
+  --code-bg: #383b4c;
+  --color-11-opacity: rgba(33, 34, 44, 0.92);
+
+  --color-01: #f8f8f2;
+  --color-05: #c8cce0;
+  --ink-muted: #9aa6d1;
+  --placeholder-ink: #a9b4db;
+  --color-12: #f8f8f2;
+  --color-13: #383b4c;
+  --color-14: #21222c;
+
+  --color-02: #8558e6;
+  --color-03: #7043d4;
+  --color-06: #bd93f9;
+  --color-10: #44475a;
+  --brand-code-end: #ff79c6;
+  --brand-amp: #d9823b;
+  --brand-accent-ink: #bd93f9;
+  --accent-ink: #bd93f9;
+  --success-ink: #50fa7b;
+  --danger-ink: #ff6e6e;
+  --info-ink: #8be9fd;
+  --warning-ink: #ffb86c;
+
+  --border-color-01: #f8f8f2;
+  --border-subtle: rgba(248, 248, 242, 0.11);
+  --border-strong: rgba(248, 248, 242, 0.22);
+  --surface-pill: rgba(189, 147, 249, 0.18);
+  --surface-control-tonal: rgba(200, 204, 224, 0.14);
+  --focus-ring: rgba(189, 147, 249, 0.30);
+  --avatar-fallback-bg: linear-gradient(145deg, #8558e6, #282a36);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(248, 248, 242, 0.13) 0%,
+    rgba(40, 42, 54, 0.38) 52%,
+    rgba(33, 34, 44, 0.48) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(48, 50, 66, 0.82) 0%,
+    rgba(33, 34, 44, 0.74) 100%
+  );
+  --prominent-fill: #8558e6;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
+    0 6px 20px rgba(133, 88, 230, 0.30);
+  --pill-selected-bg: #f8f8f2;
+  --pill-selected-fg: #21222c;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(33, 34, 44, 0.26) 0%,
+    rgba(33, 34, 44, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(33, 34, 44, 0.26) 0%,
+    rgba(33, 34, 44, 0) 60%
+  );
+}
+
+/* 10. Gruvbox (gruvbox) - Retro Warm Paper & Burnt Ochre */
+.app-shell.theme-light.preset-gruvbox {
+  --color-11: #f5edcc;
+  --canvas-bg: #f5edcc;
+  --surface-card: #fbf5d9;
+  --surface-elevated: #ebdbb2;
+  --surface-input: rgba(80, 73, 69, 0.11);
+  --code-bg: #ebdbb2;
+  --color-11-opacity: rgba(245, 237, 204, 0.92);
+
+  --color-01: #282828;
+  --color-05: #504945;
+  --ink-muted: #5e5650;
+  --placeholder-ink: #5e5650;
+  --color-12: #1d2021;
+  --color-13: #ebdbb2;
+  --color-14: #282828;
+
+  --color-02: #af3a03;
+  --color-03: #8f2e02;
+  --color-06: #a33603;
+  --color-10: #504945;
+  --brand-code-end: #8a5607;
+  --brand-amp: #a85218;
+  --brand-accent-ink: #a33603;
+  --accent-ink: #a33603;
+  --success-ink: #356849;
+  --danger-ink: #9d0006;
+  --info-ink: #076678;
+  --warning-ink: #8a5208;
+
+  --border-color-01: rgba(40, 40, 40, 0.34);
+  --border-subtle: rgba(80, 73, 69, 0.12);
+  --border-strong: rgba(80, 73, 69, 0.24);
+  --surface-pill: rgba(175, 58, 3, 0.12);
+  --surface-control-tonal: rgba(80, 73, 69, 0.10);
+  --focus-ring: rgba(175, 58, 3, 0.24);
+  --avatar-fallback-bg: linear-gradient(145deg, #af3a03, #282828);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(251, 245, 217, 0.64) 0%,
+    rgba(245, 237, 204, 0.34) 52%,
+    rgba(249, 241, 210, 0.46) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(251, 245, 217, 0.82) 0%,
+    rgba(245, 237, 204, 0.72) 100%
+  );
+  --prominent-fill: #af3a03;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
+    0 6px 18px rgba(175, 58, 3, 0.24);
+  --pill-selected-bg: #282828;
+  --pill-selected-fg: #fbf5d9;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(245, 237, 204, 0.24) 0%,
+    rgba(245, 237, 204, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(245, 237, 204, 0.24) 0%,
+    rgba(245, 237, 204, 0) 60%
+  );
+}
+
+.app-shell.theme-dark.preset-gruvbox {
+  --color-11: #1d2021;
+  --canvas-bg: #1d2021;
+  --surface-card: #282828;
+  --surface-elevated: #3c3836;
+  --surface-input: rgba(213, 196, 161, 0.14);
+  --code-bg: #3c3836;
+  --color-11-opacity: rgba(29, 32, 33, 0.92);
+
+  --color-01: #ebdbb2;
+  --color-05: #d5c4a1;
+  --ink-muted: #bdae93;
+  --placeholder-ink: #bdae93;
+  --color-12: #ebdbb2;
+  --color-13: #3c3836;
+  --color-14: #1d2021;
+
+  --color-02: #c74e0e;
+  --color-03: #ab3f09;
+  --color-06: #fe8019;
+  --color-10: #504945;
+  --brand-code-end: #fabd2f;
+  --brand-amp: #d9823b;
+  --brand-accent-ink: #fe8019;
+  --accent-ink: #fe8019;
+  --success-ink: #b8bb26;
+  --danger-ink: #ff6b57;
+  --info-ink: #83a598;
+  --warning-ink: #fabd2f;
+
+  --border-color-01: #ebdbb2;
+  --border-subtle: rgba(235, 219, 178, 0.11);
+  --border-strong: rgba(235, 219, 178, 0.22);
+  --surface-pill: rgba(254, 128, 25, 0.18);
+  --surface-control-tonal: rgba(213, 196, 161, 0.14);
+  --focus-ring: rgba(254, 128, 25, 0.30);
+  --avatar-fallback-bg: linear-gradient(145deg, #c74e0e, #3c3836);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(235, 219, 178, 0.12) 0%,
+    rgba(40, 40, 40, 0.38) 52%,
+    rgba(29, 32, 33, 0.48) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(50, 48, 47, 0.82) 0%,
+    rgba(29, 32, 33, 0.74) 100%
+  );
+  --prominent-fill: #c74e0e;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.40),
+    0 6px 20px rgba(199, 78, 14, 0.30);
+  --pill-selected-bg: #ebdbb2;
+  --pill-selected-fg: #1d2021;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(29, 32, 33, 0.26) 0%,
+    rgba(29, 32, 33, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(29, 32, 33, 0.26) 0%,
+    rgba(29, 32, 33, 0) 60%
+  );
+}
+
+/* 11. Solarized (solarized) - Precision Cream & Abyssal Teal Blue */
+.app-shell.theme-light.preset-solarized {
+  --color-11: #fdf6e3;
+  --canvas-bg: #fdf6e3;
+  --surface-card: #f4eedb;
+  --surface-elevated: #eee8d5;
+  --surface-input: rgba(61, 84, 92, 0.10);
+  --code-bg: #eee8d5;
+  --color-11-opacity: rgba(253, 246, 227, 0.92);
+
+  --color-01: #173c47;
+  --color-05: #3d545c;
+  --ink-muted: #4b626a;
+  --placeholder-ink: #4b626a;
+  --color-12: #002b36;
+  --color-13: #eee8d5;
+  --color-14: #173c47;
+
+  --color-02: #1a6fa8;
+  --color-03: #135785;
+  --color-06: #156296;
+  --color-10: #3d545c;
+  --brand-code-end: #177069;
+  --brand-amp: #a85218;
+  --brand-accent-ink: #156296;
+  --accent-ink: #156296;
+  --success-ink: #546300;
+  --danger-ink: #b52422;
+  --info-ink: #156296;
+  --warning-ink: #9e3a0f;
+
+  --border-color-01: rgba(23, 60, 71, 0.34);
+  --border-subtle: rgba(23, 60, 71, 0.11);
+  --border-strong: rgba(23, 60, 71, 0.22);
+  --surface-pill: rgba(26, 111, 168, 0.11);
+  --surface-control-tonal: rgba(61, 84, 92, 0.10);
+  --focus-ring: rgba(26, 111, 168, 0.24);
+  --avatar-fallback-bg: linear-gradient(145deg, #1a6fa8, #173c47);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(253, 246, 227, 0.66) 0%,
+    rgba(244, 238, 219, 0.36) 52%,
+    rgba(250, 243, 224, 0.48) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(253, 246, 227, 0.84) 0%,
+    rgba(244, 238, 219, 0.74) 100%
+  );
+  --prominent-fill: #1a6fa8;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.45),
+    0 6px 18px rgba(26, 111, 168, 0.24);
+  --pill-selected-bg: #173c47;
+  --pill-selected-fg: #fdf6e3;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(253, 246, 227, 0.24) 0%,
+    rgba(253, 246, 227, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(253, 246, 227, 0.24) 0%,
+    rgba(253, 246, 227, 0) 60%
+  );
+}
+
+.app-shell.theme-dark.preset-solarized {
+  --color-11: #002b36;
+  --canvas-bg: #002b36;
+  --surface-card: #05313d;
+  --surface-elevated: #0e4452;
+  --surface-input: rgba(168, 186, 186, 0.15);
+  --code-bg: #0e4452;
+  --color-11-opacity: rgba(0, 43, 54, 0.92);
+
+  --color-01: #e4ecea;
+  --color-05: #a8baba;
+  --ink-muted: #91a6a8;
+  --placeholder-ink: #9cb0b2;
+  --color-12: #e4ecea;
+  --color-13: #0e4452;
+  --color-14: #002b36;
+
+  --color-02: #1b7cb8;
+  --color-03: #156599;
+  --color-06: #49b4f2;
+  --color-10: #1b4f5c;
+  --brand-code-end: #3bc4b8;
+  --brand-amp: #d9823b;
+  --brand-accent-ink: #49b4f2;
+  --accent-ink: #49b4f2;
+  --success-ink: #a8bf1f;
+  --danger-ink: #ff7a78;
+  --info-ink: #3bc4b8;
+  --warning-ink: #e8a825;
+
+  --border-color-01: #e4ecea;
+  --border-subtle: rgba(228, 236, 234, 0.11);
+  --border-strong: rgba(228, 236, 234, 0.22);
+  --surface-pill: rgba(73, 180, 242, 0.18);
+  --surface-control-tonal: rgba(168, 186, 186, 0.15);
+  --focus-ring: rgba(73, 180, 242, 0.30);
+  --avatar-fallback-bg: linear-gradient(145deg, #1b7cb8, #05313d);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(228, 236, 234, 0.12) 0%,
+    rgba(7, 54, 66, 0.40) 52%,
+    rgba(0, 43, 54, 0.50) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(10, 62, 76, 0.82) 0%,
+    rgba(0, 43, 54, 0.74) 100%
+  );
+  --prominent-fill: #1b7cb8;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
+    0 6px 20px rgba(27, 124, 184, 0.30);
+  --pill-selected-bg: #e4ecea;
+  --pill-selected-fg: #002b36;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(0, 43, 54, 0.26) 0%,
+    rgba(0, 43, 54, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(0, 43, 54, 0.26) 0%,
+    rgba(0, 43, 54, 0) 60%
+  );
+}
+
+/* 12. Kanagawa (kanagawa) - Washi Lotus & Ukiyo-e Sumi Indigo */
+.app-shell.theme-light.preset-kanagawa {
+  --color-11: #f2ecbc;
+  --canvas-bg: #f2ecbc;
+  --surface-card: #faf6dc;
+  --surface-elevated: #e7dba0;
+  --surface-input: rgba(75, 75, 94, 0.11);
+  --code-bg: #e7dba0;
+  --color-11-opacity: rgba(242, 236, 188, 0.92);
+
+  --color-01: #2d2d3d;
+  --color-05: #4b4b5e;
+  --ink-muted: #59596d;
+  --placeholder-ink: #59596d;
+  --color-12: #1f1f28;
+  --color-13: #e7dba0;
+  --color-14: #2d2d3d;
+
+  --color-02: #445f91;
+  --color-03: #334b78;
+  --color-06: #385282;
+  --color-10: #4b4b5e;
+  --brand-code-end: #a83042;
+  --brand-amp: #a85218;
+  --brand-accent-ink: #385282;
+  --accent-ink: #385282;
+  --success-ink: #47662e;
+  --danger-ink: #b02e40;
+  --info-ink: #385282;
+  --warning-ink: #964f00;
+
+  --border-color-01: rgba(45, 45, 61, 0.34);
+  --border-subtle: rgba(45, 45, 61, 0.12);
+  --border-strong: rgba(45, 45, 61, 0.24);
+  --surface-pill: rgba(68, 95, 145, 0.12);
+  --surface-control-tonal: rgba(75, 75, 94, 0.10);
+  --focus-ring: rgba(68, 95, 145, 0.24);
+  --avatar-fallback-bg: linear-gradient(145deg, #445f91, #2d2d3d);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(250, 246, 220, 0.64) 0%,
+    rgba(242, 236, 188, 0.34) 52%,
+    rgba(248, 242, 206, 0.46) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(250, 246, 220, 0.82) 0%,
+    rgba(242, 236, 188, 0.72) 100%
+  );
+  --prominent-fill: #445f91;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.44),
+    0 6px 18px rgba(68, 95, 145, 0.24);
+  --pill-selected-bg: #2d2d3d;
+  --pill-selected-fg: #faf6dc;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(242, 236, 188, 0.24) 0%,
+    rgba(242, 236, 188, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(242, 236, 188, 0.24) 0%,
+    rgba(242, 236, 188, 0) 60%
+  );
+}
+
+.app-shell.theme-dark.preset-kanagawa {
+  --color-11: #1f1f28;
+  --canvas-bg: #1f1f28;
+  --surface-card: #2a2a37;
+  --surface-elevated: #363646;
+  --surface-input: rgba(200, 192, 147, 0.14);
+  --code-bg: #363646;
+  --color-11-opacity: rgba(31, 31, 40, 0.92);
+
+  --color-01: #dcd7ba;
+  --color-05: #c8c093;
+  --ink-muted: #a09d91;
+  --placeholder-ink: #aba799;
+  --color-12: #dcd7ba;
+  --color-13: #363646;
+  --color-14: #1f1f28;
+
+  --color-02: #5073b5;
+  --color-03: #40609e;
+  --color-06: #7e9cd8;
+  --color-10: #49495e;
+  --brand-code-end: #e6c384;
+  --brand-amp: #d9823b;
+  --brand-accent-ink: #7e9cd8;
+  --accent-ink: #7e9cd8;
+  --success-ink: #98bb6c;
+  --danger-ink: #eb7583;
+  --info-ink: #7fb4ca;
+  --warning-ink: #e6c384;
+
+  --border-color-01: #dcd7ba;
+  --border-subtle: rgba(220, 215, 186, 0.11);
+  --border-strong: rgba(220, 215, 186, 0.22);
+  --surface-pill: rgba(126, 156, 216, 0.18);
+  --surface-control-tonal: rgba(200, 192, 147, 0.14);
+  --focus-ring: rgba(126, 156, 216, 0.30);
+  --avatar-fallback-bg: linear-gradient(145deg, #5073b5, #2a2a37);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(220, 215, 186, 0.13) 0%,
+    rgba(42, 42, 55, 0.38) 52%,
+    rgba(31, 31, 40, 0.48) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(46, 46, 62, 0.82) 0%,
+    rgba(31, 31, 40, 0.74) 100%
+  );
+  --prominent-fill: #5073b5;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
+    0 6px 20px rgba(80, 115, 181, 0.30);
+  --pill-selected-bg: #dcd7ba;
+  --pill-selected-fg: #1f1f28;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(31, 31, 40, 0.26) 0%,
+    rgba(31, 31, 40, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(31, 31, 40, 0.26) 0%,
+    rgba(31, 31, 40, 0) 60%
+  );
+}
+
+/* 13. Monokai Pro (monokai-pro) - Studio Charcoal & Warm Coral Magenta */
+.app-shell.theme-light.preset-monokai-pro {
+  --color-11: #f5efec;
+  --canvas-bg: #f5efec;
+  --surface-card: #ffffff;
+  --surface-elevated: #ebe3df;
+  --surface-input: rgba(89, 82, 91, 0.10);
+  --code-bg: #ebe3df;
+  --color-11-opacity: rgba(245, 239, 236, 0.92);
+
+  --color-01: #29242a;
+  --color-05: #59525b;
+  --ink-muted: #68606a;
+  --placeholder-ink: #68606a;
+  --color-12: #1c181d;
+  --color-13: #ebe3df;
+  --color-14: #29242a;
+
+  --color-02: #c72857;
+  --color-03: #a61e47;
+  --color-06: #bd2351;
+  --color-10: #59525b;
+  --brand-code-end: #a85600;
+  --brand-amp: #a85218;
+  --brand-accent-ink: #bd2351;
+  --accent-ink: #bd2351;
+  --success-ink: #1b7a50;
+  --danger-ink: #bd2346;
+  --info-ink: #136f8a;
+  --warning-ink: #995700;
+
+  --border-color-01: rgba(41, 36, 42, 0.34);
+  --border-subtle: rgba(41, 36, 42, 0.11);
+  --border-strong: rgba(41, 36, 42, 0.22);
+  --surface-pill: rgba(199, 40, 87, 0.11);
+  --surface-control-tonal: rgba(89, 82, 91, 0.10);
+  --focus-ring: rgba(199, 40, 87, 0.24);
+  --avatar-fallback-bg: linear-gradient(145deg, #c72857, #29242a);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(245, 239, 236, 0.32) 52%,
+    rgba(252, 248, 246, 0.44) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.80) 0%,
+    rgba(245, 239, 236, 0.70) 100%
+  );
+  --prominent-fill: #c72857;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.45),
+    0 6px 18px rgba(199, 40, 87, 0.24);
+  --pill-selected-bg: #29242a;
+  --pill-selected-fg: #ffffff;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(245, 239, 236, 0.24) 0%,
+    rgba(245, 239, 236, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(245, 239, 236, 0.24) 0%,
+    rgba(245, 239, 236, 0) 60%
+  );
+}
+
+.app-shell.theme-dark.preset-monokai-pro {
+  --color-11: #2d2a2e;
+  --canvas-bg: #2d2a2e;
+  --surface-card: #221f22;
+  --surface-elevated: #3a373c;
+  --surface-input: rgba(196, 194, 197, 0.14);
+  --code-bg: #3a373c;
+  --color-11-opacity: rgba(45, 42, 46, 0.92);
+
+  --color-01: #fcfcfa;
+  --color-05: #c4c2c5;
+  --ink-muted: #a8a6a9;
+  --placeholder-ink: #b2b0b3;
+  --color-12: #fcfcfa;
+  --color-13: #3a373c;
+  --color-14: #2d2a2e;
+
+  --color-02: #d63363;
+  --color-03: #b82552;
+  --color-06: #ff6188;
+  --color-10: #5b595c;
+  --brand-code-end: #ffd866;
+  --brand-amp: #d9823b;
+  --brand-accent-ink: #ff6188;
+  --accent-ink: #ff6188;
+  --success-ink: #a9dc76;
+  --danger-ink: #ff6188;
+  --info-ink: #78dce8;
+  --warning-ink: #ffd866;
+
+  --border-color-01: #fcfcfa;
+  --border-subtle: rgba(252, 252, 250, 0.11);
+  --border-strong: rgba(252, 252, 250, 0.22);
+  --surface-pill: rgba(255, 97, 136, 0.18);
+  --surface-control-tonal: rgba(196, 194, 197, 0.14);
+  --focus-ring: rgba(255, 97, 136, 0.30);
+  --avatar-fallback-bg: linear-gradient(145deg, #d63363, #3a373c);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(252, 252, 250, 0.13) 0%,
+    rgba(45, 42, 46, 0.40) 52%,
+    rgba(34, 31, 34, 0.50) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(56, 52, 58, 0.82) 0%,
+    rgba(34, 31, 34, 0.74) 100%
+  );
+  --prominent-fill: #d63363;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.42),
+    0 6px 20px rgba(214, 51, 99, 0.30);
+  --pill-selected-bg: #fcfcfa;
+  --pill-selected-fg: #221f22;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(45, 42, 46, 0.26) 0%,
+    rgba(45, 42, 46, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(45, 42, 46, 0.26) 0%,
+    rgba(45, 42, 46, 0) 60%
+  );
+}
+
+/* 14. Geist Mono (geist-mono) - Pure Swiss Monochrome & OLED Contrast */
+.app-shell.theme-light.preset-geist-mono {
+  --color-11: #fafafa;
+  --canvas-bg: #fafafa;
+  --surface-card: #ffffff;
+  --surface-elevated: #f0f0f0;
+  --surface-input: rgba(23, 23, 23, 0.08);
+  --code-bg: #f0f0f0;
+  --color-11-opacity: rgba(250, 250, 250, 0.92);
+
+  --color-01: #171717;
+  --color-05: #525252;
+  --ink-muted: #666666;
+  --placeholder-ink: #666666;
+  --color-12: #000000;
+  --color-13: #f0f0f0;
+  --color-14: #171717;
+
+  --color-02: #171717;
+  --color-03: #000000;
+  --color-06: #171717;
+  --color-10: #404040;
+  --brand-code-end: #525252;
+  --brand-amp: #a85218;
+  --brand-accent-ink: #171717;
+  --accent-ink: #171717;
+  --success-ink: #166534;
+  --danger-ink: #c41e1a;
+  --info-ink: #0064cc;
+  --warning-ink: #9a4b00;
+
+  --border-color-01: rgba(23, 23, 23, 0.34);
+  --border-subtle: rgba(23, 23, 23, 0.10);
+  --border-strong: rgba(23, 23, 23, 0.22);
+  --surface-pill: rgba(23, 23, 23, 0.08);
+  --surface-control-tonal: rgba(23, 23, 23, 0.08);
+  --focus-ring: rgba(23, 23, 23, 0.24);
+  --avatar-fallback-bg: linear-gradient(145deg, #404040, #171717);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.64) 0%,
+    rgba(250, 250, 250, 0.34) 52%,
+    rgba(255, 255, 255, 0.46) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(246, 246, 246, 0.74) 100%
+  );
+  --prominent-fill: #171717;
+  --prominent-fg: #ffffff;
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.30),
+    0 6px 18px rgba(0, 0, 0, 0.20);
+  --pill-selected-bg: #171717;
+  --pill-selected-fg: #ffffff;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(250, 250, 250, 0.24) 0%,
+    rgba(250, 250, 250, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(250, 250, 250, 0.24) 0%,
+    rgba(250, 250, 250, 0) 60%
+  );
+}
+
+.app-shell.theme-dark.preset-geist-mono {
+  --color-11: #000000;
+  --canvas-bg: #000000;
+  --surface-card: #0a0a0a;
+  --surface-elevated: #171717;
+  --surface-input: rgba(255, 255, 255, 0.12);
+  --code-bg: #171717;
+  --color-11-opacity: rgba(0, 0, 0, 0.92);
+
+  --color-01: #ededed;
+  --color-05: #a1a1a1;
+  --ink-muted: #8c8c8c;
+  --placeholder-ink: #9a9a9a;
+  --color-12: #ededed;
+  --color-13: #171717;
+  --color-14: #000000;
+
+  --color-02: #f5f5f5;
+  --color-03: #d4d4d4;
+  --color-06: #f5f5f5;
+  --color-10: #404040;
+  --brand-code-end: #a1a1a1;
+  --brand-amp: #d9823b;
+  --brand-accent-ink: #f5f5f5;
+  --accent-ink: #f5f5f5;
+  --success-ink: #46d369;
+  --danger-ink: #ff6166;
+  --info-ink: #52a8ff;
+  --warning-ink: #ffb224;
+
+  --border-color-01: #ededed;
+  --border-subtle: rgba(255, 255, 255, 0.12);
+  --border-strong: rgba(255, 255, 255, 0.24);
+  --surface-pill: rgba(245, 245, 245, 0.14);
+  --surface-control-tonal: rgba(255, 255, 255, 0.11);
+  --focus-ring: rgba(245, 245, 245, 0.30);
+  --avatar-fallback-bg: linear-gradient(145deg, #333333, #121212);
+
+  --glass-gradient: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgba(18, 18, 18, 0.42) 52%,
+    rgba(8, 8, 8, 0.54) 100%
+  );
+  --glass-sheet-gradient: linear-gradient(
+    180deg,
+    rgba(24, 24, 24, 0.86) 0%,
+    rgba(10, 10, 10, 0.78) 100%
+  );
+  --prominent-fill: #f5f5f5;
+  --prominent-fg: #0a0a0a;
+  --prominent-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0) 58%
+  );
+  --prominent-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.90),
+    0 6px 20px rgba(255, 255, 255, 0.14);
+  --pill-selected-bg: #f5f5f5;
+  --pill-selected-fg: #0a0a0a;
+  --scroll-edge-top: linear-gradient(
+    to bottom,
+    rgba(0, 0, 0, 0.28) 0%,
+    rgba(0, 0, 0, 0) 60%
+  );
+  --scroll-edge-bottom: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.28) 0%,
+    rgba(0, 0, 0, 0) 60%
   );
 }
 

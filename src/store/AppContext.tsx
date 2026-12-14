@@ -108,6 +108,10 @@ export interface AppContextValue {
   goBack: () => void;
   isChatThreadActive: boolean;
   setChatThreadActive: (active: boolean) => void;
+  isBubbleMode: boolean;
+  activeChatConversationId: string | null;
+  setActiveChatConversationId: (id: string | null) => void;
+  chatNavigationNonce: number;
   postsVersion: number;
   bumpPostsVersion: () => void;
   notifications: INotificationItem[];
@@ -248,6 +252,65 @@ function readGlobalProps(): LynxGlobalProps {
       obj.safeAreaBottom >= 0
     ) {
       result.safeAreaBottom = obj.safeAreaBottom;
+    }
+    if (typeof obj.isBubble === 'boolean') {
+      result.isBubble = obj.isBubble;
+    }
+    if (typeof obj.initialConversationId === 'string' && obj.initialConversationId.trim().length > 0) {
+      result.initialConversationId = obj.initialConversationId.trim();
+    } else if (obj.initialConversationId === null) {
+      result.initialConversationId = null;
+    }
+    if (typeof obj.bubblesSupported === 'boolean') {
+      result.bubblesSupported = obj.bubblesSupported;
+    }
+    if (typeof obj.notificationsEnabled === 'boolean') {
+      result.notificationsEnabled = obj.notificationsEnabled;
+    }
+    if (typeof obj.bubblesAllowed === 'boolean') {
+      result.bubblesAllowed = obj.bubblesAllowed;
+    }
+    if (
+      obj.bubblePreference === 'all' ||
+      obj.bubblePreference === 'selected' ||
+      obj.bubblePreference === 'none'
+    ) {
+      result.bubblePreference = obj.bubblePreference;
+    }
+    if (typeof obj.permissionGranted === 'boolean') {
+      result.permissionGranted = obj.permissionGranted;
+    }
+    if (typeof obj.bubblesEnabled === 'boolean') {
+      result.bubblesEnabled = obj.bubblesEnabled;
+    }
+    if (typeof obj.systemBubbleEnabled === 'boolean') {
+      result.systemBubbleEnabled = obj.systemBubbleEnabled;
+    }
+    if (typeof obj.serviceRunning === 'boolean') {
+      result.serviceRunning = obj.serviceRunning;
+    }
+    if (typeof obj.chatBubblePrefs === 'string' && obj.chatBubblePrefs.trim().length > 0) {
+      result.chatBubblePrefs = obj.chatBubblePrefs.trim();
+    }
+    try {
+      const search = typeof window !== 'undefined' ? window.location?.search : '';
+      if (search) {
+        const params = new URLSearchParams(search);
+        if (result.isBubble === undefined) {
+          const rawBubble = params.get('bubble');
+          if (rawBubble === '1' || rawBubble === 'true') {
+            result.isBubble = true;
+          }
+        }
+        if (result.initialConversationId === undefined) {
+          const rawConvId = params.get('conversationId')?.trim();
+          if (rawConvId) {
+            result.initialConversationId = rawConvId;
+          }
+        }
+      }
+    } catch {
+      // ignore URLSearchParams errors in non-DOM runtimes
     }
     return result;
   } catch {
@@ -546,7 +609,7 @@ export function AppProvider({
   initialThemePreference,
   initialThemePreset,
   initialLocale,
-  initialRoute = { name: 'home' },
+  initialRoute,
 }: AppProviderProps) {
   // Read lynx.__globalProps synchronously on initial mount so apiBaseUrl & auth token
   // are applied before any child screen fires initial data fetches.
@@ -559,6 +622,21 @@ export function AppProvider({
       setAuthToken(props.token);
     }
     return props;
+  });
+
+  const isBubbleMode = Boolean(bootProps.isBubble);
+
+  const [resolvedInitialRoute] = useState<ScreenRoute>(() => {
+    if (initialRoute) {
+      return initialRoute;
+    }
+    if (bootProps.initialConversationId) {
+      return { name: 'chat', conversationId: bootProps.initialConversationId };
+    }
+    if (bootProps.isBubble) {
+      return { name: 'chat' };
+    }
+    return { name: 'home' };
   });
 
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>(
@@ -598,9 +676,9 @@ export function AppProvider({
   const [user, setUser] = useState<IUserProfile | null>(null);
   const [sessionExpired, setSessionExpired] = useState<boolean>(false);
 
-  const [activeTab, setActiveTab] = useState<TabKey>(() => routeToTab(initialRoute));
+  const [activeTab, setActiveTab] = useState<TabKey>(() => routeToTab(resolvedInitialRoute));
   const [tabStacks, setTabStacks] = useState<Record<TabKey, ScreenRoute[]>>(() =>
-    createInitialTabStacks(initialRoute, Boolean(bootProps.token)),
+    createInitialTabStacks(resolvedInitialRoute, Boolean(bootProps.token)),
   );
 
   const [postsVersion, setPostsVersion] = useState<number>(0);
@@ -635,6 +713,8 @@ export function AppProvider({
   const [forwardModalHint, setForwardModalHint] = useState<string | null>(null);
   const [externalSharePost, setExternalSharePost] = useState<IPostItem | null>(null);
   const [chatThreadActiveState, setChatThreadActiveState] = useState<boolean>(false);
+  const [activeChatConversationId, setActiveChatConversationIdState] = useState<string | null>(null);
+  const [chatNavigationNonce, setChatNavigationNonce] = useState<number>(0);
 
   const backHandlersRef = useRef<Map<string, RegisteredBackHandler>>(new Map());
   const [backHandlerCount, setBackHandlerCount] = useState<number>(0);
@@ -662,7 +742,9 @@ export function AppProvider({
   const route = currentStack[currentStack.length - 1] ?? rootRouteForTab(activeTab, isLoggedIn);
   const isChatThreadActive = route.name === 'chat' && chatThreadActiveState;
   const canGoBack = currentStack.length > 1;
-  const canHandleBack = backHandlerCount > 0 || canGoBack || activeTab !== 'home';
+  const canHandleBack = isBubbleMode
+    ? backHandlerCount > 0 || canGoBack
+    : backHandlerCount > 0 || canGoBack || activeTab !== 'home';
   const [safeAreaTop, setSafeAreaTop] = useState<number>(() => bootProps.safeAreaTop ?? 0);
   const [safeAreaBottom, setSafeAreaBottom] = useState<number>(() => bootProps.safeAreaBottom ?? 0);
 
@@ -687,6 +769,7 @@ export function AppProvider({
   useEffect(() => {
     if (route.name !== 'chat') {
       setChatThreadActiveState(false);
+      setActiveChatConversationIdState(null);
     }
   }, [route.name]);
 
@@ -858,6 +941,10 @@ export function AppProvider({
     setChatThreadActiveState(active);
   }, []);
 
+  const setActiveChatConversationId = useCallback((id: string | null) => {
+    setActiveChatConversationIdState(id && id.trim().length > 0 ? id.trim() : null);
+  }, []);
+
   const setThemePreference = useCallback((pref: ThemePreference) => {
     setThemePreferenceState(pref);
     persistStorageKey('theme', pref);
@@ -975,6 +1062,7 @@ export function AppProvider({
     setForwardModalPost(null);
     setForwardModalHint(null);
     setChatThreadActiveState(false);
+    setActiveChatConversationIdState(null);
     setTabStacks((prev) => {
       const accountTop = prev.account[prev.account.length - 1];
       if (accountTop?.name === 'profile') {
@@ -1470,6 +1558,7 @@ export function AppProvider({
       ...prev,
       chat: [{ name: 'chat', conversationId }],
     }));
+    setChatNavigationNonce((prev) => prev + 1);
   }, []);
 
   const openAbout = useCallback(() => {
@@ -1521,6 +1610,10 @@ export function AppProvider({
       return;
     }
 
+    if (isBubbleMode) {
+      return;
+    }
+
     if (tab !== 'home') {
       activeTabRef.current = 'home';
       setActiveTab('home');
@@ -1531,7 +1624,7 @@ export function AppProvider({
       ...prev,
       home: [{ name: 'home' }],
     }));
-  }, []);
+  }, [isBubbleMode]);
 
   const registerBackHandler = useCallback(
     (id: string, priority: number, handler: BackHandler): (() => void) => {
@@ -1601,7 +1694,7 @@ export function AppProvider({
         goBack();
         return;
       }
-      if (curTab !== 'home') {
+      if (!isBubbleMode && curTab !== 'home') {
         activeTabRef.current = 'home';
         setActiveTab('home');
       }
@@ -1656,18 +1749,38 @@ export function AppProvider({
       setActiveTab('account');
     };
 
+    const handleOpenConversation = (...args: unknown[]) => {
+      const first = args[0];
+      const raw = Array.isArray(first) ? first[0] : first;
+      let conversationId = '';
+      if (typeof raw === 'string') {
+        conversationId = raw.trim();
+      } else if (raw && typeof raw === 'object') {
+        const payload = raw as { conversationId?: unknown };
+        if (typeof payload.conversationId === 'string') {
+          conversationId = payload.conversationId.trim();
+        }
+      }
+      if (!conversationId) {
+        return;
+      }
+      openChat(conversationId);
+    };
+
     emitter.addListener('androidBack', handleAndroidBack);
     emitter.addListener('ssoSession', handleSsoSession);
+    emitter.addListener('openConversation', handleOpenConversation);
 
     return () => {
       try {
         emitter.removeListener?.('androidBack', handleAndroidBack);
         emitter.removeListener?.('ssoSession', handleSsoSession);
+        emitter.removeListener?.('openConversation', handleOpenConversation);
       } catch {
         // ignore listener cleanup errors
       }
     };
-  }, [goBack, setSession, refreshProfileInternal]);
+  }, [goBack, isBubbleMode, setSession, refreshProfileInternal, openChat]);
 
   const bumpPostsVersion = useCallback(() => {
     setPostsVersion((prev) => prev + 1);
@@ -2091,6 +2204,7 @@ export function AppProvider({
       setChatMessagesByConversation({});
       setForwardModalPost(null);
       setForwardModalHint(null);
+      setActiveChatConversationIdState(null);
       return;
     }
 
@@ -2157,12 +2271,17 @@ export function AppProvider({
           }
         }
       } else if (payload.kind === 'message_created') {
-        if (payload.conversation && payload.conversation.id) {
-          const incomingConv = payload.conversation;
+        const incomingConv =
+          payload.conversation && payload.conversation.id ? payload.conversation : null;
+        const incomingMsg =
+          payload.message && payload.message.id && payload.message.conversationId
+            ? payload.message
+            : null;
+
+        if (incomingConv) {
           setChatConversations((prev) => mergeConversationList(prev, incomingConv));
         }
-        if (payload.message && payload.message.id && payload.message.conversationId) {
-          const incomingMsg = payload.message;
+        if (incomingMsg) {
           setChatMessagesByConversation((prev) => ({
             ...prev,
             [incomingMsg.conversationId]: mergeMessageList(
@@ -2278,6 +2397,10 @@ export function AppProvider({
       goBack,
       isChatThreadActive,
       setChatThreadActive,
+      isBubbleMode,
+      activeChatConversationId,
+      setActiveChatConversationId,
+      chatNavigationNonce,
       postsVersion,
       bumpPostsVersion,
       notifications,
@@ -2348,6 +2471,10 @@ export function AppProvider({
       goBack,
       isChatThreadActive,
       setChatThreadActive,
+      isBubbleMode,
+      activeChatConversationId,
+      setActiveChatConversationId,
+      chatNavigationNonce,
       postsVersion,
       bumpPostsVersion,
       notifications,

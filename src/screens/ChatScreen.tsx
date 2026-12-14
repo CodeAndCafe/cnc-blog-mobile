@@ -15,6 +15,7 @@ import { CategoryTag } from '../components/CategoryTag';
 import { LynxInput } from '../components/LynxInput';
 import { NavIcon } from '../components/NavIcons';
 import { useApp } from '../store/AppContext';
+import { useOptionalChatBubble } from '../store/ChatBubbleContext';
 import type {
   IChatConversation,
   IChatMessage,
@@ -358,6 +359,9 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     openExternalUrl,
     registerBackHandler,
     setChatThreadActive,
+    isBubbleMode,
+    chatNavigationNonce,
+    setActiveChatConversationId,
     chatConversations,
     chatConnected,
     chatLoading,
@@ -368,6 +372,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setConversationMessages,
     markChatRead,
   } = useApp();
+  const chatBubble = useOptionalChatBubble();
 
   const primaryIconColor = 'var(--color-01)';
   const mutedIconColor = 'var(--ink-muted)';
@@ -409,12 +414,14 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const [addingMembers, setAddingMembers] = useState<boolean>(false);
   const [addMembersError, setAddMembersError] = useState<string | null>(null);
   const [memberFeedback, setMemberFeedback] = useState<string | null>(null);
+  const [bubbleFeedback, setBubbleFeedback] = useState<string | null>(null);
 
   const lastMarkedReadKeyRef = useRef<string>('');
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const repinRafRef = useRef<number | null>(null);
   const repinTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const bubbleFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Track whether user is pinned at the latest message without falling into the
   // viewport-shrink race condition when Android IME shrinks clientHeight.
@@ -765,8 +772,23 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         clearTimeout(feedbackTimerRef.current);
         feedbackTimerRef.current = null;
       }
+      if (bubbleFeedbackTimerRef.current !== null) {
+        clearTimeout(bubbleFeedbackTimerRef.current);
+        bubbleFeedbackTimerRef.current = null;
+      }
     };
   }, [clearScheduledRepins]);
+
+  const showBubbleFeedback = useCallback((message: string) => {
+    if (bubbleFeedbackTimerRef.current !== null) {
+      clearTimeout(bubbleFeedbackTimerRef.current);
+    }
+    setBubbleFeedback(message);
+    bubbleFeedbackTimerRef.current = setTimeout(() => {
+      setBubbleFeedback(null);
+      bubbleFeedbackTimerRef.current = null;
+    }, MEMBER_FEEDBACK_DURATION_MS);
+  }, []);
 
   const showMemberFeedback = useCallback((message: string) => {
     if (feedbackTimerRef.current !== null) {
@@ -795,20 +817,29 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setAddMemberSearch('');
     setSelectedAddUsers([]);
     setAddMembersError(null);
+    setBubbleFeedback(null);
+    if (bubbleFeedbackTimerRef.current !== null) {
+      clearTimeout(bubbleFeedbackTimerRef.current);
+      bubbleFeedbackTimerRef.current = null;
+    }
   }, []);
 
   const newGroupSwipe = useSheetSwipeDismiss(closeNewGroupSheet);
   const chatInfoSwipe = useSheetSwipeDismiss(closeChatInfoSheet);
 
   const lastInitialConvIdRef = useRef<string | undefined>(initialConversationId);
+  const lastChatNavNonceRef = useRef<number>(chatNavigationNonce);
   useEffect(() => {
-    if (initialConversationId !== lastInitialConvIdRef.current) {
+    const idChanged = initialConversationId !== lastInitialConvIdRef.current;
+    const nonceChanged = chatNavigationNonce !== lastChatNavNonceRef.current;
+    if (idChanged || nonceChanged) {
       lastInitialConvIdRef.current = initialConversationId;
+      lastChatNavNonceRef.current = chatNavigationNonce;
       if (initialConversationId) {
         setSelectedConversationId(initialConversationId);
       }
     }
-  }, [initialConversationId]);
+  }, [initialConversationId, chatNavigationNonce]);
 
   const isThreadOpen = auth.isLoggedIn && Boolean(selectedConversationId);
   useEffect(() => {
@@ -818,9 +849,74 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     };
   }, [isThreadOpen, setChatThreadActive]);
 
-  // Android back handler for ALL sheets (newGroupOpen, chatInfoOpen, addMembersOpen) and thread exit
   useEffect(() => {
-    if (!auth.isLoggedIn || (!selectedConversationId && !newGroupOpen)) {
+    setActiveChatConversationId(auth.isLoggedIn ? selectedConversationId : null);
+    return () => {
+      setActiveChatConversationId(null);
+    };
+  }, [auth.isLoggedIn, selectedConversationId, setActiveChatConversationId]);
+
+  // Rule: Opening a chat thread in the main app dismisses any active Android OS Bubble.
+  const lastDismissedBubbleConvRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (isBubbleMode || !auth.isLoggedIn || !selectedConversationId) {
+      lastDismissedBubbleConvRef.current = null;
+      return;
+    }
+    if (!chatBubble || !chatBubble.nativeBubbleStatus.bubblesSupported) {
+      return;
+    }
+    if (lastDismissedBubbleConvRef.current === selectedConversationId) {
+      return;
+    }
+    lastDismissedBubbleConvRef.current = selectedConversationId;
+    void chatBubble.dismissSystemBubble('*');
+  }, [auth.isLoggedIn, chatBubble, isBubbleMode, selectedConversationId]);
+
+  // Rule: When Android OS Bubble opens (BubbleChatActivity.onResume), close any open chat thread in MainActivity.
+  useEffect(() => {
+    if (isBubbleMode) {
+      return;
+    }
+    const lynxRuntime = getLynxRuntime() as
+      | {
+          getJSModule?: (name: string) => {
+            addListener?: (eventName: string, fn: (...args: unknown[]) => void) => void;
+            removeListener?: (eventName: string, fn: (...args: unknown[]) => void) => void;
+          };
+          GlobalEventEmitter?: {
+            addListener?: (eventName: string, fn: (...args: unknown[]) => void) => void;
+            removeListener?: (eventName: string, fn: (...args: unknown[]) => void) => void;
+          };
+        }
+      | undefined;
+    const emitter =
+      typeof lynxRuntime?.getJSModule === 'function'
+        ? lynxRuntime.getJSModule('GlobalEventEmitter')
+        : lynxRuntime?.GlobalEventEmitter;
+    if (!emitter || typeof emitter.addListener !== 'function') {
+      return;
+    }
+    const handleCloseChatThread = () => {
+      closeChatInfoSheet();
+      setSelectedConversationId(null);
+    };
+    emitter.addListener('closeChatThread', handleCloseChatThread);
+    return () => {
+      try {
+        emitter.removeListener?.('closeChatThread', handleCloseChatThread);
+      } catch {
+        // Ignore cleanup errors
+      }
+    };
+  }, [closeChatInfoSheet, isBubbleMode]);
+
+  // Android back handler for ALL sheets (newGroupOpen, chatInfoOpen, addMembersOpen) and thread exit.
+  // In Android OS Bubble mode, only intercept Back while an overlay sheet is open so Back at the
+  // root chat thread lets Android SystemUI natively collapse the bubble instead of navigating away.
+  useEffect(() => {
+    const hasSheetOpen = newGroupOpen || chatInfoOpen || addMembersOpen;
+    if (!auth.isLoggedIn || (isBubbleMode ? !hasSheetOpen : !selectedConversationId && !hasSheetOpen)) {
       return;
     }
     return registerBackHandler('chat-overlays-and-thread', 20, () => {
@@ -838,7 +934,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         closeChatInfoSheet();
         return true;
       }
-      if (selectedConversationId) {
+      if (selectedConversationId && !isBubbleMode) {
         setSelectedConversationId(null);
         return true;
       }
@@ -850,6 +946,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     newGroupOpen,
     chatInfoOpen,
     addMembersOpen,
+    isBubbleMode,
     closeNewGroupSheet,
     closeChatInfoSheet,
     registerBackHandler,
@@ -1254,6 +1351,13 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setAddMemberSearch('');
     setAddMembersError(null);
     setMemberFeedback(null);
+    if (selectedConversationId) {
+      setBubbleFeedback(null);
+      if (bubbleFeedbackTimerRef.current !== null) {
+        clearTimeout(bubbleFeedbackTimerRef.current);
+        bubbleFeedbackTimerRef.current = null;
+      }
+    }
     if (feedbackTimerRef.current !== null) {
       clearTimeout(feedbackTimerRef.current);
       feedbackTimerRef.current = null;
@@ -1740,6 +1844,27 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     [openPost],
   );
 
+  const handleOpenNativeBubble = useCallback(
+    async (conversationId: string) => {
+      if (!chatBubble || !conversationId) {
+        return;
+      }
+      const result = await chatBubble.openNativeBubble(conversationId);
+      if (result === 'opened') {
+        if (!isBubbleMode) {
+          closeChatInfoSheet();
+          setSelectedConversationId(null);
+        }
+        showBubbleFeedback(t('chatBubble.openBubbleSuccess'));
+      } else if (result === 'needs_notification_permission') {
+        showBubbleFeedback(t('chatBubble.openBubbleNeedsNotification'));
+      } else if (result === 'needs_bubble_setting') {
+        showBubbleFeedback(t('chatBubble.openBubbleNeedsSetting'));
+      }
+    },
+    [chatBubble, closeChatInfoSheet, isBubbleMode, showBubbleFeedback, t],
+  );
+
   // Auth gate when logged out
   if (!auth.isLoggedIn) {
     return (
@@ -1764,6 +1889,11 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
   // Active Thread View
   if (selectedConversationId) {
+    const targetConvId = activeConversation?.id ?? selectedConversationId;
+    const supportsNativeBubble = Boolean(
+      chatBubble && chatBubble.nativeBubbleStatus.bubblesSupported,
+    );
+    const showBubbleOrb = !isBubbleMode && supportsNativeBubble;
     const convDisplay = activeConversation
       ? resolveConversationDisplay(activeConversation, t)
       : { title: t('chat.title'), avatarUrl: '', initials: 'CH', subtitle: '' };
@@ -1791,21 +1921,41 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         <view className="chat-thread-header">
           <view className="chat-scroll-fade-top" />
           <view className="chat-thread-header-row">
-            <view
-              className="chat-header-orb chat-back-btn chat-thread-back"
-              accessibility-element={true}
-              accessibility-label={t('chat.backToList')}
-              accessibility-traits="button"
-              bindtap={() => {
-                setSelectedConversationId(null);
-                closeChatInfoSheet();
-              }}
-            >
-              <NavIcon name="back" size={20} color={primaryIconColor} />
-            </view>
+            {isBubbleMode ? (
+              <view
+                className="chat-header-orb chat-bubble-open-app-btn"
+                accessibility-element={true}
+                accessibility-label={t('chatBubble.openInMainApp')}
+                accessibility-traits="button"
+                bindtap={() => {
+                  if (targetConvId) {
+                    void chatBubble?.openConversationInMainApp(targetConvId);
+                  }
+                }}
+              >
+                <NavIcon name="expand" size={19} color={primaryIconColor} />
+              </view>
+            ) : (
+              <view
+                className="chat-header-orb chat-back-btn chat-thread-back"
+                accessibility-element={true}
+                accessibility-label={t('chat.backToList')}
+                accessibility-traits="button"
+                bindtap={() => {
+                  setSelectedConversationId(null);
+                  closeChatInfoSheet();
+                }}
+              >
+                <NavIcon name="back" size={20} color={primaryIconColor} />
+              </view>
+            )}
 
             <view
-              className="chat-header-pill chat-thread-identity"
+              className={
+                showBubbleOrb
+                  ? 'chat-header-pill chat-header-pill--with-actions chat-thread-identity'
+                  : 'chat-header-pill chat-thread-identity'
+              }
               accessibility-element={true}
               accessibility-label={convDisplay.title}
               accessibility-traits="button"
@@ -1844,29 +1994,61 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               </view>
             </view>
 
-            <view
-              className={
-                chatInfoOpen
-                  ? 'chat-header-orb chat-header-icon-btn chat-thread-info-btn chat-header-icon-btn--active'
-                  : 'chat-header-orb chat-header-icon-btn chat-thread-info-btn'
-              }
-              accessibility-element={true}
-              accessibility-label={t('chat.infoTitle')}
-              accessibility-traits="button"
-              bindtap={() => {
-                if (chatInfoOpen) {
-                  closeChatInfoSheet();
-                } else {
-                  handleOpenChatInfo();
-                }
-              }}
-            >
-              <NavIcon
-                name={isGroup ? 'users' : 'info'}
-                size={20}
-                color={chatInfoOpen ? selectedPillIconColor : primaryIconColor}
-              />
-            </view>
+            {isBubbleMode ? (
+              <view
+                className="chat-header-orb chat-header-icon-btn chat-bubble-close-btn"
+                accessibility-element={true}
+                accessibility-label={t('chatBubble.closeWindow')}
+                accessibility-traits="button"
+                bindtap={() => {
+                  void chatBubble?.closeSystemBubbleWindow();
+                }}
+              >
+                <NavIcon name="close" size={19} color={primaryIconColor} />
+              </view>
+            ) : (
+              <view className="chat-thread-header-actions">
+                {showBubbleOrb && (
+                  <view
+                    className="chat-header-orb chat-header-icon-btn chat-thread-bubble-btn"
+                    accessibility-element={true}
+                    accessibility-label={t('chatBubble.openBubbleAction')}
+                    accessibility-traits="button"
+                    bindtap={() => {
+                      if (targetConvId) {
+                        void handleOpenNativeBubble(targetConvId);
+                      }
+                    }}
+                  >
+                    <NavIcon name="bubble" size={19} color={primaryIconColor} />
+                  </view>
+                )}
+
+                <view
+                  className={
+                    chatInfoOpen
+                      ? 'chat-header-orb chat-header-icon-btn chat-thread-info-btn chat-header-icon-btn--active'
+                      : 'chat-header-orb chat-header-icon-btn chat-thread-info-btn'
+                  }
+                  accessibility-element={true}
+                  accessibility-label={t('chat.infoTitle')}
+                  accessibility-traits="button"
+                  bindtap={() => {
+                    if (chatInfoOpen) {
+                      closeChatInfoSheet();
+                    } else {
+                      handleOpenChatInfo();
+                    }
+                  }}
+                >
+                  <NavIcon
+                    name={isGroup ? 'users' : 'info'}
+                    size={20}
+                    color={chatInfoOpen ? selectedPillIconColor : primaryIconColor}
+                  />
+                </view>
+              </view>
+            )}
           </view>
 
           {!chatConnected && (
@@ -1874,6 +2056,14 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               <view className="chat-offline-dot" />
               <text className="chat-offline-text" text-maxline="1">
                 {t('chat.offlineStatus')}
+              </text>
+            </view>
+          )}
+
+          {!chatInfoOpen && !!bubbleFeedback && (
+            <view className="chat-header-feedback-pill">
+              <text className="chat-header-feedback-text" text-maxline="2">
+                {bubbleFeedback}
               </text>
             </view>
           )}
@@ -2248,7 +2438,32 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                           </text>
                         </view>
                       )}
+
+                      {showBubbleOrb && (
+                        <view
+                          className="chat-info-action-btn chat-info-action-btn--accent"
+                          accessibility-element={true}
+                          accessibility-label={t('chatBubble.openBubbleAction')}
+                          accessibility-traits="button"
+                          bindtap={() => {
+                            if (targetConvId) {
+                              void handleOpenNativeBubble(targetConvId);
+                            }
+                          }}
+                        >
+                          <NavIcon name="bubble" size={16} color="var(--accent-ink)" />
+                          <text className="chat-info-action-text" text-maxline="1">
+                            {t('chatBubble.openBubbleAction')}
+                          </text>
+                        </view>
+                      )}
                     </view>
+
+                    {!!bubbleFeedback && (
+                      <view className="status-banner chat-bubble-feedback-banner">
+                        <text className="status-banner-text">{bubbleFeedback}</text>
+                      </view>
+                    )}
                   </view>
 
                   {/* Group Members Roster + Embedded Add Members Picker */}
@@ -2757,6 +2972,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               </view>
             )}
           </view>
+
+          {!!bubbleFeedback && (
+            <view className="status-banner chat-bubble-feedback-banner">
+              <text className="status-banner-text">{bubbleFeedback}</text>
+            </view>
+          )}
 
           {searchQuery.trim().length > 0 && (
             <view className="card-surface chat-people-box">

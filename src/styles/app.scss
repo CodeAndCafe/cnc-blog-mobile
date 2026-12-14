@@ -87,7 +87,7 @@ page {
 }
 
 .btn-primary-text {
-  color: #ffffff;
+  color: var(--prominent-fg, #ffffff);
   font-size: 15px;
   font-weight: 600;
   line-height: 21px;

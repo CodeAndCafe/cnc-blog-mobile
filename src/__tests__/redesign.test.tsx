@@ -13,6 +13,7 @@ import { NavIcon } from '../components/NavIcons';
 import { HomeScreen } from '../screens/HomeScreen';
 import { AboutScreen } from '../screens/NewPostAndAboutScreens';
 import { AppProvider, useApp } from '../store/AppContext';
+import { MOBILE_THEME_PRESETS } from '../styles/themePresets';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1329,41 +1330,160 @@ describe('3. Runtime Behavior & Component Contracts', () => {
     }
   });
 
-  it('supports all 6 synchronized trending theme presets on .app-shell and resolves NavIcon tokens per preset', async () => {
+  it('supports all 14 synchronized theme presets on .app-shell and resolves NavIcon tokens including var(--prominent-fg)', async () => {
     const tokensScss = readProjectFile('src', 'styles', '_tokens.scss');
+    expect(MOBILE_THEME_PRESETS.length).toBe(14);
+    expect(MOBILE_THEME_PRESETS.filter((p) => p.category === 'signature').length).toBe(6);
+    expect(MOBILE_THEME_PRESETS.filter((p) => p.category === 'iconic').length).toBe(8);
+
     for (const presetId of [
       'espresso-roast',
       'cyber-indigo',
       'matcha-zen',
       'nordic-aurora',
       'rose-noir',
+      'catppuccin',
+      'tokyo-night',
+      'dracula',
+      'gruvbox',
+      'solarized',
+      'kanagawa',
+      'monokai-pro',
+      'geist-mono',
     ]) {
       expect(tokensScss).toContain(`.app-shell.theme-light.preset-${presetId}`);
       expect(tokensScss).toContain(`.app-shell.theme-dark.preset-${presetId}`);
     }
 
-    const view = render(
+    // geist-mono Dark sets dark foreground on platinum #f5f5f5 prominent fill
+    const geistDarkBlock = extractCssBlock(tokensScss, '.app-shell.theme-dark.preset-geist-mono');
+    expect(geistDarkBlock).toContain('--prominent-fg: #0a0a0a;');
+
+    const espressoView = render(
       <AppProvider initialTheme="dark" initialThemePreset="espresso-roast" initialLocale="vi">
         <NavIcon name="home" size={21} color="var(--accent-ink)" filled />
       </AppProvider>,
     );
-    const img = view.container.querySelector('image');
-    const svg = decodeSvgDataUri(img?.getAttribute('src') ?? null);
-    expect(svg).toContain('#f0a35e');
-    view.unmount();
+    const espressoSvg = decodeSvgDataUri(
+      espressoView.container.querySelector('image')?.getAttribute('src') ?? null,
+    );
+    expect(espressoSvg).toContain('#f0a35e');
+    espressoView.unmount();
+
+    const geistDarkIconView = render(
+      <AppProvider initialTheme="dark" initialThemePreset="geist-mono" initialLocale="en">
+        <NavIcon name="check" size={14} color="var(--prominent-fg)" />
+      </AppProvider>,
+    );
+    const geistDarkSvg = decodeSvgDataUri(
+      geistDarkIconView.container.querySelector('image')?.getAttribute('src') ?? null,
+    );
+    expect(geistDarkSvg).toContain('#0a0a0a');
+    geistDarkIconView.unmount();
+
+    const catppuccinDarkIconView = render(
+      <AppProvider initialTheme="dark" initialThemePreset="catppuccin" initialLocale="en">
+        <NavIcon name="check" size={14} color="var(--prominent-fg)" />
+      </AppProvider>,
+    );
+    const catppuccinDarkSvg = decodeSvgDataUri(
+      catppuccinDarkIconView.container.querySelector('image')?.getAttribute('src') ?? null,
+    );
+    expect(catppuccinDarkSvg).toContain('#ffffff');
+    catppuccinDarkIconView.unmount();
 
     getLynxObj().__globalProps = {
       apiBaseUrl: 'http://localhost:3001',
       theme: 'dark',
       themePreference: 'dark',
-      themePreset: 'matcha-zen',
+      themePreset: 'catppuccin',
       locale: 'vi',
     };
     const appView = render(<App />);
     await waitFor(() => {
       const shell = appView.container.querySelector('.app-shell');
-      expect(shell?.classList.contains('preset-matcha-zen')).toBe(true);
+      expect(shell?.classList.contains('preset-catppuccin')).toBe(true);
     });
     appView.unmount();
+  });
+
+  it('enforces WCAG 2.1 contrast ratios across all 14 presets in both Light and Dark modes', () => {
+    const relativeLuminance = (hex: string): number => {
+      const clean = hex.replace('#', '');
+      const [r, g, b] = [0, 2, 4].map((offset) => {
+        const srgb = Number.parseInt(clean.slice(offset, offset + 2), 16) / 255;
+        return srgb <= 0.03928 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+
+    const contrastRatio = (fg: string, bg: string): number => {
+      const l1 = relativeLuminance(fg);
+      const l2 = relativeLuminance(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    const bannedAmber = new RegExp(`#f5${'9e0b'}`, 'i');
+
+    for (const preset of MOBILE_THEME_PRESETS) {
+      for (const mode of ['light', 'dark'] as const) {
+        const colors = preset[mode];
+        for (const [tokenName, hexValue] of Object.entries(colors)) {
+          expect(
+            hexValue,
+            `Unexpected banned amber in ${preset.id}.${mode}.${tokenName}`,
+          ).not.toMatch(bannedAmber);
+        }
+
+        expect(
+          contrastRatio(colors.inkPrimary, colors.canvasBg),
+          `${preset.id} ${mode} inkPrimary vs canvasBg`,
+        ).toBeGreaterThanOrEqual(7.0);
+        expect(
+          contrastRatio(colors.inkPrimary, colors.cardBg),
+          `${preset.id} ${mode} inkPrimary vs cardBg`,
+        ).toBeGreaterThanOrEqual(7.0);
+        expect(
+          contrastRatio(colors.inkSecondary, colors.cardBg),
+          `${preset.id} ${mode} inkSecondary vs cardBg`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(colors.inkMuted, colors.cardBg),
+          `${preset.id} ${mode} inkMuted vs cardBg`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(colors.placeholderInk, colors.cardBg),
+          `${preset.id} ${mode} placeholderInk vs cardBg`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(colors.accentInk, colors.cardBg),
+          `${preset.id} ${mode} accentInk vs cardBg`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrastRatio(colors.pillSelectedFg, colors.pillSelectedBg),
+          `${preset.id} ${mode} pillSelectedFg vs pillSelectedBg`,
+        ).toBeGreaterThanOrEqual(7.0);
+
+        for (const statusKey of ['successInk', 'dangerInk', 'infoInk', 'warningInk'] as const) {
+          expect(
+            contrastRatio(colors[statusKey], colors.cardBg),
+            `${preset.id} ${mode} ${statusKey} vs cardBg`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+
+        const minAccentBtnContrast =
+          preset.category === 'iconic' || mode === 'light' ? 4.5 : 3.5;
+        expect(
+          contrastRatio(colors.accentFg, colors.accentFill),
+          `${preset.id} ${mode} accentFg vs accentFill`,
+        ).toBeGreaterThanOrEqual(minAccentBtnContrast);
+      }
+    }
+
+    const geistMono = MOBILE_THEME_PRESETS.find((p) => p.id === 'geist-mono');
+    expect(geistMono?.dark.accentFg).toBe('#0a0a0a');
+    expect(
+      contrastRatio(geistMono!.dark.accentFg, geistMono!.dark.accentFill),
+    ).toBeGreaterThanOrEqual(15.0);
   });
 });

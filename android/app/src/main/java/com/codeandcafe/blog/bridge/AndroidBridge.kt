@@ -2,6 +2,7 @@ package com.codeandcafe.blog.bridge
 
 import android.net.Uri
 import android.webkit.JavascriptInterface
+import com.codeandcafe.blog.ChatBubbleManager
 import com.codeandcafe.blog.SecurePrefsVault
 import org.json.JSONObject
 
@@ -15,6 +16,19 @@ class AndroidBridge(
     private val getSystemTheme: () -> String,
     private val getSafeAreaTop: () -> Int = { 0 },
     private val getSafeAreaBottom: () -> Int = { 0 },
+    private val isBubble: Boolean = false,
+    private val getInitialConversationId: () -> String? = { null },
+    private val readBubbleStatus: () -> ChatBubbleManager.BubbleStatus = {
+        ChatBubbleManager.BubbleStatus(
+            bubblesSupported = false,
+            notificationsEnabled = false,
+            bubblesAllowed = false,
+            bubblePreference = ChatBubbleManager.BUBBLE_PREF_NONE,
+            globalBubblesEnabled = false,
+            permissionGranted = false,
+            serviceRunning = false,
+        )
+    },
     private val onCanGoBackChanged: (Boolean) -> Unit,
     private val onThemeChanged: (String) -> Unit,
     private val onThemePreferenceChanged: (String) -> Unit,
@@ -23,6 +37,14 @@ class AndroidBridge(
     private val onOpenExternalUrl: (String) -> Boolean,
     private val onShareText: (String, String, String) -> Boolean = { _, _, _ -> false },
     private val onCopyToClipboard: (String) -> Boolean = { false },
+    private val onRequestNotificationPermission: () -> Boolean = { false },
+    private val onOpenBubbleSettings: () -> Boolean = { false },
+    private val onSetSystemBubbleEnabled: (Boolean) -> Boolean = { false },
+    private val onShowChatBubble: (String) -> Boolean = { false },
+    private val onDismissChatBubble: (String) -> Boolean = { false },
+    private val onOpenConversationInMainApp: (String) -> Boolean = { false },
+    private val onCloseBubble: () -> Boolean = { false },
+    private val onAuthSessionChanged: (Boolean) -> Unit = {},
 ) {
 
     @JavascriptInterface
@@ -34,11 +56,15 @@ class AndroidBridge(
             "dark" -> "dark"
             else -> systemTheme
         }
+        val bubbleStatus = readBubbleStatus()
 
         val json = JSONObject()
         json.put("apiBaseUrl", apiBaseUrl)
         vault.getToken()?.takeIf { it.isNotBlank() }?.let { json.put("token", it) }
         vault.getUserId()?.takeIf { it.isNotBlank() }?.let { json.put("userId", it) }
+        vault.getChatBubblePrefs()?.takeIf { it.isNotBlank() }?.let {
+            json.put("chatBubblePrefs", it)
+        }
         json.put("theme", resolvedTheme)
         json.put("themePreference", themePreference)
         json.put("themePreset", vault.getThemePreset())
@@ -48,6 +74,19 @@ class AndroidBridge(
         json.put("ssoSupported", true)
         json.put("safeAreaTop", getSafeAreaTop().coerceAtLeast(0))
         json.put("safeAreaBottom", getSafeAreaBottom().coerceAtLeast(0))
+        json.put("isBubble", isBubble)
+        getInitialConversationId()?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            json.put("initialConversationId", it)
+        }
+        json.put("bubblesSupported", bubbleStatus.bubblesSupported)
+        json.put("notificationsEnabled", bubbleStatus.notificationsEnabled)
+        json.put("bubblesAllowed", bubbleStatus.bubblesAllowed)
+        json.put("bubblePreference", bubbleStatus.bubblePreference)
+        json.put("globalBubblesEnabled", bubbleStatus.globalBubblesEnabled)
+        json.put("permissionGranted", bubbleStatus.permissionGranted)
+        json.put("bubblesEnabled", bubbleStatus.bubblesEnabled)
+        json.put("systemBubbleEnabled", vault.isSystemBubbleEnabled())
+        json.put("serviceRunning", bubbleStatus.serviceRunning)
         return json.toString()
     }
 
@@ -56,10 +95,18 @@ class AndroidBridge(
         val cleanKey = key?.trim().orEmpty()
         if (cleanKey.isEmpty() || value == null) return
         vault.setValue(cleanKey, value)
-        if (cleanKey == SecurePrefsVault.KEY_THEME) {
-            onThemePreferenceChanged(SecurePrefsVault.normalizeThemePreference(value))
-        } else if (cleanKey == SecurePrefsVault.KEY_THEME_PRESET) {
-            onThemePresetChanged(SecurePrefsVault.normalizeThemePreset(value))
+        when (cleanKey) {
+            SecurePrefsVault.KEY_THEME -> {
+                onThemePreferenceChanged(SecurePrefsVault.normalizeThemePreference(value))
+            }
+            SecurePrefsVault.KEY_THEME_PRESET -> {
+                onThemePresetChanged(SecurePrefsVault.normalizeThemePreset(value))
+            }
+            SecurePrefsVault.KEY_TOKEN,
+            SecurePrefsVault.KEY_USER_ID,
+            -> {
+                onAuthSessionChanged(vault.hasAuthSession())
+            }
         }
     }
 
@@ -68,6 +115,9 @@ class AndroidBridge(
         val cleanKey = key?.trim().orEmpty()
         if (cleanKey.isEmpty()) return
         vault.removeValue(cleanKey)
+        if (cleanKey == SecurePrefsVault.KEY_TOKEN || cleanKey == SecurePrefsVault.KEY_USER_ID) {
+            onAuthSessionChanged(false)
+        }
     }
 
     @JavascriptInterface
@@ -153,5 +203,62 @@ class AndroidBridge(
             return false
         }
         return onCopyToClipboard(cleanText)
+    }
+
+    @JavascriptInterface
+    fun getBubbleStatus(): String {
+        return readBubbleStatus().toJsonString()
+    }
+
+    @JavascriptInterface
+    fun requestNotificationPermission(): Boolean {
+        return onRequestNotificationPermission()
+    }
+
+    @JavascriptInterface
+    fun openBubbleSettings(): Boolean {
+        return onOpenBubbleSettings()
+    }
+
+    @JavascriptInterface
+    fun setSystemBubbleEnabled(enabled: Boolean): Boolean {
+        return onSetSystemBubbleEnabled(enabled)
+    }
+
+    @JavascriptInterface
+    fun showChatBubble(payloadJson: String?): Boolean {
+        val trimmed = payloadJson?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > MAX_BUBBLE_PAYLOAD_LENGTH) {
+            return false
+        }
+        return onShowChatBubble(trimmed)
+    }
+
+    @JavascriptInterface
+    fun dismissChatBubble(conversationId: String?): Boolean {
+        val trimmed = conversationId?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > MAX_CONVERSATION_ID_LENGTH) {
+            return false
+        }
+        return onDismissChatBubble(trimmed)
+    }
+
+    @JavascriptInterface
+    fun openConversationInMainApp(conversationId: String?): Boolean {
+        val trimmed = conversationId?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > MAX_CONVERSATION_ID_LENGTH) {
+            return false
+        }
+        return onOpenConversationInMainApp(trimmed)
+    }
+
+    @JavascriptInterface
+    fun closeBubble(): Boolean {
+        return onCloseBubble()
+    }
+
+    companion object {
+        private const val MAX_BUBBLE_PAYLOAD_LENGTH = 16_384
+        private const val MAX_CONVERSATION_ID_LENGTH = 256
     }
 }

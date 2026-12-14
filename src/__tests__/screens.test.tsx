@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setApiBaseUrl, setAuthToken } from '../api/client';
 import { App } from '../App';
 import { BottomTabBar } from '../components/BottomTabBar';
+import { ExternalShareSheet } from '../components/ExternalShareSheet';
 import { ForwardPostSheet } from '../components/ForwardPostSheet';
 import { HeaderBar } from '../components/HeaderBar';
 import { NotificationsSheet } from '../components/NotificationsSheet';
@@ -130,8 +131,9 @@ describe('CNC Blog Mobile Screens', () => {
     expect(getAllByText('2 posts').length).toBe(1);
     // Pagination bar hidden when totalPage === 1
     expect(queryByText('Page 1 of 1')).toBeNull();
-    // Action pills shown ONLY on the featured hero card, not duplicated on compact cards
-    expect(getAllByText('Forward Group').length).toBe(1);
+    // Action pills shown ONLY on the featured hero card, not duplicated on compact cards (Forward Group lives inside Share)
+    expect(getAllByText('Share').length).toBe(1);
+    expect(queryByText('Forward Group')).toBeNull();
     expect(getAllByText('DM Author').length).toBe(1);
 
     // Typing a search query collapses THE BLOG masthead to maximize search results space
@@ -228,8 +230,9 @@ describe('CNC Blog Mobile Screens', () => {
       expect(getByText('Lynx Mobile UI Architecture')).toBeTruthy();
     });
 
-    // Only the main article share bar renders Forward Group / DM Author (compact related cards hide them)
-    expect(getAllByText('Forward Group').length).toBe(1);
+    // Only the main article share bar renders Share / DM Author (Forward Group lives inside Share; compact related cards hide them)
+    expect(getAllByText('Share').length).toBe(1);
+    expect(queryByText('Forward Group')).toBeNull();
     expect(getAllByText('DM Author').length).toBe(1);
 
     const coverImage = container.querySelector('image[src="https://example.com/rust-cover.png"]');
@@ -1656,6 +1659,7 @@ describe('CNC Blog Mobile Screens', () => {
       return (
         <view>
           <HomeScreen />
+          <ExternalShareSheet />
           <ForwardPostSheet />
         </view>
       );
@@ -1668,11 +1672,18 @@ describe('CNC Blog Mobile Screens', () => {
     );
 
     await waitFor(() => {
-      expect(getAllByText('Forward Group').length).toBeGreaterThan(0);
+      expect(getAllByText('Share').length).toBeGreaterThan(0);
     });
 
-    // Tap "Forward Group" on PostCard -> opens ForwardPostSheet and stays on 'home' (no bubbling)
-    fireEvent.tap(getAllByText('Forward Group')[0]);
+    // Tap "Share" on PostCard -> tap "Forward in CNC Messenger" inside ExternalShareSheet -> opens ForwardPostSheet and stays on 'home' (no bubbling)
+    fireEvent.tap(getAllByText('Share')[0]);
+
+    await waitFor(() => {
+      expect(getByText('Forward in CNC Messenger')).toBeTruthy();
+      expect(observedRoute.name).toBe('home');
+    });
+
+    fireEvent.tap(getByText('Forward in CNC Messenger'));
 
     await waitFor(() => {
       expect(getByText('Forward post to chat')).toBeTruthy();
@@ -2396,15 +2407,33 @@ describe('CNC Blog Mobile Screens', () => {
       return <ProfileScreen />;
     }
 
-    const { getByText } = render(
+    const { container, getByText, queryByText } = render(
       <AppProvider initialLocale="en" initialRoute={{ name: 'profile' }}>
         <ProfilePostsHarness />
       </AppProvider>,
     );
 
+    // My Posts is collapsed by default with count badge
     await waitFor(() => {
       expect(getByText('My Posts')).toBeTruthy();
+      expect(container.querySelector('.profile-posts-count-text')?.textContent).toBe('1');
+    });
+    expect(queryByText('My 2024 Old Post')).toBeNull();
+
+    // Tap My Posts disclosure row -> expands list
+    fireEvent.tap(getByText('My Posts'));
+    await waitFor(() => {
       expect(getByText('My 2024 Old Post')).toBeTruthy();
+      expect(getByText('Edit')).toBeTruthy();
+    });
+
+    // Collapse and re-expand cleanly
+    fireEvent.tap(getByText('My Posts'));
+    await waitFor(() => {
+      expect(queryByText('My 2024 Old Post')).toBeNull();
+    });
+    fireEvent.tap(getByText('My Posts'));
+    await waitFor(() => {
       expect(getByText('Edit')).toBeTruthy();
     });
 
@@ -2726,5 +2755,213 @@ describe('CNC Blog Mobile Screens', () => {
       expect(capturedPuts[2].body.image).toBe(longBase64Cover);
     });
     dataUriView.unmount();
+  });
+
+  it('ProfileScreen & LoginScreen use inset-grouped progressive disclosure (My Posts 4+ pagination, Color Theme swatch drawer, tap-to-copy User ID, Login compact preferences)', async () => {
+    const sixPosts = Array.from({ length: 6 }, (_, idx) => ({
+      id: `550e8400-e29b-41d4-a716-44665544010${idx + 1}`,
+      _id: `550e8400-e29b-41d4-a716-44665544010${idx + 1}`,
+      user_id: MOCK_USER_UUID,
+      title: `Author Post #${idx + 1}`,
+      description: `Summary ${idx + 1}`,
+      content: '<p>Body</p>',
+      image: '',
+      categories: ['Tech'],
+      slug: `author-post-${idx + 1}`,
+      createdAt: `2026-12-0${idx + 1}T10:00:00.000Z`,
+      isOwner: true,
+      canEdit: true,
+    }));
+
+    const nativeModulesContainer = globalThis as unknown as {
+      NativeModules?: Record<string, unknown>;
+    };
+    const prevNativeModules = nativeModulesContainer.NativeModules;
+    const clipboardCalls: string[] = [];
+    nativeModulesContainer.NativeModules = {
+      bridge: {
+        call: (
+          name: string,
+          data: Record<string, unknown>,
+          cb?: (...args: unknown[]) => void,
+        ) => {
+          if (name === 'clipboard.write') {
+            clipboardCalls.push(String(data?.text ?? ''));
+            cb?.({ copied: true });
+            return;
+          }
+          cb?.({ ok: true });
+        },
+      },
+    };
+
+    try {
+      globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+        if (url.includes('/api/me/posts')) {
+          return Promise.resolve(new Response(JSON.stringify({ posts: sixPosts }), { status: 200 }));
+        }
+        if (url.includes('/api/notifications')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ unreadCount: 0, notifications: [] }), { status: 200 }),
+          );
+        }
+        if (url.includes('/api/chat/conversations?')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ totalUnread: 0, conversations: [] }), { status: 200 }),
+          );
+        }
+        return Promise.resolve(new Response('{}', { status: 404 }));
+      }) as unknown as typeof fetch;
+
+      const mockUser: IUserProfile = {
+        id: MOCK_USER_UUID,
+        username: 'hieulm',
+        fullName: 'Hiếu Lương Minh',
+        email: 'hieulm@cnc.dev',
+      };
+
+      let observedPreset = '';
+
+      function AccountDisclosureHarness() {
+        const { auth, themePreset } = useApp();
+        observedPreset = themePreset;
+        useEffect(() => {
+          if (!auth.isLoggedIn) {
+            auth.setSession('disclosure-jwt-token', MOCK_USER_UUID, mockUser);
+          }
+        }, [auth]);
+        return <ProfileScreen />;
+      }
+
+      const profileView = render(
+        <AppProvider initialLocale="en" initialRoute={{ name: 'profile' }}>
+          <AccountDisclosureHarness />
+        </AppProvider>,
+      );
+
+      // 1. Compact hero card (green active dot, NO raw UUID in hero) & My Posts collapsed by default
+      await waitFor(() => {
+        expect(profileView.container.querySelector('.account-hero-card')).not.toBeNull();
+        expect(profileView.container.querySelector('.profile-session-dot')).not.toBeNull();
+        expect(profileView.container.querySelector('.profile-posts-count-text')?.textContent).toBe('6');
+      });
+      expect(profileView.container.querySelector('.account-hero-card')?.textContent).not.toContain(
+        MOCK_USER_UUID,
+      );
+      expect(profileView.container.querySelectorAll('.account-post-row').length).toBe(0);
+
+      // Expand My Posts -> first 4 posts shown + Show all (6) button
+      fireEvent.tap(profileView.getByText('My Posts'));
+      await waitFor(() => {
+        expect(profileView.container.querySelectorAll('.account-post-row').length).toBe(4);
+        expect(profileView.getByText('Author Post #1')).toBeTruthy();
+        expect(profileView.getByText('Author Post #4')).toBeTruthy();
+        expect(profileView.queryByText('Author Post #5')).toBeNull();
+        expect(profileView.getByText('Show all (6)')).toBeTruthy();
+      });
+
+      // Expand all 6 posts -> Show less button -> collapse back to 4
+      fireEvent.tap(profileView.getByText('Show all (6)'));
+      await waitFor(() => {
+        expect(profileView.container.querySelectorAll('.account-post-row').length).toBe(6);
+        expect(profileView.getByText('Author Post #6')).toBeTruthy();
+        expect(profileView.getByText('Show less')).toBeTruthy();
+      });
+
+      fireEvent.tap(profileView.getByText('Show less'));
+      await waitFor(() => {
+        expect(profileView.container.querySelectorAll('.account-post-row').length).toBe(4);
+        expect(profileView.queryByText('Author Post #6')).toBeNull();
+      });
+
+      // 2. Color Theme disclosure: collapsed by default with live mini swatch, expands categorized Signature (6) & Iconic Dev (8) tabs
+      expect(profileView.container.querySelector('.account-palette-swatch')).not.toBeNull();
+      expect(profileView.container.querySelectorAll('.auth-theme-card').length).toBe(0);
+      expect(profileView.getByText('Liquid Glass')).toBeTruthy();
+
+      fireEvent.tap(profileView.container.querySelector('.account-palette-row')!);
+      await waitFor(() => {
+        expect(profileView.getByText('Signature')).toBeTruthy();
+        expect(profileView.getByText('Iconic Dev')).toBeTruthy();
+        expect(profileView.container.querySelectorAll('.auth-theme-card').length).toBe(6);
+        expect(profileView.getByText('Matcha Studio')).toBeTruthy();
+      });
+
+      fireEvent.tap(profileView.getByText('Matcha Studio'));
+      await waitFor(() => {
+        expect(observedPreset).toBe('matcha-zen');
+      });
+
+      // Switch to Iconic Dev tab -> 8 famous presets, tap Catppuccin then Geist Mono
+      fireEvent.tap(profileView.getByText('Iconic Dev'));
+      await waitFor(() => {
+        expect(profileView.container.querySelectorAll('.auth-theme-card').length).toBe(8);
+        expect(profileView.getByText('Catppuccin')).toBeTruthy();
+        expect(profileView.getByText('Tokyo Night')).toBeTruthy();
+        expect(profileView.getByText('Geist Mono')).toBeTruthy();
+      });
+
+      fireEvent.tap(profileView.getByText('Catppuccin'));
+      await waitFor(() => {
+        expect(observedPreset).toBe('catppuccin');
+      });
+
+      fireEvent.tap(profileView.getByText('Geist Mono'));
+      await waitFor(() => {
+        expect(observedPreset).toBe('geist-mono');
+      });
+
+      // Collapse and re-open palette drawer -> auto-focuses Iconic Dev category (8 cards)
+      fireEvent.tap(profileView.container.querySelector('.account-palette-row')!);
+      await waitFor(() => {
+        expect(profileView.container.querySelectorAll('.auth-theme-card').length).toBe(0);
+      });
+
+      fireEvent.tap(profileView.container.querySelector('.account-palette-row')!);
+      await waitFor(() => {
+        expect(profileView.container.querySelectorAll('.auth-theme-card').length).toBe(8);
+        expect(profileView.getByText('Dracula')).toBeTruthy();
+      });
+
+      // Collapse palette drawer again
+      fireEvent.tap(profileView.container.querySelector('.account-palette-row')!);
+      await waitFor(() => {
+        expect(profileView.container.querySelectorAll('.auth-theme-card').length).toBe(0);
+      });
+
+      // 3. Tap-to-copy User ID inside System section + standalone Sign Out card
+      const userIdRow = profileView.container.querySelector('.account-userid-row');
+      expect(userIdRow).not.toBeNull();
+      expect(userIdRow?.textContent).toContain(MOCK_USER_UUID);
+      expect(profileView.container.querySelector('.account-logout-card')).not.toBeNull();
+
+      fireEvent.tap(userIdRow!);
+      await waitFor(() => {
+        expect(clipboardCalls).toContain(MOCK_USER_UUID);
+        expect(profileView.getByText('Copied')).toBeTruthy();
+      });
+      profileView.unmount();
+
+      // 4. LoginScreen renders compact inset-grouped Preferences + System (without User ID / Sign Out)
+      const loginView = render(
+        <AppProvider initialLocale="en" initialRoute={{ name: 'login' }}>
+          <LoginScreen />
+        </AppProvider>,
+      );
+
+      expect(loginView.getByText('Appearance & Language')).toBeTruthy();
+      expect(loginView.getByText('Appearance')).toBeTruthy();
+      expect(loginView.getAllByText('System').length).toBeGreaterThanOrEqual(2);
+      expect(loginView.getByText('Light')).toBeTruthy();
+      expect(loginView.getByText('Dark')).toBeTruthy();
+      expect(loginView.container.querySelector('.account-palette-swatch')).not.toBeNull();
+      expect(loginView.container.querySelectorAll('.auth-theme-card').length).toBe(0);
+      expect(loginView.getByText('About & System Status')).toBeTruthy();
+      expect(loginView.container.querySelector('.account-userid-row')).toBeNull();
+      expect(loginView.container.querySelector('.account-logout-card')).toBeNull();
+      loginView.unmount();
+    } finally {
+      nativeModulesContainer.NativeModules = prevNativeModules;
+    }
   });
 });

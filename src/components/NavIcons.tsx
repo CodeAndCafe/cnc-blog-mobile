@@ -31,11 +31,17 @@ export type NavIconName =
   | 'trash'
   | 'edit'
   | 'chevron-right'
+  | 'chevron-down'
+  | 'chevron-up'
+  | 'palette'
   | 'sun'
   | 'moon'
   | 'monitor'
   | 'globe'
-  | 'send';
+  | 'send'
+  | 'bubble'
+  | 'minimize'
+  | 'expand';
 
 export interface NavIconProps {
   name: NavIconName;
@@ -71,11 +77,19 @@ function resolveIconColor(
     case 'var(--accent-ink)':
     case 'var(--brand-accent-ink)':
       return palette.accentInk;
+    case 'var(--accent)':
+    case 'var(--prominent-fill)':
+    case 'var(--color-02)':
+      return palette.accentFill;
+    case 'var(--prominent-fg)':
+      return palette.accentFg;
     case 'var(--brand-amp)':
       return palette.brandAmp;
     case 'var(--success-ink)':
+    case 'var(--color-08)':
       return palette.successInk;
     case 'var(--danger-ink)':
+    case 'var(--color-09)':
       return palette.dangerInk;
     case 'var(--info-ink)':
       return palette.infoInk;
@@ -195,6 +209,15 @@ function getSvgInnerMarkup(name: NavIconName, color: string, filled: boolean): s
     case 'chevron-right':
       return `<path d="M9.25 18l6-6-6-6" ${strokeAttrs}/>`;
 
+    case 'chevron-down':
+      return `<path d="M6 9.25l6 6 6-6" ${strokeAttrs}/>`;
+
+    case 'chevron-up':
+      return `<path d="M18 14.75l-6-6-6 6" ${strokeAttrs}/>`;
+
+    case 'palette':
+      return `<path d="M12 2.75A9.25 9.25 0 0 0 12 21.25c.9 0 1.6-.7 1.6-1.6 0-.45-.18-.85-.45-1.15-.27-.28-.4-.65-.4-1.05a1.65 1.65 0 0 1 1.65-1.65h1.85a5 5 0 0 0 5-5A9.25 8.05 0 0 0 12 2.75Z" ${strokeAttrs}/><circle cx="7.5" cy="12.25" r="1.1" fill="${color}"/><circle cx="9.75" cy="7.75" r="1.1" fill="${color}"/><circle cx="14.5" cy="7.5" r="1.1" fill="${color}"/><circle cx="17.25" cy="11.25" r="1.1" fill="${color}"/>`;
+
     case 'sun':
       return `<circle cx="12" cy="12" r="4" ${strokeAttrs}/><path d="M12 2.5v2M12 19.5v2M5.28 5.28l1.42 1.42M17.3 17.3l1.42 1.42M2.5 12h2M19.5 12h2M5.28 18.72l1.42-1.42M17.3 6.7l1.42-1.42" ${strokeAttrs}/>`;
 
@@ -209,6 +232,18 @@ function getSvgInnerMarkup(name: NavIconName, color: string, filled: boolean): s
 
     case 'send':
       return `<path d="M12 19V5" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M5 12l7-7 7 7" fill="none" stroke="${color}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+
+    case 'bubble':
+      if (filled) {
+        return `<path d="M11.5 4.25c4.55 0 8.25 3.35 8.25 7.5s-3.7 7.5-8.25 7.5a8.8 8.8 0 0 1-3.3-.64L4.25 20l1.2-3.45A7.05 7.05 0 0 1 3.25 11.75c0-4.15 3.7-7.5 8.25-7.5Z" ${filledAttrs}/><circle cx="19" cy="5.5" r="2.75" ${filledAttrs}/>`;
+      }
+      return `<path d="M11.5 4.5c4.4 0 7.75 3.15 7.75 7.15s-3.35 7.15-7.75 7.15a8.4 8.4 0 0 1-3.2-.63L4.25 19.75l1.2-3.35A6.75 6.75 0 0 1 3.75 11.65c0-4 3.35-7.15 7.75-7.15Z" ${strokeAttrs}/><circle cx="19" cy="5.5" r="2.5" fill="${color}"/>`;
+
+    case 'minimize':
+      return `<path d="M19.75 10.5V6.75a2.25 2.25 0 0 0-2.25-2.25H6.5a2.25 2.25 0 0 0-2.25 2.25v10.5a2.25 2.25 0 0 0 2.25 2.25h4" ${strokeAttrs}/><rect x="13" y="13.25" width="7.5" height="6.25" rx="2" ${strokeAttrs}/><path d="M7.75 8l3.5 3.5M11.25 8.5v3h-3" ${strokeAttrs}/>`;
+
+    case 'expand':
+      return `<path d="M14.5 4.25h5.25V9.5" ${strokeAttrs}/><path d="M9.5 19.75H4.25V14.5" ${strokeAttrs}/><path d="M19.75 4.25L13.5 10.5" ${strokeAttrs}/><path d="M4.25 19.75l6.25-6.25" ${strokeAttrs}/>`;
   }
 }
 

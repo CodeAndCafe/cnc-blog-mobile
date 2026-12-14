@@ -303,7 +303,7 @@
 }
 
 .post-card-action-text--edit {
-  color: #ffffff;
+  color: var(--prominent-fg, #ffffff);
 }
 
 .app-shell.a11y-more-contrast .post-card {

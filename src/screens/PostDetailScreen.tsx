@@ -346,7 +346,6 @@ export function PostDetailScreen({
     openEditPost,
     navigateAuth,
     postsVersion,
-    openForwardPost,
     openExternalShare,
     dmPostAuthor,
   } = useApp();
@@ -1207,13 +1206,6 @@ export function PostDetailScreen({
     openEditPost(post);
   }, [post, isPostOwner, openEditPost]);
 
-  const handleForwardPost = useCallback(() => {
-    if (!post) {
-      return;
-    }
-    openForwardPost(post);
-  }, [post, openForwardPost]);
-
   const handleExternalShare = useCallback(() => {
     if (!post) {
       return;
@@ -1350,18 +1342,6 @@ export function PostDetailScreen({
                   <NavIcon name="share" size={16} color={primaryIconColor} />
                   <text className="post-detail-share-text post-detail-share-text--primary">
                     {t('share.button')}
-                  </text>
-                </view>
-
-                <view
-                  className="post-detail-share-btn"
-                  accessibility-element
-                  accessibility-label={t('chat.forwardGroup')}
-                  bindtap={handleForwardPost}
-                >
-                  <NavIcon name="send" size={16} color={primaryIconColor} />
-                  <text className="post-detail-share-text">
-                    {t('chat.forwardGroup')}
                   </text>
                 </view>
 

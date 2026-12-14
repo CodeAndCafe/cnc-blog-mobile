@@ -115,11 +115,13 @@ describe('Mobile External Platform Sharing', () => {
     );
 
     expect(queryByText('Share article')).not.toBeInTheDocument();
+    expect(queryByText('Forward Group')).not.toBeInTheDocument();
 
     fireEvent.tap(getByText('Share'));
 
     await waitFor(() => {
       expect(getByText('Share article')).toBeInTheDocument();
+      expect(getByText('Forward in CNC Messenger')).toBeInTheDocument();
     });
 
     // Native OS share sheet trigger

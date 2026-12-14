@@ -11,13 +11,25 @@ type ThemePresetId =
   | 'cyber-indigo'
   | 'matcha-zen'
   | 'nordic-aurora'
-  | 'rose-noir';
+  | 'rose-noir'
+  | 'catppuccin'
+  | 'tokyo-night'
+  | 'dracula'
+  | 'gruvbox'
+  | 'solarized'
+  | 'kanagawa'
+  | 'monokai-pro'
+  | 'geist-mono';
 type LocaleCode = 'en' | 'vi' | 'ja';
+
+type BubblePreferenceMode = 'all' | 'selected' | 'none';
+type MockAndroidBubbleMode = 'none' | 'setup' | 'ready' | 'selected';
 
 type HostGlobalProps = {
   apiBaseUrl?: string;
   token?: string;
   userId?: string;
+  chatBubblePrefs?: string;
   theme: ThemeMode;
   themePreference: ThemePreference;
   themePreset: ThemePresetId;
@@ -27,9 +39,30 @@ type HostGlobalProps = {
   ssoSupported: boolean;
   safeAreaTop: number;
   safeAreaBottom: number;
+  isBubble: boolean;
+  initialConversationId?: string;
+  bubblesSupported: boolean;
+  notificationsEnabled: boolean;
+  bubblesAllowed: boolean;
+  bubblePreference: BubblePreferenceMode;
+  globalBubblesEnabled: boolean;
+  permissionGranted: boolean;
+  bubblesEnabled: boolean;
+  systemBubbleEnabled: boolean;
+  serviceRunning: boolean;
   reduceTransparency: boolean;
   reduceMotion: boolean;
   moreContrast: boolean;
+};
+
+type NativeChatBubbleStatus = {
+  bubblesSupported: boolean;
+  notificationsEnabled: boolean;
+  bubblesAllowed: boolean;
+  bubblePreference: BubblePreferenceMode;
+  globalBubblesEnabled: boolean;
+  permissionGranted: boolean;
+  serviceRunning: boolean;
 };
 
 type A11yFlags = {
@@ -40,7 +73,23 @@ type A11yFlags = {
 
 const BUNDLE_PATH = '/main.web.bundle';
 const STORAGE_PREFIX = 'codeandcafe_mobile_';
-const ALLOWED_STORAGE_KEYS = new Set(['token', 'userId', 'theme', 'themePreset', 'locale']);
+const ALLOWED_STORAGE_KEYS = new Set([
+  'token',
+  'userId',
+  'theme',
+  'themePreset',
+  'locale',
+  'chatBubblePrefs',
+]);
+const DEFAULT_BUBBLE_STATUS: NativeChatBubbleStatus = {
+  bubblesSupported: false,
+  notificationsEnabled: false,
+  bubblesAllowed: false,
+  bubblePreference: 'none',
+  globalBubblesEnabled: false,
+  permissionGranted: false,
+  serviceRunning: false,
+};
 
 const PRESET_CANVAS: Record<ThemePresetId, { light: string; dark: string }> = {
   'apple-glass': { light: '#f2f2f7', dark: '#07080c' },
@@ -49,6 +98,14 @@ const PRESET_CANVAS: Record<ThemePresetId, { light: string; dark: string }> = {
   'matcha-zen': { light: '#f2f5f0', dark: '#0b120e' },
   'nordic-aurora': { light: '#eef3f8', dark: '#0c131d' },
   'rose-noir': { light: '#faf2f4', dark: '#141019' },
+  catppuccin: { light: '#eff1f5', dark: '#181825' },
+  'tokyo-night': { light: '#eceef5', dark: '#1a1b26' },
+  dracula: { light: '#f5f0dc', dark: '#21222c' },
+  gruvbox: { light: '#f5edcc', dark: '#1d2021' },
+  solarized: { light: '#fdf6e3', dark: '#002b36' },
+  kanagawa: { light: '#f2ecbc', dark: '#1f1f28' },
+  'monokai-pro': { light: '#f5efec', dark: '#2d2a2e' },
+  'geist-mono': { light: '#fafafa', dark: '#000000' },
 };
 
 function normalizeThemePreset(raw?: string): ThemePresetId {
@@ -65,6 +122,9 @@ declare global {
     __cncSystemThemeChanged?: (theme: ThemeMode) => void;
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;
     __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
+    __cncOpenConversation?: (conversationId: string) => void;
+    __cncCloseChatThread?: () => void;
+    __cncBubbleStatusChanged?: (statusJson: string) => void;
   }
 }
 
@@ -178,10 +238,126 @@ function consumeSsoQueryParams(): { token?: string; userId?: string } {
   return {};
 }
 
-function readInitialGlobalProps(): HostGlobalProps {
+function normalizeBubblePreference(raw: unknown): BubblePreferenceMode {
+  if (raw === 'all' || raw === 'selected' || raw === 'none') {
+    return raw;
+  }
+  return 'none';
+}
+
+function parseBubbleStatus(raw: unknown): NativeChatBubbleStatus {
+  try {
+    const obj =
+      typeof raw === 'string' && raw.trim().length > 0
+        ? (JSON.parse(raw) as Record<string, unknown>)
+        : raw && typeof raw === 'object'
+          ? (raw as Record<string, unknown>)
+          : null;
+    if (!obj) {
+      return { ...DEFAULT_BUBBLE_STATUS };
+    }
+    const bubblesSupported = Boolean(obj.bubblesSupported ?? obj.supported);
+    const notificationsEnabled = Boolean(obj.notificationsEnabled);
+    const bubblesAllowed = Boolean(obj.bubblesAllowed);
+    const bubblePreference = normalizeBubblePreference(obj.bubblePreference);
+    const globalBubblesEnabled =
+      typeof obj.globalBubblesEnabled === 'boolean'
+        ? obj.globalBubblesEnabled
+        : bubblesSupported;
+    const permissionGranted =
+      typeof obj.permissionGranted === 'boolean' ? obj.permissionGranted : notificationsEnabled;
+    const serviceRunning = Boolean(obj.serviceRunning);
+    return {
+      bubblesSupported,
+      notificationsEnabled,
+      bubblesAllowed,
+      bubblePreference,
+      globalBubblesEnabled,
+      permissionGranted,
+      serviceRunning,
+    };
+  } catch {
+    return { ...DEFAULT_BUBBLE_STATUS };
+  }
+}
+
+function readBubbleQueryParams(): {
+  isBubble: boolean;
+  initialConversationId?: string;
+  mockAndroidBubble: MockAndroidBubbleMode;
+} {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const bubbleRaw = params.get('bubble')?.trim().toLowerCase();
+    const isBubble = bubbleRaw === '1' || bubbleRaw === 'true';
+    const initialConversationId = params.get('conversationId')?.trim() || undefined;
+    const mockRaw = params.get('mockAndroidBubble')?.trim().toLowerCase();
+    let mockAndroidBubble: MockAndroidBubbleMode = 'none';
+    if (mockRaw === '1' || mockRaw === 'true' || mockRaw === 'setup') {
+      mockAndroidBubble = 'setup';
+    } else if (mockRaw === 'ready' || mockRaw === 'all') {
+      mockAndroidBubble = 'ready';
+    } else if (mockRaw === 'selected') {
+      mockAndroidBubble = 'selected';
+    }
+    return {
+      isBubble,
+      ...(initialConversationId ? { initialConversationId } : {}),
+      mockAndroidBubble,
+    };
+  } catch {
+    return { isBubble: false, mockAndroidBubble: 'none' };
+  }
+}
+
+function buildInitialMockBubbleStatus(mode: MockAndroidBubbleMode): NativeChatBubbleStatus {
+  if (mode === 'ready') {
+    return {
+      bubblesSupported: true,
+      notificationsEnabled: true,
+      bubblesAllowed: true,
+      bubblePreference: 'all',
+      globalBubblesEnabled: true,
+      permissionGranted: true,
+      serviceRunning: true,
+    };
+  }
+  if (mode === 'selected') {
+    return {
+      bubblesSupported: true,
+      notificationsEnabled: true,
+      bubblesAllowed: true,
+      bubblePreference: 'selected',
+      globalBubblesEnabled: true,
+      permissionGranted: true,
+      serviceRunning: true,
+    };
+  }
+  if (mode === 'setup') {
+    return {
+      bubblesSupported: true,
+      notificationsEnabled: false,
+      bubblesAllowed: false,
+      bubblePreference: 'none',
+      globalBubblesEnabled: true,
+      permissionGranted: false,
+      serviceRunning: false,
+    };
+  }
+  return { ...DEFAULT_BUBBLE_STATUS };
+}
+
+function readInitialGlobalProps(): {
+  props: HostGlobalProps;
+  initialBubbleStatus: NativeChatBubbleStatus;
+  mockAndroidBubble: MockAndroidBubbleMode;
+} {
   const sso = consumeSsoQueryParams();
+  const queryBubble = readBubbleQueryParams();
+  const initialBubbleStatus = buildInitialMockBubbleStatus(queryBubble.mockAndroidBubble);
   const token = sso.token ?? safeGetStorage('token');
   const userId = sso.userId ?? safeGetStorage('userId');
+  const chatBubblePrefs = safeGetStorage('chatBubblePrefs');
   const systemTheme = detectSystemTheme();
   const themePreference = normalizeThemePreference(safeGetStorage('theme'));
   const themePreset = normalizeThemePreset(safeGetStorage('themePreset'));
@@ -189,21 +365,44 @@ function readInitialGlobalProps(): HostGlobalProps {
   const locale = normalizeLocale(safeGetStorage('locale'));
   const host = window.location.hostname;
   const isLocalDev = host === 'localhost' || host === '127.0.0.1';
+  const bubblesEnabled =
+    initialBubbleStatus.bubblesSupported &&
+    initialBubbleStatus.notificationsEnabled &&
+    initialBubbleStatus.bubblesAllowed &&
+    initialBubbleStatus.permissionGranted;
 
   return {
-    ...(isLocalDev ? {} : { apiBaseUrl: 'https://api.codeandcafe.com' }),
-    ...(token ? { token } : {}),
-    ...(userId ? { userId } : {}),
-    theme,
-    themePreference,
-    themePreset,
-    systemTheme,
-    locale,
-    platform: 'web-preview',
-    ssoSupported: true,
-    safeAreaTop: 0,
-    safeAreaBottom: 0,
-    ...detectA11yFlags(),
+    props: {
+      ...(isLocalDev ? {} : { apiBaseUrl: 'https://api.codeandcafe.com' }),
+      ...(token ? { token } : {}),
+      ...(userId ? { userId } : {}),
+      ...(chatBubblePrefs ? { chatBubblePrefs } : {}),
+      theme,
+      themePreference,
+      themePreset,
+      systemTheme,
+      locale,
+      platform: 'web-preview',
+      ssoSupported: true,
+      safeAreaTop: 0,
+      safeAreaBottom: 0,
+      isBubble: queryBubble.isBubble,
+      ...(queryBubble.initialConversationId
+        ? { initialConversationId: queryBubble.initialConversationId }
+        : {}),
+      bubblesSupported: initialBubbleStatus.bubblesSupported,
+      notificationsEnabled: initialBubbleStatus.notificationsEnabled,
+      bubblesAllowed: initialBubbleStatus.bubblesAllowed,
+      bubblePreference: initialBubbleStatus.bubblePreference,
+      globalBubblesEnabled: initialBubbleStatus.globalBubblesEnabled,
+      permissionGranted: initialBubbleStatus.permissionGranted,
+      bubblesEnabled,
+      systemBubbleEnabled: true,
+      serviceRunning: initialBubbleStatus.serviceRunning,
+      ...detectA11yFlags(),
+    },
+    initialBubbleStatus,
+    mockAndroidBubble: queryBubble.mockAndroidBubble,
   };
 }
 
@@ -229,24 +428,43 @@ export function App() {
   const [canGoBack, setCanGoBack] = useState<boolean>(false);
   const lynxViewRef = useRef<LynxViewElement | null>(null);
 
-  const initialProps = useMemo(() => readInitialGlobalProps(), [reloadKey]);
+  const bootConfig = useMemo(() => readInitialGlobalProps(), [reloadKey]);
+  const initialProps = bootConfig.props;
   const initialPropsJson = useMemo(() => JSON.stringify(initialProps), [initialProps]);
   const [viewportTheme, setViewportTheme] = useState<ThemeMode>(initialProps.theme);
   const [viewportPreset, setViewportPreset] = useState<ThemePresetId>(initialProps.themePreset);
   const themePreferenceRef = useRef<ThemePreference>(initialProps.themePreference);
   const systemThemeRef = useRef<ThemeMode>(initialProps.systemTheme);
+  const mockBubbleStatusRef = useRef<NativeChatBubbleStatus>(bootConfig.initialBubbleStatus);
+  const mockSystemEnabledRef = useRef<boolean>(initialProps.systemBubbleEnabled);
+  const mockAndroidBubbleEnabledRef = useRef<boolean>(bootConfig.mockAndroidBubble !== 'none');
   const imeInsetsRef = useRef<{ imeBottom: number; imeVisible: boolean }>({
     imeBottom: 0,
     imeVisible: false,
   });
   const lastViewportHeightRef = useRef<number>(0);
+  const lynxReadyRef = useRef<boolean>(false);
+  const pendingOpenConversationRef = useRef<string | null>(null);
+  const pendingCloseChatThreadRef = useRef<boolean>(false);
+  const pendingBubbleStatusRef = useRef<NativeChatBubbleStatus | null>(null);
 
   useLayoutEffect(() => {
     themePreferenceRef.current = initialProps.themePreference;
     systemThemeRef.current = initialProps.systemTheme;
+    mockBubbleStatusRef.current = { ...bootConfig.initialBubbleStatus };
+    mockSystemEnabledRef.current = initialProps.systemBubbleEnabled;
+    mockAndroidBubbleEnabledRef.current = bootConfig.mockAndroidBubble !== 'none';
     setViewportTheme(initialProps.theme);
     setViewportPreset(initialProps.themePreset);
-  }, [initialProps.theme, initialProps.themePreference, initialProps.themePreset, initialProps.systemTheme]);
+  }, [
+    bootConfig.initialBubbleStatus,
+    bootConfig.mockAndroidBubble,
+    initialProps.systemBubbleEnabled,
+    initialProps.theme,
+    initialProps.themePreference,
+    initialProps.themePreset,
+    initialProps.systemTheme,
+  ]);
 
   const handleNativeModulesCall = useCallback(
     (name: string, data: Record<string, unknown> | undefined, moduleName: string) => {
@@ -382,6 +600,86 @@ export function App() {
           setViewportTheme(nextTheme);
           return { ok: true };
         }
+        case 'chat.getBubbleStatus':
+          return { ...mockBubbleStatusRef.current };
+        case 'chat.requestNotificationPermission': {
+          if (!mockAndroidBubbleEnabledRef.current) {
+            return { requested: false };
+          }
+          const next: NativeChatBubbleStatus = {
+            ...mockBubbleStatusRef.current,
+            permissionGranted: true,
+            notificationsEnabled: true,
+            serviceRunning:
+              mockSystemEnabledRef.current && mockBubbleStatusRef.current.bubblesAllowed,
+          };
+          mockBubbleStatusRef.current = next;
+          window.__cncBubbleStatusChanged?.(JSON.stringify(next));
+          return { requested: true };
+        }
+        case 'chat.openBubbleSettings': {
+          if (!mockAndroidBubbleEnabledRef.current) {
+            return { opened: false };
+          }
+          const nextPreference: BubblePreferenceMode =
+            mockBubbleStatusRef.current.bubblePreference === 'all' ? 'selected' : 'all';
+          const next: NativeChatBubbleStatus = {
+            ...mockBubbleStatusRef.current,
+            bubblesAllowed: true,
+            bubblePreference: nextPreference,
+            serviceRunning:
+              mockSystemEnabledRef.current &&
+              mockBubbleStatusRef.current.permissionGranted &&
+              mockBubbleStatusRef.current.notificationsEnabled,
+          };
+          mockBubbleStatusRef.current = next;
+          window.__cncBubbleStatusChanged?.(JSON.stringify(next));
+          return { opened: true };
+        }
+        case 'chat.setSystemBubbleEnabled': {
+          const enabled = Boolean(data?.enabled);
+          mockSystemEnabledRef.current = enabled;
+          if (!mockAndroidBubbleEnabledRef.current) {
+            return { enabled, status: { ...DEFAULT_BUBBLE_STATUS } };
+          }
+          const cur = mockBubbleStatusRef.current;
+          const next: NativeChatBubbleStatus = {
+            ...cur,
+            serviceRunning:
+              enabled && cur.permissionGranted && cur.notificationsEnabled && cur.bubblesAllowed,
+          };
+          mockBubbleStatusRef.current = next;
+          window.__cncBubbleStatusChanged?.(JSON.stringify(next));
+          return { enabled, status: next };
+        }
+        case 'chat.showBubble': {
+          if (!mockAndroidBubbleEnabledRef.current) {
+            return { shown: false };
+          }
+          const cur = mockBubbleStatusRef.current;
+          const shown =
+            cur.bubblesSupported &&
+            cur.permissionGranted &&
+            cur.notificationsEnabled &&
+            cur.bubblesAllowed;
+          return { shown };
+        }
+        case 'chat.dismissBubble':
+          return {
+            dismissed:
+              mockAndroidBubbleEnabledRef.current &&
+              typeof data?.conversationId === 'string' &&
+              data.conversationId.trim().length > 0,
+          };
+        case 'chat.openInMainApp':
+          return {
+            opened:
+              mockAndroidBubbleEnabledRef.current &&
+              typeof data?.conversationId === 'string' &&
+              data.conversationId.trim().length > 0,
+          };
+        case 'chat.closeBubble':
+          return { closed: mockAndroidBubbleEnabledRef.current };
         default:
           return undefined;
       }
@@ -430,6 +728,51 @@ export function App() {
         safeSetStorage('userId', userId);
       }
       lynxViewRef.current?.sendGlobalEvent('ssoSession', [{ token, userId }]);
+    };
+    window.__cncOpenConversation = (conversationId: string) => {
+      const cleanId = typeof conversationId === 'string' ? conversationId.trim() : '';
+      if (!cleanId) return;
+      pendingCloseChatThreadRef.current = false;
+      if (lynxReadyRef.current && lynxViewRef.current) {
+        lynxViewRef.current.sendGlobalEvent('openConversation', [{ conversationId: cleanId }]);
+      } else {
+        pendingOpenConversationRef.current = cleanId;
+      }
+    };
+    window.__cncCloseChatThread = () => {
+      pendingOpenConversationRef.current = null;
+      if (lynxReadyRef.current && lynxViewRef.current) {
+        lynxViewRef.current.sendGlobalEvent('closeChatThread', []);
+      } else {
+        pendingCloseChatThreadRef.current = true;
+      }
+    };
+    window.__cncBubbleStatusChanged = (statusJson: string) => {
+      const parsedStatus = parseBubbleStatus(statusJson);
+      mockBubbleStatusRef.current = parsedStatus;
+      const bubblesEnabled =
+        parsedStatus.bubblesSupported &&
+        parsedStatus.notificationsEnabled &&
+        parsedStatus.bubblesAllowed &&
+        parsedStatus.permissionGranted;
+      if (lynxViewRef.current) {
+        lynxViewRef.current.globalProps = {
+          ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+          bubblesSupported: parsedStatus.bubblesSupported,
+          notificationsEnabled: parsedStatus.notificationsEnabled,
+          bubblesAllowed: parsedStatus.bubblesAllowed,
+          bubblePreference: parsedStatus.bubblePreference,
+          globalBubblesEnabled: parsedStatus.globalBubblesEnabled,
+          permissionGranted: parsedStatus.permissionGranted,
+          bubblesEnabled,
+          serviceRunning: parsedStatus.serviceRunning,
+        };
+      }
+      if (lynxReadyRef.current && lynxViewRef.current) {
+        lynxViewRef.current.sendGlobalEvent('bubbleStatusChanged', [parsedStatus]);
+      } else {
+        pendingBubbleStatusRef.current = parsedStatus;
+      }
     };
     window.__cncSystemThemeChanged = (nextSystemTheme: ThemeMode) => {
       dispatchSystemTheme(nextSystemTheme);
@@ -584,6 +927,9 @@ export function App() {
     return () => {
       delete window.__cncAndroidBack;
       delete window.__cncSsoSession;
+      delete window.__cncOpenConversation;
+      delete window.__cncCloseChatThread;
+      delete window.__cncBubbleStatusChanged;
       delete window.__cncSystemThemeChanged;
       delete window.__cncSafeAreaInsets;
       delete window.__cncImeInsets;
@@ -607,8 +953,61 @@ export function App() {
       return;
     }
 
+    lynxReadyRef.current = false;
     setStatus('loading');
     setStatusDetail('Loading /main.web.bundle…');
+
+    let observer: MutationObserver | null = null;
+    let pollTimer: number | null = null;
+    let fallbackTimer: number | null = null;
+
+    const flushPendingEvents = () => {
+      if (lynxReadyRef.current) return;
+      lynxReadyRef.current = true;
+      if (pendingOpenConversationRef.current) {
+        const queuedConversationId = pendingOpenConversationRef.current;
+        pendingOpenConversationRef.current = null;
+        pendingCloseChatThreadRef.current = false;
+        lynxViewRef.current?.sendGlobalEvent('openConversation', [
+          { conversationId: queuedConversationId },
+        ]);
+      } else if (pendingCloseChatThreadRef.current) {
+        pendingCloseChatThreadRef.current = false;
+        lynxViewRef.current?.sendGlobalEvent('closeChatThread', []);
+      }
+      if (pendingBubbleStatusRef.current) {
+        const queuedStatus = pendingBubbleStatusRef.current;
+        pendingBubbleStatusRef.current = null;
+        lynxViewRef.current?.sendGlobalEvent('bubbleStatusChanged', [queuedStatus]);
+      }
+      observer?.disconnect();
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+    };
+
+    const hasRenderedContent = (): boolean => {
+      const sr = el.shadowRoot;
+      if (!sr) return false;
+      const page = sr.querySelector('[part="page"]');
+      if (page && page.childNodes.length > 0) return true;
+      return sr.children.length > 2;
+    };
+
+    const attachShadowObserver = () => {
+      if (lynxReadyRef.current) return;
+      if (hasRenderedContent()) {
+        flushPendingEvents();
+        return;
+      }
+      if (el.shadowRoot && !observer) {
+        observer = new MutationObserver(() => {
+          if (hasRenderedContent()) {
+            flushPendingEvents();
+          }
+        });
+        observer.observe(el.shadowRoot, { childList: true, subtree: true });
+      }
+    };
 
     const handleError = (evt: Event) => {
       setStatus('error');
@@ -616,6 +1015,15 @@ export function App() {
     };
 
     el.addEventListener('error', handleError);
+    attachShadowObserver();
+    pollTimer = window.setInterval(() => {
+      attachShadowObserver();
+    }, 60);
+    fallbackTimer = window.setTimeout(() => {
+      if (!lynxReadyRef.current && el.shadowRoot) {
+        flushPendingEvents();
+      }
+    }, 2500);
 
     let cancelled = false;
     fetch(BUNDLE_PATH, { method: 'HEAD' })
@@ -641,6 +1049,9 @@ export function App() {
     return () => {
       cancelled = true;
       el.removeEventListener('error', handleError);
+      observer?.disconnect();
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
     };
   }, [reloadKey]);
 

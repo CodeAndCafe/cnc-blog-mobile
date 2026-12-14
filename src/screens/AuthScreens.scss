@@ -269,68 +269,61 @@
   color: var(--color-05);
 }
 
-.auth-card-separator {
+/* Synchronized 14-preset Theme Palette Picker (Borderless Liquid Glass) */
+
+.auth-theme-header {
   display: flex;
   flex-direction: row;
-  width: 100%;
-  height: 1px;
-  background-color: var(--border-subtle);
-}
-
-.auth-pref-block {
-  display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
   width: 100%;
   gap: 8px;
 }
 
-.auth-pref-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--color-05);
-}
-
-.auth-pill-row {
+.auth-theme-cat-track {
   display: flex;
   flex-direction: row;
   align-items: center;
   width: 100%;
-  gap: 8px;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 12px;
+  border: none;
+  background-color: var(--surface-control-tonal);
+  box-sizing: border-box;
 }
 
-.auth-pill {
+.auth-theme-cat-tab {
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: center;
   flex: 1;
   min-width: 0;
-  min-height: 44px;
-  padding: 0 8px;
+  min-height: 40px;
+  padding: 0 10px;
   gap: 6px;
-  border-radius: var(--radius-control, 14px);
+  border-radius: 9px;
   border: none;
-  background-color: var(--surface-control-tonal);
-  box-shadow: var(--tonal-specular-inset);
+  background-color: transparent;
   overflow: hidden;
   box-sizing: border-box;
-  transition: opacity 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+  transition: background-color 0.14s ease, opacity 0.12s ease, transform 0.12s ease;
 
   &:active {
-    opacity: 0.84;
-    box-shadow: var(--tonal-active-glow);
-    transform: scale(0.97);
+    opacity: 0.78;
+    transform: scale(0.98);
   }
 }
 
-.auth-pill--active,
-.theme-dark .auth-pill--active {
+.auth-theme-cat-tab--active,
+.theme-dark .auth-theme-cat-tab--active {
   border: none;
   background-color: var(--pill-selected-bg);
   box-shadow: var(--pill-selected-shadow);
 }
 
-.auth-pill-text {
+.auth-theme-cat-label {
   font-size: 12px;
   font-weight: 600;
   line-height: 16px;
@@ -341,20 +334,40 @@
   text-overflow: ellipsis;
 }
 
-.auth-pill-text--active {
+.auth-theme-cat-label--active {
   color: var(--pill-selected-fg);
   font-weight: 700;
 }
 
-/* Synchronized 6-preset Theme Palette Picker (Borderless Liquid Glass) */
-
-.auth-theme-header {
+.auth-theme-cat-count {
   display: flex;
   flex-direction: row;
   align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  gap: 8px;
+  justify-content: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  border: none;
+  background-color: var(--surface-card);
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.auth-theme-cat-count--active {
+  background-color: rgba(128, 128, 128, 0.22);
+}
+
+.auth-theme-cat-count-text {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 14px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+.auth-theme-cat-count-text--active {
+  color: var(--pill-selected-fg);
 }
 
 .auth-theme-sync-badge {
@@ -533,6 +546,7 @@
   width: 18px;
   height: 18px;
   border-radius: 999px;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.24);
   flex-shrink: 0;
 }
 
@@ -671,7 +685,49 @@
   font-weight: 700;
 }
 
-/* Profile screen */
+/* Profile & Account screen (Apple HIG iOS Settings Inset-Grouped Hierarchy) */
+
+.account-screen {
+  gap: 18px;
+}
+
+.account-hero-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 460px;
+  gap: 12px;
+  padding: 16px;
+  border-radius: 20px;
+  background-color: var(--surface-card);
+  border: none;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.theme-dark .account-hero-card {
+  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.account-hero-avatar {
+  width: 56px;
+  height: 56px;
+}
+
+.account-hero-avatar-img {
+  width: 52px;
+  height: 52px;
+}
+
+.account-hero-avatar-fallback {
+  width: 52px;
+  height: 52px;
+}
+
+.account-hero-avatar-fallback-text {
+  font-size: 17px;
+}
 
 .profile-hero {
   display: flex;
@@ -679,7 +735,7 @@
   align-items: center;
   width: 100%;
   min-width: 0;
-  gap: 14px;
+  gap: 12px;
 }
 
 .profile-hero-info {
@@ -687,18 +743,40 @@
   flex-direction: column;
   flex: 1;
   min-width: 0;
-  gap: 3px;
+  gap: 2px;
   overflow: hidden;
 }
 
+.profile-name-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  gap: 7px;
+}
+
 .profile-name {
-  font-size: 19px;
+  font-size: 18px;
   font-weight: 700;
-  line-height: 25px;
+  line-height: 23px;
+  letter-spacing: -0.2px;
   color: var(--color-01);
+  min-width: 0;
+  flex-shrink: 1;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.profile-session-dot {
+  display: flex;
+  flex-direction: row;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: var(--success-ink);
+  flex-shrink: 0;
 }
 
 .profile-handle {
@@ -712,56 +790,10 @@
 }
 
 .profile-email {
-  font-size: 13px;
-  font-weight: 400;
-  line-height: 18px;
-  color: var(--color-05);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.profile-session-row {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  width: 100%;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.profile-session-badge {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  max-width: 100%;
-  min-height: 30px;
-  gap: 7px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background-color: var(--success-bg);
-  border: none;
-  box-shadow: var(--tonal-specular-inset);
-  overflow: hidden;
-  box-sizing: border-box;
-}
-
-.profile-session-dot {
-  display: flex;
-  flex-direction: row;
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background-color: var(--success-ink);
-  flex-shrink: 0;
-}
-
-.profile-session-text {
   font-size: 12px;
-  font-weight: 600;
-  line-height: 16px;
-  color: var(--success-ink);
-  min-width: 0;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--color-05);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -793,55 +825,310 @@
   opacity: 0.55;
 }
 
-.profile-id-row {
+/* Inset-grouped section system (zero box-inside-box nesting) */
+
+.account-section {
   display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
+  flex-direction: column;
   width: 100%;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  max-width: 460px;
+  gap: 7px;
+  box-sizing: border-box;
+}
+
+.account-section-label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+  color: var(--ink-muted);
+  padding: 0 14px;
+  box-sizing: border-box;
+}
+
+.account-group-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 460px;
+  padding: 0;
+  gap: 0;
+  border-radius: 20px;
+  background-color: var(--surface-card);
   border: none;
-  background-color: var(--surface-control-tonal);
+  box-shadow: var(--shadow-card);
   overflow: hidden;
   box-sizing: border-box;
 }
 
-.profile-id-label {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--color-05);
-  flex-shrink: 0;
-  white-space: nowrap;
+.theme-dark .account-group-card {
+  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
-.profile-id-value {
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--color-05);
-  text-align: right;
+.account-list-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  min-height: 52px;
+  padding: 11px 16px;
+  gap: 12px;
+  background-color: transparent;
+  border: none;
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: background-color 0.12s ease;
+
+  &:active {
+    background-color: var(--surface-control-tonal);
+  }
+}
+
+.account-list-row--static {
+  &:active {
+    background-color: transparent;
+  }
+}
+
+.account-row-icon {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background-color: var(--surface-control-tonal);
+  border: none;
+  flex-shrink: 0;
+}
+
+.account-row-icon--accent {
+  background-color: var(--surface-pill);
+}
+
+.account-row-content {
+  display: flex;
+  flex-direction: column;
   flex: 1;
+  min-width: 0;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.account-row-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--color-01);
+  overflow-wrap: anywhere;
+}
+
+.account-row-title--single {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-row-subtitle {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--color-05);
+  overflow-wrap: anywhere;
+}
+
+.account-row-subtitle--single {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-row-trailing {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  max-width: 46%;
+  overflow: hidden;
+}
+
+.account-row-value {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--ink-muted);
   min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* My Posts section */
-.profile-posts-card {
-  padding: 18px 20px;
-  gap: 12px;
+.account-row-divider {
+  display: flex;
+  flex-direction: row;
+  align-self: stretch;
+  height: 1px;
+  margin-left: 60px;
+  background-color: var(--border-subtle);
+  flex-shrink: 0;
 }
 
-.profile-posts-header {
+.account-row-divider--inset {
+  margin-left: 16px;
+}
+
+.account-row-divider--full {
+  margin-left: 0;
+}
+
+/* Segmented controls & collapsible Color Theme row inside Preferences */
+
+.account-control-row {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 12px 16px 14px 16px;
+  gap: 9px;
+  box-sizing: border-box;
+}
+
+.account-control-label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--color-05);
+}
+
+.account-segment-track {
   display: flex;
   flex-direction: row;
   align-items: center;
-  justify-content: space-between;
   width: 100%;
-  gap: 8px;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 12px;
+  border: none;
+  background-color: var(--surface-control-tonal);
+  box-sizing: border-box;
+}
+
+.account-segment-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 8px;
+  gap: 6px;
+  border-radius: 9px;
+  border: none;
+  background-color: transparent;
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: background-color 0.14s ease, opacity 0.12s ease, transform 0.12s ease;
+
+  &:active {
+    opacity: 0.78;
+    transform: scale(0.98);
+  }
+}
+
+.account-segment-item--active,
+.theme-dark .account-segment-item--active {
+  border: none;
+  background-color: var(--pill-selected-bg);
+  box-shadow: var(--pill-selected-shadow);
+}
+
+.account-segment-text {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 17px;
+  color: var(--color-05);
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-segment-text--active {
+  color: var(--pill-selected-fg);
+  font-weight: 700;
+}
+
+.account-palette-swatch {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  gap: 3px;
+  border-radius: 9px;
+  border: none;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.22);
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.account-palette-swatch-accent {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.account-palette-swatch-amp {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.account-palette-drawer-wrap {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.account-palette-drawer {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 12px 16px 14px 16px;
+  gap: 10px;
+  box-sizing: border-box;
+}
+
+.account-palette-drawer-meta {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-width: 0;
+  flex: 1;
+  gap: 6px;
+}
+
+.account-palette-drawer-label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--color-05);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* My Posts collapsible inset-grouped section */
+
+.profile-posts-card {
+  padding: 0;
+  gap: 0;
 }
 
 .profile-posts-count-pill {
@@ -855,44 +1142,61 @@
   border-radius: 999px;
   border: none;
   background-color: var(--surface-control-tonal);
-  box-shadow: var(--tonal-specular-inset);
   flex-shrink: 0;
+  box-sizing: border-box;
 }
 
 .profile-posts-count-text {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
-  color: var(--color-01);
+  color: var(--color-05);
+}
+
+.account-posts-body {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.account-posts-state {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  padding: 12px 16px;
+  box-sizing: border-box;
 }
 
 .profile-posts-list {
   display: flex;
   flex-direction: column;
   width: 100%;
-  gap: 8px;
 }
 
-.profile-post-row {
+.account-post-item {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.account-post-row {
   display: flex;
   flex-direction: row;
   align-items: center;
   width: 100%;
-  min-height: 54px;
-  padding: 10px 12px;
-  gap: 10px;
-  border-radius: 16px;
+  min-height: 56px;
+  padding: 11px 16px;
+  gap: 12px;
   border: none;
-  background-color: var(--surface-control-tonal);
-  box-shadow: var(--tonal-specular-inset);
+  background-color: transparent;
   overflow: hidden;
   box-sizing: border-box;
-  transition: opacity 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+  transition: background-color 0.12s ease;
 
   &:active {
-    opacity: 0.84;
-    box-shadow: var(--tonal-active-glow);
-    transform: scale(0.985);
+    background-color: var(--surface-control-tonal);
   }
 }
 
@@ -901,13 +1205,13 @@
   flex-direction: column;
   flex: 1;
   min-width: 0;
-  gap: 2px;
+  gap: 3px;
   overflow: hidden;
 }
 
 .profile-post-title {
   font-size: 14px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 19px;
   color: var(--color-01);
   overflow-wrap: anywhere;
@@ -915,7 +1219,7 @@
 
 .profile-post-date {
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 16px;
   font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
@@ -929,36 +1233,31 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  min-height: 36px;
-  padding: 0 12px;
+  min-height: 34px;
+  padding: 0 11px;
   gap: 5px;
   border-radius: var(--radius-capsule, 999px);
   border: none;
-  background-color: var(--surface-card);
-  box-shadow: var(--shadow-card);
+  background-color: var(--surface-control-tonal);
   flex-shrink: 0;
   box-sizing: border-box;
   transition: opacity 0.12s ease, transform 0.12s ease;
 
   &:active {
-    opacity: 0.82;
+    opacity: 0.78;
     transform: scale(0.96);
   }
 }
 
 .profile-post-edit-text {
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--color-01);
   white-space: nowrap;
 }
 
 .profile-posts-error-row {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
   justify-content: space-between;
-  width: 100%;
   gap: 10px;
 }
 
@@ -970,111 +1269,329 @@
   color: var(--color-05);
 }
 
-/* Web Ecosystem section */
-.profile-ecosystem-card {
-  padding: 18px 20px;
+.account-posts-more-row {
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 16px;
+  gap: 6px;
+}
+
+.account-posts-more-text {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--accent-ink);
+}
+
+/* Chat Bubbles settings card (inset-grouped, progressive disclosure) */
+
+.profile-bubble-card {
+  padding: 0;
+  gap: 0;
+}
+
+.profile-bubble-unsupported-row {
+  align-items: flex-start;
+  padding: 13px 16px;
+}
+
+.profile-bubble-toggle-row {
+  align-items: center;
+  padding: 12px 16px;
   gap: 12px;
 }
 
-.profile-ecosystem-list {
+.profile-bubble-toggle-content {
+  gap: 3px;
+}
+
+.profile-bubble-toggle-label {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--color-05);
+  overflow-wrap: anywhere;
+}
+
+.profile-bubble-switch {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  width: 48px;
+  height: 28px;
+  min-width: 48px;
+  padding: 3px;
+  border-radius: 999px;
+  border: none;
+  background-color: var(--border-strong);
+  box-sizing: border-box;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease;
+}
+
+.profile-bubble-switch--on {
+  justify-content: flex-end;
+  background-color: var(--prominent-fill);
+  box-shadow: var(--prominent-shadow);
+}
+
+.profile-bubble-switch-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background-color: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
+}
+
+.profile-bubble-switch-thumb--on {
+  background-color: var(--prominent-fg, #ffffff);
+}
+
+.profile-bubble-setup-toggle {
+  min-height: 48px;
+}
+
+.profile-bubble-system-section {
   display: flex;
   flex-direction: column;
+  width: 100%;
+}
+
+.profile-bubble-status-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.profile-bubble-status-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: none;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.profile-bubble-status-pill--ready {
+  background-color: var(--success-bg);
+}
+
+.profile-bubble-status-pill--warn {
+  background-color: var(--warning-bg);
+}
+
+.profile-bubble-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.profile-bubble-status-dot--ready {
+  background-color: var(--success-ink);
+}
+
+.profile-bubble-status-dot--warn {
+  background-color: var(--warning-ink);
+}
+
+.profile-bubble-status-text {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-bubble-status-text--ready {
+  color: var(--success-ink);
+}
+
+.profile-bubble-status-text--warn {
+  color: var(--warning-ink);
+}
+
+.profile-bubble-perm-row {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 12px 16px;
+  gap: 10px;
+  border: none;
+  background-color: transparent;
+  box-sizing: border-box;
+}
+
+.profile-bubble-perm-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   width: 100%;
   gap: 8px;
 }
 
-.profile-ecosystem-row {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  width: 100%;
-  min-height: 54px;
-  padding: 10px 12px;
-  gap: 12px;
-  border-radius: 16px;
-  border: none;
-  background-color: var(--surface-control-tonal);
-  box-shadow: var(--tonal-specular-inset);
-  overflow: hidden;
-  box-sizing: border-box;
-  transition: opacity 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
-
-  &:active {
-    opacity: 0.84;
-    box-shadow: var(--tonal-active-glow);
-    transform: scale(0.985);
-  }
-}
-
-.profile-ecosystem-icon {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  background-color: var(--surface-card);
-  border: none;
-  box-shadow: var(--shadow-card);
-  flex-shrink: 0;
-}
-
-.profile-about-card {
-  padding: 18px 20px;
-  transition: opacity 0.14s ease, transform 0.14s ease;
-
-  &:active {
-    opacity: 0.78;
-    transform: scale(0.985);
-  }
-}
-
-.profile-about-row {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  width: 100%;
-  min-height: 44px;
-  gap: 12px;
-}
-
-.profile-about-icon {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  justify-content: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 12px;
-  background-color: var(--surface-control-tonal);
-  border: none;
-  box-shadow: var(--tonal-specular-inset);
-  flex-shrink: 0;
-}
-
-.profile-about-meta {
-  display: flex;
-  flex-direction: column;
+.profile-bubble-perm-label {
   flex: 1;
   min-width: 0;
-  gap: 2px;
-  overflow: hidden;
-}
-
-.profile-about-title {
-  font-size: 15px;
-  font-weight: 700;
-  line-height: 20px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
   color: var(--color-01);
   overflow-wrap: anywhere;
 }
 
-.profile-about-desc {
+.profile-bubble-perm-detail {
   font-size: 12px;
+  font-weight: 400;
   line-height: 17px;
   color: var(--color-05);
   overflow-wrap: anywhere;
+}
+
+.profile-bubble-notice-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  box-sizing: border-box;
+}
+
+.profile-bubble-notice-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--color-05);
+  overflow-wrap: anywhere;
+}
+
+.profile-bubble-action-btn {
+  min-height: 40px;
+  height: 40px;
+  width: 100%;
+}
+
+/* Web Ecosystem & System sections */
+
+.profile-ecosystem-card {
+  padding: 0;
+  gap: 0;
+}
+
+.account-ecosystem-item,
+.account-userid-wrap {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.account-userid-row {
+  justify-content: space-between;
+  min-height: 48px;
+  gap: 12px;
+}
+
+.account-userid-label {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+  color: var(--color-01);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.account-userid-trailing {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1;
+  min-width: 0;
+  gap: 7px;
+  overflow: hidden;
+}
+
+.account-userid-value {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+  text-align: right;
+  min-width: 0;
+  flex-shrink: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-userid-value--copied {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  color: var(--success-ink);
+}
+
+/* Standalone Sign Out inset-grouped card */
+
+.account-logout-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 460px;
+  min-height: 50px;
+  padding: 0 16px;
+  border-radius: 20px;
+  background-color: var(--surface-card);
+  border: none;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: background-color 0.12s ease, opacity 0.12s ease, transform 0.12s ease;
+
+  &:active {
+    background-color: var(--danger-bg);
+    transform: scale(0.99);
+  }
+}
+
+.theme-dark .account-logout-card {
+  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.account-logout-card--disabled {
+  opacity: 0.55;
+
+  &:active {
+    background-color: var(--surface-card);
+    transform: none;
+  }
+}
+
+.account-logout-text {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--danger-ink);
+  text-align: center;
 }
 
 .auth-action-stack {
@@ -1084,14 +1601,37 @@
   gap: 10px;
 }
 
-.auth-logout-wrap {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  max-width: 460px;
+/* Lynx-safe Accessibility Overrides */
+
+.app-shell.a11y-reduce-motion .account-list-row,
+.app-shell.a11y-reduce-motion .account-post-row,
+.app-shell.a11y-reduce-motion .account-segment-item,
+.app-shell.a11y-reduce-motion .account-logout-card,
+.app-shell.a11y-reduce-motion .profile-bubble-toggle-row,
+.app-shell.a11y-reduce-motion .profile-bubble-switch,
+.app-shell.a11y-reduce-motion .profile-refresh-btn,
+.app-shell.a11y-reduce-motion .profile-post-edit-btn,
+.app-shell.a11y-reduce-motion .auth-theme-cat-tab,
+.app-shell.a11y-reduce-motion .auth-theme-card {
+  transition: none;
+}
+
+.app-shell.a11y-reduce-motion .account-logout-card:active,
+.app-shell.a11y-reduce-motion .account-segment-item:active,
+.app-shell.a11y-reduce-motion .profile-bubble-toggle-row:active,
+.app-shell.a11y-reduce-motion .profile-refresh-btn:active,
+.app-shell.a11y-reduce-motion .profile-post-edit-btn:active,
+.app-shell.a11y-reduce-motion .auth-theme-cat-tab:active,
+.app-shell.a11y-reduce-motion .auth-theme-card:active {
+  transform: none;
 }
 
 .app-shell.a11y-more-contrast .auth-card,
+.app-shell.a11y-more-contrast .account-hero-card,
+.app-shell.a11y-more-contrast .account-group-card,
+.app-shell.a11y-more-contrast .account-logout-card,
+.app-shell.a11y-more-contrast .account-segment-track,
+.app-shell.a11y-more-contrast .auth-theme-cat-track,
 .app-shell.a11y-more-contrast .auth-theme-card {
   border: 1px solid var(--border-strong);
 }

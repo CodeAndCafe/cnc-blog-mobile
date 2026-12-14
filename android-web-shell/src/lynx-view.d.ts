@@ -13,6 +13,14 @@ export interface NativeAndroidBridge {
   openExternalUrl?: (url: string) => boolean;
   shareText?: (title: string, text: string, url: string) => boolean;
   copyToClipboard?: (text: string) => boolean;
+  getBubbleStatus?: () => string;
+  requestNotificationPermission?: () => boolean;
+  openBubbleSettings?: () => boolean;
+  setSystemBubbleEnabled?: (enabled: boolean) => boolean;
+  showChatBubble?: (payloadJson: string) => boolean;
+  dismissChatBubble?: (conversationId: string) => boolean;
+  openConversationInMainApp?: (conversationId: string) => boolean;
+  closeBubble?: () => boolean;
 }
 
 interface LynxViewJSXProps
@@ -44,6 +52,8 @@ declare global {
     __cncSsoSession?: (token: string, userId: string) => void;
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;
     __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
+    __cncOpenConversation?: (conversationId: string) => void;
+    __cncBubbleStatusChanged?: (statusJson: string) => void;
   }
 }
 

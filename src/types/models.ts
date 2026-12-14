@@ -10,7 +10,15 @@ export type ThemePresetId =
   | 'cyber-indigo'
   | 'matcha-zen'
   | 'nordic-aurora'
-  | 'rose-noir';
+  | 'rose-noir'
+  | 'catppuccin'
+  | 'tokyo-night'
+  | 'dracula'
+  | 'gruvbox'
+  | 'solarized'
+  | 'kanagawa'
+  | 'monokai-pro'
+  | 'geist-mono';
 
 export type TabKey = 'home' | 'chat' | 'write' | 'account';
 
@@ -18,7 +26,13 @@ export type AuthScreenName = 'login' | 'register' | 'forgot-password' | 'profile
 
 export type HostPlatform = 'android' | 'web-preview' | 'lynx';
 
-export type PersistedStorageKey = 'token' | 'userId' | 'theme' | 'themePreset' | 'locale';
+export type PersistedStorageKey =
+  | 'token'
+  | 'userId'
+  | 'theme'
+  | 'themePreset'
+  | 'locale'
+  | 'chatBubblePrefs';
 
 export interface LynxGlobalProps {
   apiBaseUrl?: string;
@@ -35,7 +49,20 @@ export interface LynxGlobalProps {
   safeAreaBottom?: number;
   imeBottom?: number;
   imeVisible?: boolean;
+  isBubble?: boolean;
+  initialConversationId?: string | null;
+  bubblesSupported?: boolean;
+  notificationsEnabled?: boolean;
+  bubblesAllowed?: boolean;
+  bubblePreference?: 'all' | 'selected' | 'none';
+  permissionGranted?: boolean;
+  bubblesEnabled?: boolean;
+  systemBubbleEnabled?: boolean;
+  serviceRunning?: boolean;
+  chatBubblePrefs?: string;
 }
+
+export type InitialGlobalProps = LynxGlobalProps;
 
 export interface SsoSessionEventPayload {
   token: string;
@@ -525,3 +552,5 @@ export type RouteState = ScreenRoute;
 export type SimpleRouteName = Exclude<ScreenRoute['name'], 'post-detail' | 'edit-post'>;
 
 export type ReplaceableRoute = ScreenRoute | SimpleRouteName;
+
+export * from './chatBubble';

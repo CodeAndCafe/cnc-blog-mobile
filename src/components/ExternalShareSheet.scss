@@ -241,7 +241,7 @@
   font-size: 14px;
   font-weight: 700;
   line-height: 19px;
-  color: #ffffff;
+  color: var(--prominent-fg, #ffffff);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -250,7 +250,8 @@
 .external-share-native-cta-sub {
   font-size: 11px;
   line-height: 15px;
-  color: rgba(255, 255, 255, 0.86);
+  color: var(--prominent-fg, #ffffff);
+  opacity: 0.86;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

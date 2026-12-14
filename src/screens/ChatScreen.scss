@@ -470,7 +470,7 @@
   font-size: 12px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  color: #ffffff;
+  color: var(--prominent-fg, #ffffff);
 }
 
 .chat-empty-box {
@@ -533,12 +533,21 @@
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
   min-height: 44px;
   pointer-events: none;
   overflow: visible;
   box-sizing: border-box;
+}
+
+.chat-thread-header-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  pointer-events: none;
 }
 
 .chat-header-orb {
@@ -607,6 +616,10 @@
   }
 }
 
+.chat-header-pill--with-actions {
+  max-width: calc(100% - 156px);
+}
+
 .chat-thread-title-wrap {
   display: flex;
   flex-direction: column;
@@ -661,6 +674,33 @@
   pointer-events: auto;
   overflow: hidden;
   box-sizing: border-box;
+}
+
+.chat-header-feedback-pill {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 5px 12px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-glass);
+  pointer-events: auto;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.chat-header-feedback-text {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--color-01);
+  text-align: center;
 }
 
 /* ============================================================
@@ -842,7 +882,7 @@
 }
 
 .chat-bubble-text--own {
-  color: #ffffff;
+  color: var(--prominent-fg, #ffffff);
 }
 
 .chat-msg-time {
@@ -1114,7 +1154,7 @@
   font-weight: 700;
   letter-spacing: 1px;
   line-height: 16px;
-  color: #ffffff;
+  color: var(--prominent-fg, #ffffff);
 }
 
 .chat-sr-only {
@@ -1404,6 +1444,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+}
+
+.chat-bubble-feedback-banner {
+  width: 100%;
+  margin-top: 4px;
 }
 
 /* Info Sheet Sections & Members */
@@ -1894,6 +1939,7 @@
 
 .app-shell.a11y-more-contrast .chat-header-orb,
 .app-shell.a11y-more-contrast .chat-header-pill,
+.app-shell.a11y-more-contrast .chat-header-feedback-pill,
 .app-shell.a11y-more-contrast .chat-send-btn--idle,
 .app-shell.a11y-more-contrast .chat-bubble--peer,
 .app-shell.a11y-more-contrast .chat-toolbar-icon-btn,

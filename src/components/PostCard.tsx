@@ -17,7 +17,6 @@ export interface PostCardProps {
   showActions?: boolean;
   onTap?: (post: IPostItem) => void;
   onSharePost?: (post: IPostItem) => void;
-  onForwardGroup?: (post: IPostItem) => void;
   onDmAuthor?: (post: IPostItem) => void;
   onEditPost?: (post: IPostItem) => void;
 }
@@ -28,7 +27,6 @@ export function PostCard({
   showActions,
   onTap,
   onSharePost,
-  onForwardGroup,
   onDmAuthor,
   onEditPost,
 }: PostCardProps) {
@@ -49,7 +47,6 @@ export function PostCard({
   }, [resolvedCoverUrl]);
 
   const shareLabel = app ? app.t('share.button') : 'Share';
-  const forwardLabel = app ? app.t('chat.forwardGroup') : 'Forward Group';
   const dmLabel = app ? app.t('chat.dmAuthor') : 'DM Author';
   const editLabel = app ? app.t('pages.detail.editPost') : 'Edit Post';
   const isPostOwner = app ? canEditPost(post, app.auth) : false;
@@ -71,14 +68,6 @@ export function PostCard({
       return;
     }
     app?.openExternalShare(post);
-  };
-
-  const handleForward = () => {
-    if (onForwardGroup) {
-      onForwardGroup(post);
-      return;
-    }
-    app?.openForwardPost(post);
   };
 
   const handleDmAuthor = () => {
@@ -201,11 +190,6 @@ export function PostCard({
             <text className="post-card-action-text post-card-action-text--primary">
               {shareLabel}
             </text>
-          </view>
-
-          <view className="post-card-action-pill" bindtap={handleForward}>
-            <NavIcon name="send" size={14} color={primaryIconColor} />
-            <text className="post-card-action-text">{forwardLabel}</text>
           </view>
 
           {!isPostOwner && (

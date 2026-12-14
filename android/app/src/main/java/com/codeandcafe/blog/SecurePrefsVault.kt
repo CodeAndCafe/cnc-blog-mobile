@@ -13,11 +13,15 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONObject
 
 /**
  * Hardware-backed Android Keystore (AES/GCM/NoPadding) encrypted vault for sensitive
  * session credentials (`token`, `userId`) plus plain SharedPreferences for non-sensitive UI
- * preferences (`theme`, `locale`).
+ * preferences (`theme`, `themePreset`, `locale`, `chatBubblePrefs`).
+ *
+ * Uses a process-wide companion lock and shared in-memory fallback map so [MainActivity] and
+ * [BubbleChatActivity] safely share session tokens and preferences without races.
  */
 class SecurePrefsVault(context: Context) {
 
@@ -27,106 +31,163 @@ class SecurePrefsVault(context: Context) {
     private val uiPrefs: SharedPreferences =
         appContext.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
 
-    // In-memory fallback used only if device Keystore is temporarily unavailable; never writes plaintext to disk.
-    private val volatileFallback = mutableMapOf<String, String>()
+    fun getToken(): String? = synchronized(vaultLock) { readEncrypted(KEY_TOKEN) }
 
-    @Synchronized
-    fun getToken(): String? = readEncrypted(KEY_TOKEN)
-
-    @Synchronized
-    fun setToken(value: String) {
+    fun setToken(value: String) = synchronized(vaultLock) {
         if (value.isBlank()) {
-            removeToken()
+            removeTokenLocked()
         } else {
             writeEncrypted(KEY_TOKEN, value)
         }
     }
 
-    @Synchronized
-    fun removeToken() {
-        volatileFallback.remove(KEY_TOKEN)
-        securePrefs.edit().remove(KEY_TOKEN).apply()
+    fun removeToken() = synchronized(vaultLock) {
+        removeTokenLocked()
     }
 
-    @Synchronized
-    fun getUserId(): String? = readEncrypted(KEY_USER_ID)
+    fun getUserId(): String? = synchronized(vaultLock) { readEncrypted(KEY_USER_ID) }
 
-    @Synchronized
-    fun setUserId(value: String) {
+    fun setUserId(value: String) = synchronized(vaultLock) {
         if (value.isBlank()) {
-            removeUserId()
+            removeUserIdLocked()
         } else {
             writeEncrypted(KEY_USER_ID, value)
         }
     }
 
-    @Synchronized
-    fun removeUserId() {
-        volatileFallback.remove(KEY_USER_ID)
-        securePrefs.edit().remove(KEY_USER_ID).apply()
+    fun removeUserId() = synchronized(vaultLock) {
+        removeUserIdLocked()
     }
 
-    @Synchronized
-    fun getTheme(): String {
+    fun getTheme(): String = synchronized(vaultLock) {
         val raw = uiPrefs.getString(KEY_THEME, DEFAULT_THEME)
-        return normalizeThemePreference(raw)
+        normalizeThemePreference(raw)
     }
 
-    @Synchronized
     fun getThemePreference(): String = getTheme()
 
-    @Synchronized
-    fun setTheme(value: String) {
+    fun setTheme(value: String) = synchronized(vaultLock) {
         uiPrefs.edit().putString(KEY_THEME, normalizeThemePreference(value)).apply()
     }
 
-    @Synchronized
     fun setThemePreference(value: String) {
         setTheme(value)
     }
 
-    @Synchronized
-    fun getThemePreset(): String {
+    fun getThemePreset(): String = synchronized(vaultLock) {
         val raw = uiPrefs.getString(KEY_THEME_PRESET, DEFAULT_THEME_PRESET)
-        return normalizeThemePreset(raw)
+        normalizeThemePreset(raw)
     }
 
-    @Synchronized
-    fun setThemePreset(value: String) {
+    fun setThemePreset(value: String) = synchronized(vaultLock) {
         uiPrefs.edit().putString(KEY_THEME_PRESET, normalizeThemePreset(value)).apply()
     }
 
-    @Synchronized
-    fun getLocale(): String {
+    fun getLocale(): String = synchronized(vaultLock) {
         val raw = uiPrefs.getString(KEY_LOCALE, DEFAULT_LOCALE)
-        return normalizeLocale(raw)
+        normalizeLocale(raw)
     }
 
-    @Synchronized
-    fun setLocale(value: String) {
+    fun setLocale(value: String) = synchronized(vaultLock) {
         uiPrefs.edit().putString(KEY_LOCALE, normalizeLocale(value)).apply()
     }
 
-    @Synchronized
-    fun setValue(key: String, value: String) {
+    fun getChatBubblePrefs(): String? = synchronized(vaultLock) {
+        uiPrefs.getString(KEY_CHAT_BUBBLE_PREFS, null)?.takeIf { it.isNotBlank() }
+    }
+
+    fun setChatBubblePrefs(value: String) = synchronized(vaultLock) {
+        saveChatBubblePrefsLocked(value)
+    }
+
+    fun removeChatBubblePrefs() = synchronized(vaultLock) {
+        uiPrefs.edit().remove(KEY_CHAT_BUBBLE_PREFS).apply()
+    }
+
+    fun isSystemBubbleEnabled(): Boolean = synchronized(vaultLock) {
+        if (uiPrefs.contains(KEY_SYSTEM_BUBBLE_ENABLED)) {
+            return@synchronized uiPrefs.getBoolean(
+                KEY_SYSTEM_BUBBLE_ENABLED,
+                DEFAULT_SYSTEM_BUBBLE_ENABLED,
+            )
+        }
+        val fromJson = extractSystemBubbleEnabled(uiPrefs.getString(KEY_CHAT_BUBBLE_PREFS, null))
+        fromJson ?: DEFAULT_SYSTEM_BUBBLE_ENABLED
+    }
+
+    fun setSystemBubbleEnabled(enabled: Boolean) = synchronized(vaultLock) {
+        val updatedPrefsJson = mergeSystemBubbleEnabledIntoPrefsJson(
+            uiPrefs.getString(KEY_CHAT_BUBBLE_PREFS, null),
+            enabled,
+        )
+        uiPrefs.edit()
+            .putBoolean(KEY_SYSTEM_BUBBLE_ENABLED, enabled)
+            .putString(KEY_CHAT_BUBBLE_PREFS, updatedPrefsJson)
+            .apply()
+    }
+
+    fun hasAuthSession(): Boolean = synchronized(vaultLock) {
+        val token = readEncrypted(KEY_TOKEN)
+        val userId = readEncrypted(KEY_USER_ID)
+        !token.isNullOrBlank() && !userId.isNullOrBlank()
+    }
+
+    fun setValue(key: String, value: String) = synchronized(vaultLock) {
         when (key) {
-            KEY_TOKEN -> setToken(value)
-            KEY_USER_ID -> setUserId(value)
-            KEY_THEME -> setTheme(value)
-            KEY_THEME_PRESET -> setThemePreset(value)
-            KEY_LOCALE -> setLocale(value)
+            KEY_TOKEN -> {
+                if (value.isBlank()) {
+                    removeTokenLocked()
+                } else {
+                    writeEncrypted(KEY_TOKEN, value)
+                }
+            }
+            KEY_USER_ID -> {
+                if (value.isBlank()) {
+                    removeUserIdLocked()
+                } else {
+                    writeEncrypted(KEY_USER_ID, value)
+                }
+            }
+            KEY_THEME -> uiPrefs.edit().putString(KEY_THEME, normalizeThemePreference(value)).apply()
+            KEY_THEME_PRESET -> uiPrefs.edit().putString(KEY_THEME_PRESET, normalizeThemePreset(value)).apply()
+            KEY_LOCALE -> uiPrefs.edit().putString(KEY_LOCALE, normalizeLocale(value)).apply()
+            KEY_CHAT_BUBBLE_PREFS -> saveChatBubblePrefsLocked(value)
         }
     }
 
-    @Synchronized
-    fun removeValue(key: String) {
+    private fun saveChatBubblePrefsLocked(value: String) {
+        val trimmed = value.trim()
+        if (trimmed.isEmpty()) {
+            uiPrefs.edit().remove(KEY_CHAT_BUBBLE_PREFS).apply()
+        } else {
+            val truncated = trimmed.take(MAX_CHAT_BUBBLE_PREFS_LENGTH)
+            val editor = uiPrefs.edit().putString(KEY_CHAT_BUBBLE_PREFS, truncated)
+            extractSystemBubbleEnabled(truncated)?.let { enabled ->
+                editor.putBoolean(KEY_SYSTEM_BUBBLE_ENABLED, enabled)
+            }
+            editor.apply()
+        }
+    }
+
+    fun removeValue(key: String) = synchronized(vaultLock) {
         when (key) {
-            KEY_TOKEN -> removeToken()
-            KEY_USER_ID -> removeUserId()
+            KEY_TOKEN -> removeTokenLocked()
+            KEY_USER_ID -> removeUserIdLocked()
             KEY_THEME -> uiPrefs.edit().remove(KEY_THEME).apply()
             KEY_THEME_PRESET -> uiPrefs.edit().remove(KEY_THEME_PRESET).apply()
             KEY_LOCALE -> uiPrefs.edit().remove(KEY_LOCALE).apply()
+            KEY_CHAT_BUBBLE_PREFS -> uiPrefs.edit().remove(KEY_CHAT_BUBBLE_PREFS).apply()
         }
+    }
+
+    private fun removeTokenLocked() {
+        volatileFallback.remove(KEY_TOKEN)
+        securePrefs.edit().remove(KEY_TOKEN).apply()
+    }
+
+    private fun removeUserIdLocked() {
+        volatileFallback.remove(KEY_USER_ID)
+        securePrefs.edit().remove(KEY_USER_ID).apply()
     }
 
     private fun readEncrypted(key: String): String? {
@@ -234,19 +295,66 @@ class SecurePrefsVault(context: Context) {
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_IV_LENGTH_BYTES = 12
         private const val GCM_TAG_LENGTH_BITS = 128
+        private const val MAX_CHAT_BUBBLE_PREFS_LENGTH = 8192
 
         private const val SECURE_PREFS_NAME = "codeandcafe_secure_prefs"
         private const val UI_PREFS_NAME = "codeandcafe_ui_prefs"
+
+        // Process-wide lock & volatile fallback shared across MainActivity and BubbleChatActivity.
+        private val vaultLock = Any()
+        private val volatileFallback = mutableMapOf<String, String>()
 
         const val KEY_TOKEN = "token"
         const val KEY_USER_ID = "userId"
         const val KEY_THEME = "theme"
         const val KEY_THEME_PRESET = "themePreset"
         const val KEY_LOCALE = "locale"
+        const val KEY_CHAT_BUBBLE_PREFS = "chatBubblePrefs"
+        const val KEY_SYSTEM_BUBBLE_ENABLED = "systemBubbleEnabled"
 
         const val DEFAULT_THEME = "system"
         const val DEFAULT_THEME_PRESET = "apple-glass"
         const val DEFAULT_LOCALE = "vi"
+        const val DEFAULT_SYSTEM_BUBBLE_ENABLED = true
+
+        internal fun extractSystemBubbleEnabled(rawJson: String?): Boolean? {
+            if (rawJson.isNullOrBlank()) return null
+            return try {
+                val obj = JSONObject(rawJson)
+                if (obj.has("systemBubbleEnabled") && !obj.isNull("systemBubbleEnabled")) {
+                    obj.optBoolean("systemBubbleEnabled", DEFAULT_SYSTEM_BUBBLE_ENABLED)
+                } else {
+                    null
+                }
+            } catch (_: Throwable) {
+                val match = SYSTEM_BUBBLE_BOOL_REGEX.find(rawJson)
+                match?.groupValues?.getOrNull(1)?.toBooleanStrictOrNull()
+            }
+        }
+
+        internal fun mergeSystemBubbleEnabledIntoPrefsJson(rawJson: String?, enabled: Boolean): String {
+            return try {
+                val obj = if (!rawJson.isNullOrBlank()) JSONObject(rawJson) else JSONObject()
+                obj.put("systemBubbleEnabled", enabled)
+                obj.toString()
+            } catch (_: Throwable) {
+                "{\"systemBubbleEnabled\":$enabled}"
+            }
+        }
+
+        private val SYSTEM_BUBBLE_BOOL_REGEX =
+            Regex("\"systemBubbleEnabled\"\\s*:\\s*(true|false)")
+
+        fun isAllowedStorageKey(key: String): Boolean = when (key) {
+            KEY_TOKEN,
+            KEY_USER_ID,
+            KEY_THEME,
+            KEY_THEME_PRESET,
+            KEY_LOCALE,
+            KEY_CHAT_BUBBLE_PREFS,
+            -> true
+            else -> false
+        }
 
         fun normalizeThemePreference(raw: String?): String = when (raw) {
             "light", "dark", "system" -> raw
@@ -260,6 +368,14 @@ class SecurePrefsVault(context: Context) {
             "matcha-zen",
             "nordic-aurora",
             "rose-noir",
+            "catppuccin",
+            "tokyo-night",
+            "dracula",
+            "gruvbox",
+            "solarized",
+            "kanagawa",
+            "monokai-pro",
+            "geist-mono",
             -> raw
             else -> DEFAULT_THEME_PRESET
         }

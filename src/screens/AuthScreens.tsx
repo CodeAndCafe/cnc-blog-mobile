@@ -14,7 +14,13 @@ import { LynxInput } from '../components/LynxInput';
 import { NavIcon } from '../components/NavIcons';
 import { LOCALE_LABELS, SUPPORTED_LOCALES } from '../i18n';
 import { useApp } from '../store/AppContext';
-import { MOBILE_THEME_PRESETS } from '../styles/themePresets';
+import { useOptionalChatBubble } from '../store/ChatBubbleContext';
+import {
+  MOBILE_THEME_PRESETS,
+  getMobileThemePreset,
+  getPresetPaletteColors,
+  type MobileThemePresetCategory,
+} from '../styles/themePresets';
 import type { IPostItem, LanguageCode, ThemePreference } from '../types/models';
 import { formatPostDate, type TranslateFn } from '../utils/time';
 import './AuthScreens.scss';
@@ -91,6 +97,8 @@ export const RESERVED_USERNAMES: ReadonlySet<string> = new Set([
 
 const DEFAULT_DOB = '2000-01-01';
 const MIN_PASSWORD_LENGTH = 6;
+const INITIAL_VISIBLE_POSTS = 4;
+const USER_ID_COPIED_DURATION_MS = 2000;
 const RAUTHY_RECOVERY_URL = 'https://sso.codeandcafe.com';
 const RAUTHY_ACCOUNT_PORTAL_URL = 'https://sso.codeandcafe.com/auth/v1/account?v=info';
 const WEB_SITE_BASE_URL = 'https://codeandcafe.com';
@@ -208,27 +216,38 @@ function localizeAuthError(
   return t(fallbackKey);
 }
 
-interface LanguagePillBarProps {
+interface LanguageSegmentedRowProps {
   locale: LanguageCode;
   onSelect: (next: LanguageCode) => void;
-  label?: string;
+  label: string;
 }
 
-function LanguagePillBar({ locale, onSelect, label }: LanguagePillBarProps) {
+function LanguageSegmentedRow({ locale, onSelect, label }: LanguageSegmentedRowProps) {
   return (
-    <view className="auth-pref-block">
-      {!!label && <text className="auth-pref-label">{label}</text>}
-      <view className="auth-pill-row">
+    <view className="account-control-row">
+      <text className="account-control-label">{label}</text>
+      <view className="account-segment-track">
         {SUPPORTED_LOCALES.map((code) => {
           const active = locale === code;
           return (
             <view
               key={code}
-              className={active ? 'auth-pill auth-pill--active' : 'auth-pill'}
+              className={
+                active
+                  ? 'account-segment-item account-segment-item--active'
+                  : 'account-segment-item'
+              }
+              accessibility-element={true}
+              accessibility-label={LOCALE_LABELS[code]}
+              accessibility-traits={active ? 'selected' : 'button'}
               bindtap={() => onSelect(code)}
             >
               <text
-                className={active ? 'auth-pill-text auth-pill-text--active' : 'auth-pill-text'}
+                className={
+                  active
+                    ? 'account-segment-text account-segment-text--active'
+                    : 'account-segment-text'
+                }
                 text-maxline="1"
               >
                 {LOCALE_LABELS[code]}
@@ -241,6 +260,11 @@ function LanguagePillBar({ locale, onSelect, label }: LanguagePillBarProps) {
   );
 }
 
+const SIGNATURE_THEME_PRESETS = MOBILE_THEME_PRESETS.filter(
+  (preset) => preset.category === 'signature',
+);
+const ICONIC_THEME_PRESETS = MOBILE_THEME_PRESETS.filter((preset) => preset.category === 'iconic');
+
 function PreferencesCard() {
   const {
     theme,
@@ -252,7 +276,9 @@ function PreferencesCard() {
     setLocale,
     t,
   } = useApp();
-  const selectedPillIconColor = 'var(--pill-selected-fg)';
+  const [paletteExpanded, setPaletteExpanded] = useState(false);
+
+  const selectedSegmentIconColor = 'var(--pill-selected-fg)';
   const mutedIconColor = 'var(--ink-muted)';
 
   const themeOptions: Array<{
@@ -265,157 +291,751 @@ function PreferencesCard() {
     { pref: 'dark', icon: 'moon', label: t('pages.profile.themeDark') },
   ];
 
-  const activeThemeLabel =
-    themePreference === 'system'
-      ? t('pages.profile.themeSystem')
-      : theme === 'dark'
-        ? t('common.darkMode')
-        : t('common.lightMode');
+  const activePresetMeta = getMobileThemePreset(themePreset);
+  const activePresetColors = getPresetPaletteColors(themePreset, theme);
+  const [selectedCategory, setSelectedCategory] = useState<MobileThemePresetCategory>(
+    activePresetMeta.category,
+  );
+
+  useEffect(() => {
+    setSelectedCategory(activePresetMeta.category);
+  }, [activePresetMeta.category]);
+
+  const rawActivePresetLabel = t(activePresetMeta.labelKey);
+  const activePresetLabel =
+    rawActivePresetLabel === activePresetMeta.labelKey
+      ? activePresetMeta.name
+      : rawActivePresetLabel;
+
+  const categoryTabs: Array<{
+    id: MobileThemePresetCategory;
+    label: string;
+    count: number;
+  }> = [
+    {
+      id: 'signature',
+      label: t('pages.profile.themeCategorySignature'),
+      count: SIGNATURE_THEME_PRESETS.length,
+    },
+    {
+      id: 'iconic',
+      label: t('pages.profile.themeCategoryIconic'),
+      count: ICONIC_THEME_PRESETS.length,
+    },
+  ];
+  const visiblePresets =
+    selectedCategory === 'iconic' ? ICONIC_THEME_PRESETS : SIGNATURE_THEME_PRESETS;
 
   return (
-    <view className="card-surface auth-card">
-      <view className="auth-pref-block">
-        <text className="auth-pref-label">{activeThemeLabel}</text>
-        <view className="auth-pill-row">
-          {themeOptions.map((opt) => {
-            const active = themePreference === opt.pref;
-            return (
-              <view
-                key={opt.pref}
-                className={active ? 'auth-pill auth-pill--active' : 'auth-pill'}
-                bindtap={() => setThemePreference(opt.pref)}
-              >
-                <NavIcon
-                  name={opt.icon}
-                  size={14}
-                  color={active ? selectedPillIconColor : mutedIconColor}
-                />
-                <text
-                  className={active ? 'auth-pill-text auth-pill-text--active' : 'auth-pill-text'}
-                  text-maxline="1"
+    <view className="account-section">
+      <text className="account-section-label">{t('pages.profile.sectionPreferences')}</text>
+      <view className="card-surface account-group-card">
+        <view className="account-control-row">
+          <text className="account-control-label">{t('pages.profile.appearanceMode')}</text>
+          <view className="account-segment-track">
+            {themeOptions.map((opt) => {
+              const active = themePreference === opt.pref;
+              return (
+                <view
+                  key={opt.pref}
+                  className={
+                    active
+                      ? 'account-segment-item account-segment-item--active'
+                      : 'account-segment-item'
+                  }
+                  accessibility-element={true}
+                  accessibility-label={opt.label}
+                  accessibility-traits={active ? 'selected' : 'button'}
+                  bindtap={() => setThemePreference(opt.pref)}
                 >
-                  {opt.label}
-                </text>
-              </view>
-            );
-          })}
-        </view>
-      </view>
-
-      <view className="auth-card-separator" />
-
-      <view className="auth-pref-block">
-        <view className="auth-theme-header">
-          <text className="auth-pref-label">{t('pages.profile.themePaletteTitle')}</text>
-          <view className="auth-theme-sync-badge">
-            <text className="auth-theme-sync-badge-text" text-maxline="1">
-              {t('pages.profile.themePaletteSyncBadge')}
-            </text>
+                  <NavIcon
+                    name={opt.icon}
+                    size={14}
+                    color={active ? selectedSegmentIconColor : mutedIconColor}
+                  />
+                  <text
+                    className={
+                      active
+                        ? 'account-segment-text account-segment-text--active'
+                        : 'account-segment-text'
+                    }
+                    text-maxline="1"
+                  >
+                    {opt.label}
+                  </text>
+                </view>
+              );
+            })}
           </view>
         </view>
 
-        <view className="auth-theme-grid">
-          {MOBILE_THEME_PRESETS.map((preset) => {
-            const active = themePreset === preset.id;
-            const colors = theme === 'dark' ? preset.dark : preset.light;
-            const rawLabel = t(preset.labelKey);
-            const label = rawLabel === preset.labelKey ? preset.name : rawLabel;
-            const rawDesc = t(preset.descKey);
-            const desc = rawDesc === preset.descKey ? '' : rawDesc;
+        <view className="account-row-divider account-row-divider--inset" />
 
-            return (
-              <view
-                key={preset.id}
-                className={active ? 'auth-theme-card auth-theme-card--active' : 'auth-theme-card'}
-                accessibility-element={true}
-                accessibility-label={label}
-                accessibility-traits={active ? 'selected' : 'button'}
-                bindtap={() => setThemePreset(preset.id)}
-              >
-                <view
-                  className="auth-theme-preview"
-                  style={{ backgroundColor: colors.canvasBg }}
-                >
-                  <view
-                    className="auth-theme-preview-card"
-                    style={{ backgroundColor: colors.cardBg }}
-                  >
-                    <view className="auth-theme-preview-dots">
-                      <view
-                        className="auth-theme-dot-accent"
-                        style={{ backgroundColor: colors.accentFill }}
-                      />
-                      <view
-                        className="auth-theme-dot-line"
-                        style={{ backgroundColor: colors.inkPrimary }}
-                      />
-                    </view>
-                    <view className="auth-theme-preview-dots">
-                      <view
-                        className="auth-theme-bar-accent"
-                        style={{ backgroundColor: colors.accentFill }}
-                      />
-                      <view
-                        className="auth-theme-dot-amp"
-                        style={{ backgroundColor: colors.brandAmp }}
-                      />
-                    </view>
-                  </view>
+        <view
+          className="account-list-row account-palette-row"
+          accessibility-element={true}
+          accessibility-label={`${t('pages.profile.themePaletteTitle')}: ${activePresetLabel}`}
+          accessibility-traits={paletteExpanded ? 'selected' : 'button'}
+          bindtap={() => {
+            setPaletteExpanded((prev) => {
+              const next = !prev;
+              if (next) {
+                setSelectedCategory(activePresetMeta.category);
+              }
+              return next;
+            });
+          }}
+        >
+          <view
+            className="account-palette-swatch"
+            style={{ backgroundColor: activePresetColors.canvasBg }}
+          >
+            <view
+              className="account-palette-swatch-accent"
+              style={{ backgroundColor: activePresetColors.accentFill }}
+            />
+            <view
+              className="account-palette-swatch-amp"
+              style={{ backgroundColor: activePresetColors.brandAmp }}
+            />
+          </view>
+
+          <view className="account-row-content">
+            <text className="account-row-title account-row-title--single" text-maxline="1">
+              {t('pages.profile.themePaletteTitle')}
+            </text>
+          </view>
+
+          <view className="account-row-trailing">
+            <text className="account-row-value" text-maxline="1">
+              {activePresetLabel}
+            </text>
+            <NavIcon
+              name={paletteExpanded ? 'chevron-up' : 'chevron-down'}
+              size={16}
+              color={mutedIconColor}
+            />
+          </view>
+        </view>
+
+        {paletteExpanded && (
+          <view className="account-palette-drawer-wrap">
+            <view className="account-row-divider account-row-divider--inset" />
+            <view className="account-palette-drawer">
+              <view className="auth-theme-header">
+                <view className="account-palette-drawer-meta">
+                  <NavIcon name="palette" size={14} color="var(--accent-ink)" />
+                  <text className="account-palette-drawer-label" text-maxline="1">
+                    {activePresetLabel}
+                  </text>
                 </view>
+                <view className="auth-theme-sync-badge">
+                  <text className="auth-theme-sync-badge-text" text-maxline="1">
+                    {t('pages.profile.themePaletteSyncBadge')}
+                  </text>
+                </view>
+              </view>
 
-                <view className="auth-theme-card-meta">
-                  <view className="auth-theme-card-texts">
-                    <text
+              <view className="auth-theme-cat-track">
+                {categoryTabs.map((tab) => {
+                  const isCatActive = selectedCategory === tab.id;
+                  return (
+                    <view
+                      key={tab.id}
                       className={
-                        active
-                          ? 'auth-theme-card-title auth-theme-card-title--active'
-                          : 'auth-theme-card-title'
+                        isCatActive
+                          ? 'auth-theme-cat-tab auth-theme-cat-tab--active'
+                          : 'auth-theme-cat-tab'
                       }
-                      text-maxline="1"
+                      accessibility-element={true}
+                      accessibility-label={`${tab.label} (${tab.count})`}
+                      accessibility-traits={isCatActive ? 'selected' : 'button'}
+                      bindtap={() => setSelectedCategory(tab.id)}
                     >
-                      {label}
-                    </text>
-                    {!!desc && (
                       <text
                         className={
-                          active
-                            ? 'auth-theme-card-desc auth-theme-card-desc--active'
-                            : 'auth-theme-card-desc'
+                          isCatActive
+                            ? 'auth-theme-cat-label auth-theme-cat-label--active'
+                            : 'auth-theme-cat-label'
                         }
                         text-maxline="1"
                       >
-                        {desc}
+                        {tab.label}
                       </text>
-                    )}
-                  </view>
-                  {active && (
-                    <view
-                      className="auth-theme-check"
-                      style={{ backgroundColor: colors.accentFill }}
-                    >
-                      <NavIcon name="check" size={11} color="#ffffff" />
+                      <view
+                        className={
+                          isCatActive
+                            ? 'auth-theme-cat-count auth-theme-cat-count--active'
+                            : 'auth-theme-cat-count'
+                        }
+                      >
+                        <text
+                          className={
+                            isCatActive
+                              ? 'auth-theme-cat-count-text auth-theme-cat-count-text--active'
+                              : 'auth-theme-cat-count-text'
+                          }
+                          text-maxline="1"
+                        >
+                          {String(tab.count)}
+                        </text>
+                      </view>
                     </view>
-                  )}
+                  );
+                })}
+              </view>
+
+              <view className="auth-theme-grid">
+                {visiblePresets.map((preset) => {
+                  const active = themePreset === preset.id;
+                  const colors = theme === 'dark' ? preset.dark : preset.light;
+                  const rawLabel = t(preset.labelKey);
+                  const label = rawLabel === preset.labelKey ? preset.name : rawLabel;
+                  const rawDesc = t(preset.descKey);
+                  const desc = rawDesc === preset.descKey ? '' : rawDesc;
+
+                  return (
+                    <view
+                      key={preset.id}
+                      className={
+                        active ? 'auth-theme-card auth-theme-card--active' : 'auth-theme-card'
+                      }
+                      accessibility-element={true}
+                      accessibility-label={label}
+                      accessibility-traits={active ? 'selected' : 'button'}
+                      bindtap={() => setThemePreset(preset.id)}
+                    >
+                      <view
+                        className="auth-theme-preview"
+                        style={{ backgroundColor: colors.canvasBg }}
+                      >
+                        <view
+                          className="auth-theme-preview-card"
+                          style={{ backgroundColor: colors.cardBg }}
+                        >
+                          <view className="auth-theme-preview-dots">
+                            <view
+                              className="auth-theme-dot-accent"
+                              style={{ backgroundColor: colors.accentFill }}
+                            />
+                            <view
+                              className="auth-theme-dot-line"
+                              style={{ backgroundColor: colors.inkPrimary }}
+                            />
+                          </view>
+                          <view className="auth-theme-preview-dots">
+                            <view
+                              className="auth-theme-bar-accent"
+                              style={{ backgroundColor: colors.accentFill }}
+                            />
+                            <view
+                              className="auth-theme-dot-amp"
+                              style={{ backgroundColor: colors.brandAmp }}
+                            />
+                          </view>
+                        </view>
+                      </view>
+
+                      <view className="auth-theme-card-meta">
+                        <view className="auth-theme-card-texts">
+                          <text
+                            className={
+                              active
+                                ? 'auth-theme-card-title auth-theme-card-title--active'
+                                : 'auth-theme-card-title'
+                            }
+                            text-maxline="1"
+                          >
+                            {label}
+                          </text>
+                          {!!desc && (
+                            <text
+                              className={
+                                active
+                                  ? 'auth-theme-card-desc auth-theme-card-desc--active'
+                                  : 'auth-theme-card-desc'
+                              }
+                              text-maxline="1"
+                            >
+                              {desc}
+                            </text>
+                          )}
+                        </view>
+                        {active && (
+                          <view
+                            className="auth-theme-check"
+                            style={{ backgroundColor: colors.accentFill }}
+                          >
+                            <NavIcon name="check" size={11} color={colors.accentFg} />
+                          </view>
+                        )}
+                      </view>
+                    </view>
+                  );
+                })}
+              </view>
+            </view>
+          </view>
+        )}
+
+        <view className="account-row-divider account-row-divider--inset" />
+
+        <LanguageSegmentedRow
+          locale={locale}
+          onSelect={setLocale}
+          label={t('pages.login.language')}
+        />
+      </view>
+    </view>
+  );
+}
+
+interface SupportedChatBubbleCardProps {
+  systemBubbleEnabled: boolean;
+  setSystemBubbleEnabled: (enabled: boolean) => Promise<boolean>;
+  notifGranted: boolean;
+  bubblesAllowed: boolean;
+  isReady: boolean;
+  isActive: boolean;
+  bubblePreferenceDetail: string;
+  requestNativeNotificationPermission: () => Promise<boolean>;
+  openNativeBubbleSettings: () => Promise<boolean>;
+}
+
+function SupportedChatBubbleCard({
+  systemBubbleEnabled,
+  setSystemBubbleEnabled,
+  notifGranted,
+  bubblesAllowed,
+  isReady,
+  isActive,
+  bubblePreferenceDetail,
+  requestNativeNotificationPermission,
+  openNativeBubbleSettings,
+}: SupportedChatBubbleCardProps) {
+  const { t } = useApp();
+  const [bubbleDetailsOpen, setBubbleDetailsOpen] = useState<boolean>(() => !isReady);
+  const mutedIconColor = 'var(--ink-muted)';
+
+  const statusPillClass =
+    isActive || isReady
+      ? 'profile-bubble-status-pill profile-bubble-status-pill--ready'
+      : 'profile-bubble-status-pill profile-bubble-status-pill--warn';
+  const statusDotClass =
+    isActive || isReady
+      ? 'profile-bubble-status-dot profile-bubble-status-dot--ready'
+      : 'profile-bubble-status-dot profile-bubble-status-dot--warn';
+  const statusTextClass =
+    isActive || isReady
+      ? 'profile-bubble-status-text profile-bubble-status-text--ready'
+      : 'profile-bubble-status-text profile-bubble-status-text--warn';
+  const statusLabel = isActive
+    ? t('chatBubble.systemStatusActive')
+    : isReady
+      ? t('chatBubble.systemStatusReady')
+      : t('chatBubble.systemStatusNeedsSetup');
+
+  return (
+    <view className="account-section">
+      <text className="account-section-label">{t('pages.profile.sectionMessaging')}</text>
+      <view className="card-surface account-group-card profile-bubble-card">
+        <view
+          className="account-list-row profile-bubble-toggle-row"
+          accessibility-element={true}
+          accessibility-label={t('chatBubble.settingsToggleSystem')}
+          accessibility-traits={systemBubbleEnabled ? 'selected' : 'button'}
+          bindtap={() => {
+            void setSystemBubbleEnabled(!systemBubbleEnabled);
+          }}
+        >
+          <view className="account-row-icon account-row-icon--accent">
+            <NavIcon name="bubble" size={17} color="var(--accent-ink)" />
+          </view>
+
+          <view className="account-row-content profile-bubble-toggle-content">
+            <text className="account-row-title account-row-title--single" text-maxline="1">
+              {t('chatBubble.settingsTitle')}
+            </text>
+            <text className="profile-bubble-toggle-label">
+              {t('chatBubble.settingsToggleSystem')}
+            </text>
+            <view className="profile-bubble-status-row">
+              <view className={statusPillClass}>
+                <view className={statusDotClass} />
+                <text className={statusTextClass} text-maxline="1">
+                  {statusLabel}
+                </text>
+              </view>
+            </view>
+          </view>
+
+          <view
+            className={
+              systemBubbleEnabled
+                ? 'profile-bubble-switch profile-bubble-switch--on'
+                : 'profile-bubble-switch'
+            }
+          >
+            <view
+              className={
+                systemBubbleEnabled
+                  ? 'profile-bubble-switch-thumb profile-bubble-switch-thumb--on'
+                  : 'profile-bubble-switch-thumb'
+              }
+            />
+          </view>
+        </view>
+
+        <view className="account-row-divider account-row-divider--inset" />
+
+        <view
+          className="account-list-row profile-bubble-setup-toggle"
+          accessibility-element={true}
+          accessibility-label={t('pages.profile.bubbleSystemSetup')}
+          accessibility-traits={bubbleDetailsOpen ? 'selected' : 'button'}
+          bindtap={() => setBubbleDetailsOpen((prev) => !prev)}
+        >
+          <view className="account-row-content">
+            <text className="account-row-title account-row-title--single" text-maxline="1">
+              {t('pages.profile.bubbleSystemSetup')}
+            </text>
+            {!bubbleDetailsOpen && (
+              <text className="account-row-subtitle account-row-subtitle--single" text-maxline="1">
+                {bubblePreferenceDetail}
+              </text>
+            )}
+          </view>
+          <NavIcon
+            name={bubbleDetailsOpen ? 'chevron-up' : 'chevron-down'}
+            size={16}
+            color={mutedIconColor}
+          />
+        </view>
+
+        {bubbleDetailsOpen && (
+          <view className="profile-bubble-system-section">
+            <view className="account-row-divider account-row-divider--full" />
+
+            <view className="profile-bubble-perm-row">
+              <view className="profile-bubble-perm-top">
+                <text className="profile-bubble-perm-label">
+                  {t('chatBubble.stepNotificationsLabel')}
+                </text>
+                <view
+                  className={
+                    notifGranted
+                      ? 'profile-bubble-status-pill profile-bubble-status-pill--ready'
+                      : 'profile-bubble-status-pill profile-bubble-status-pill--warn'
+                  }
+                >
+                  <view
+                    className={
+                      notifGranted
+                        ? 'profile-bubble-status-dot profile-bubble-status-dot--ready'
+                        : 'profile-bubble-status-dot profile-bubble-status-dot--warn'
+                    }
+                  />
+                  <text
+                    className={
+                      notifGranted
+                        ? 'profile-bubble-status-text profile-bubble-status-text--ready'
+                        : 'profile-bubble-status-text profile-bubble-status-text--warn'
+                    }
+                    text-maxline="1"
+                  >
+                    {notifGranted
+                      ? t('chatBubble.statusGranted')
+                      : t('chatBubble.statusNeeded')}
+                  </text>
                 </view>
               </view>
-            );
-          })}
+
+              {!notifGranted && (
+                <view
+                  className="btn-primary profile-bubble-action-btn"
+                  accessibility-element={true}
+                  accessibility-label={t('chatBubble.grantNotificationPermissionBtn')}
+                  accessibility-traits="button"
+                  bindtap={() => {
+                    void requestNativeNotificationPermission();
+                  }}
+                >
+                  <text className="btn-primary-text" text-maxline="1">
+                    {t('chatBubble.grantNotificationPermissionBtn')}
+                  </text>
+                </view>
+              )}
+            </view>
+
+            <view className="account-row-divider account-row-divider--inset" />
+
+            <view className="profile-bubble-perm-row">
+              <view className="profile-bubble-perm-top">
+                <text className="profile-bubble-perm-label">
+                  {t('chatBubble.stepAndroidBubblesLabel')}
+                </text>
+                <view
+                  className={
+                    bubblesAllowed
+                      ? 'profile-bubble-status-pill profile-bubble-status-pill--ready'
+                      : 'profile-bubble-status-pill profile-bubble-status-pill--warn'
+                  }
+                >
+                  <view
+                    className={
+                      bubblesAllowed
+                        ? 'profile-bubble-status-dot profile-bubble-status-dot--ready'
+                        : 'profile-bubble-status-dot profile-bubble-status-dot--warn'
+                    }
+                  />
+                  <text
+                    className={
+                      bubblesAllowed
+                        ? 'profile-bubble-status-text profile-bubble-status-text--ready'
+                        : 'profile-bubble-status-text profile-bubble-status-text--warn'
+                    }
+                    text-maxline="1"
+                  >
+                    {bubblesAllowed
+                      ? t('chatBubble.statusEnabled')
+                      : t('chatBubble.statusDisabled')}
+                  </text>
+                </view>
+              </view>
+
+              <text className="profile-bubble-perm-detail">{bubblePreferenceDetail}</text>
+
+              <view
+                className={
+                  bubblesAllowed
+                    ? 'btn-outline profile-bubble-action-btn'
+                    : 'btn-primary profile-bubble-action-btn'
+                }
+                accessibility-element={true}
+                accessibility-label={t('chatBubble.openBubbleSettingsBtn')}
+                accessibility-traits="button"
+                bindtap={() => {
+                  void openNativeBubbleSettings();
+                }}
+              >
+                <text
+                  className={bubblesAllowed ? 'btn-outline-text' : 'btn-primary-text'}
+                  text-maxline="1"
+                >
+                  {t('chatBubble.openBubbleSettingsBtn')}
+                </text>
+              </view>
+            </view>
+          </view>
+        )}
+      </view>
+    </view>
+  );
+}
+
+function ChatBubbleSettingsCard() {
+  const { t } = useApp();
+  const chatBubble = useOptionalChatBubble();
+
+  if (!chatBubble) {
+    return null;
+  }
+
+  const {
+    preferences,
+    setSystemBubbleEnabled,
+    nativeBubbleStatus,
+    requestNativeNotificationPermission,
+    openNativeBubbleSettings,
+  } = chatBubble;
+
+  const isSupported = nativeBubbleStatus.bubblesSupported;
+
+  if (!isSupported) {
+    return (
+      <view className="account-section">
+        <text className="account-section-label">{t('pages.profile.sectionMessaging')}</text>
+        <view className="card-surface account-group-card profile-bubble-card">
+          <view className="account-list-row account-list-row--static profile-bubble-unsupported-row">
+            <view className="account-row-icon account-row-icon--accent">
+              <NavIcon name="bubble" size={17} color="var(--accent-ink)" />
+            </view>
+            <view className="account-row-content">
+              <text className="account-row-title account-row-title--single" text-maxline="1">
+                {t('chatBubble.settingsTitle')}
+              </text>
+              <view className="profile-bubble-notice-pill">
+                <text className="profile-bubble-notice-text">
+                  {t('chatBubble.androidOnlyNotice')}
+                </text>
+              </view>
+            </view>
+          </view>
         </view>
       </view>
+    );
+  }
 
-      <view className="auth-card-separator" />
+  const notifGranted =
+    nativeBubbleStatus.permissionGranted && nativeBubbleStatus.notificationsEnabled;
+  const bubblesAllowed = nativeBubbleStatus.bubblesAllowed;
+  const isReady = notifGranted && bubblesAllowed;
+  const isActive =
+    isReady && preferences.systemBubbleEnabled && nativeBubbleStatus.serviceRunning;
 
-      <LanguagePillBar
-        locale={locale}
-        onSelect={setLocale}
-        label={t('pages.login.language')}
-      />
+  const bubblePreferenceDetail =
+    !bubblesAllowed &&
+    nativeBubbleStatus.bubblePreference !== 'none' &&
+    !nativeBubbleStatus.globalBubblesEnabled
+      ? t('chatBubble.preferenceGlobalDisabled')
+      : nativeBubbleStatus.bubblePreference === 'all'
+        ? t('chatBubble.preferenceAll')
+        : nativeBubbleStatus.bubblePreference === 'selected'
+          ? t('chatBubble.preferenceSelected')
+          : t('chatBubble.preferenceNone');
+
+  return (
+    <SupportedChatBubbleCard
+      systemBubbleEnabled={preferences.systemBubbleEnabled}
+      setSystemBubbleEnabled={setSystemBubbleEnabled}
+      notifGranted={notifGranted}
+      bubblesAllowed={bubblesAllowed}
+      isReady={isReady}
+      isActive={isActive}
+      bubblePreferenceDetail={bubblePreferenceDetail}
+      requestNativeNotificationPermission={requestNativeNotificationPermission}
+      openNativeBubbleSettings={openNativeBubbleSettings}
+    />
+  );
+}
+
+interface SystemSectionCardProps {
+  userId?: string | null;
+}
+
+function SystemSectionCard({ userId }: SystemSectionCardProps) {
+  const { t, openAbout, copyTextToClipboard } = useApp();
+  const [userIdCopied, setUserIdCopied] = useState(false);
+  const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isMountedRef = useRef(true);
+
+  const primaryIconColor = 'var(--color-01)';
+  const mutedIconColor = 'var(--ink-muted)';
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (copyResetTimerRef.current !== null) {
+        clearTimeout(copyResetTimerRef.current);
+        copyResetTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    setUserIdCopied(false);
+    if (copyResetTimerRef.current !== null) {
+      clearTimeout(copyResetTimerRef.current);
+      copyResetTimerRef.current = null;
+    }
+  }, [userId]);
+
+  const handleCopyUserId = useCallback(async () => {
+    const rawId = String(userId ?? '').trim();
+    if (!rawId || rawId === '-') {
+      return;
+    }
+    try {
+      await copyTextToClipboard(rawId);
+    } catch {
+      // Non-fatal in restricted clipboard environments
+    }
+    if (!isMountedRef.current) {
+      return;
+    }
+    setUserIdCopied(true);
+    if (copyResetTimerRef.current !== null) {
+      clearTimeout(copyResetTimerRef.current);
+    }
+    copyResetTimerRef.current = setTimeout(() => {
+      if (isMountedRef.current) {
+        setUserIdCopied(false);
+      }
+      copyResetTimerRef.current = null;
+    }, USER_ID_COPIED_DURATION_MS);
+  }, [copyTextToClipboard, userId]);
+
+  const showUserIdRow = userId !== undefined && userId !== null;
+  const formattedUserId = showUserIdRow ? String(userId) : '';
+
+  return (
+    <view className="account-section">
+      <text className="account-section-label">{t('pages.profile.sectionSystem')}</text>
+      <view className="card-surface account-group-card">
+        <view
+          className="account-list-row"
+          accessibility-element={true}
+          accessibility-label={t('pages.profile.systemAbout')}
+          accessibility-traits="button"
+          bindtap={openAbout}
+        >
+          <view className="account-row-icon">
+            <NavIcon name="info" size={16} color={primaryIconColor} />
+          </view>
+          <view className="account-row-content">
+            <text className="account-row-title account-row-title--single" text-maxline="1">
+              {t('pages.profile.systemAbout')}
+            </text>
+            <text className="account-row-subtitle account-row-subtitle--single" text-maxline="1">
+              {t('pages.profile.systemAboutDesc')}
+            </text>
+          </view>
+          <NavIcon name="chevron-right" size={16} color={mutedIconColor} />
+        </view>
+
+        {showUserIdRow && (
+          <view className="account-userid-wrap">
+            <view className="account-row-divider account-row-divider--inset" />
+            <view
+              className="account-list-row account-userid-row"
+              accessibility-element={true}
+              accessibility-label={`${t('pages.profile.userId')}: ${formattedUserId}`}
+              accessibility-traits="button"
+              bindtap={() => {
+                void handleCopyUserId();
+              }}
+            >
+              <text className="account-userid-label" text-maxline="1">
+                {t('pages.profile.userId')}
+              </text>
+              <view className="account-userid-trailing">
+                <text
+                  className={
+                    userIdCopied
+                      ? 'account-userid-value account-userid-value--copied'
+                      : 'account-userid-value'
+                  }
+                  text-maxline="1"
+                >
+                  {userIdCopied ? t('pages.profile.userIdCopied') : formattedUserId}
+                </text>
+                <NavIcon
+                  name={userIdCopied ? 'check' : 'copy'}
+                  size={15}
+                  color={userIdCopied ? 'var(--success-ink)' : mutedIconColor}
+                />
+              </view>
+            </view>
+          </view>
+        )}
+      </view>
     </view>
   );
 }
 
 export function LoginScreen() {
-  const { t, auth, navigateAuth, navigateReplace, openAbout, openExternalUrl } = useApp();
+  const { t, auth, navigateAuth, navigateReplace, openExternalUrl } = useApp();
 
   const primaryIconColor = 'var(--color-01)';
   const mutedIconColor = 'var(--ink-muted)';
@@ -654,18 +1274,7 @@ export function LoginScreen() {
 
         <PreferencesCard />
 
-        <view className="card-surface auth-card profile-about-card" bindtap={openAbout}>
-          <view className="profile-about-row">
-            <view className="profile-about-icon">
-              <NavIcon name="info" size={18} color={primaryIconColor} />
-            </view>
-            <view className="profile-about-meta">
-              <text className="profile-about-title">{t('pages.profile.systemAbout')}</text>
-              <text className="profile-about-desc">{t('pages.profile.systemAboutDesc')}</text>
-            </view>
-            <NavIcon name="chevron-right" size={18} color={mutedIconColor} />
-          </view>
-        </view>
+        <SystemSectionCard />
       </view>
     </scroll-view>
   );
@@ -1137,7 +1746,6 @@ export function ProfileScreen() {
     auth,
     navigateAuth,
     navigateReplace,
-    openAbout,
     openExternalUrl,
     openPost,
     openEditPost,
@@ -1155,6 +1763,8 @@ export function ProfileScreen() {
   const [myPostsLoading, setMyPostsLoading] = useState(false);
   const [myPostsError, setMyPostsError] = useState(false);
   const [myPostsReloadTick, setMyPostsReloadTick] = useState(0);
+  const [myPostsExpanded, setMyPostsExpanded] = useState(false);
+  const [showAllPosts, setShowAllPosts] = useState(false);
   const autoFetchedTokenRef = useRef<string | null>(null);
 
   const rawAvatarUrl =
@@ -1201,6 +1811,8 @@ export function ProfileScreen() {
       setMyPosts([]);
       setMyPostsLoading(false);
       setMyPostsError(false);
+      setMyPostsExpanded(false);
+      setShowAllPosts(false);
       return;
     }
     let cancelled = false;
@@ -1267,10 +1879,13 @@ export function ProfileScreen() {
   const usernameHandle = cleanUsername ? `@${cleanUsername}` : '';
   const emailValue = auth.user?.email?.trim() || '-';
   const userIdValue = auth.user?.id || auth.userId || '-';
+  const visiblePosts = showAllPosts ? myPosts : myPosts.slice(0, INITIAL_VISIBLE_POSTS);
+  const myPostsCountLabel =
+    myPostsLoading && myPosts.length === 0 ? '...' : String(myPosts.length);
 
   return (
     <scroll-view className="screen-scroll" scroll-orientation="vertical">
-      <view className="screen-container auth-screen auth-screen--centered">
+      <view className="screen-container auth-screen auth-screen--centered account-screen">
         {!auth.isLoggedIn ? (
           <view className="card-surface auth-card">
             <view className="auth-brand-header">
@@ -1289,27 +1904,36 @@ export function ProfileScreen() {
             </view>
           </view>
         ) : (
-          <view className="card-surface auth-card">
+          <view className="card-surface account-hero-card">
             <view className="profile-hero">
-              <view className="auth-avatar-preview-ring">
+              <view className="auth-avatar-preview-ring account-hero-avatar">
                 {profileAvatarUrl && !avatarLoadError ? (
                   <image
-                    className="auth-avatar-preview-img"
+                    className="auth-avatar-preview-img account-hero-avatar-img"
                     src={profileAvatarUrl}
                     mode="aspectFill"
                     binderror={() => setAvatarLoadError(true)}
                   />
                 ) : (
-                  <view className="auth-avatar-fallback">
-                    <text className="auth-avatar-fallback-text">{getInitials(displayName)}</text>
+                  <view className="auth-avatar-fallback account-hero-avatar-fallback">
+                    <text className="auth-avatar-fallback-text account-hero-avatar-fallback-text">
+                      {getInitials(displayName)}
+                    </text>
                   </view>
                 )}
               </view>
 
               <view className="profile-hero-info">
-                <text className="profile-name" text-maxline="1">
-                  {displayName}
-                </text>
+                <view className="profile-name-row">
+                  <text className="profile-name" text-maxline="1">
+                    {displayName}
+                  </text>
+                  <view
+                    className="profile-session-dot"
+                    accessibility-element={true}
+                    accessibility-label={t('pages.profile.sessionActiveShort')}
+                  />
+                </view>
                 {!!usernameHandle && (
                   <text className="profile-handle" text-maxline="1">
                     {usernameHandle}
@@ -1326,8 +1950,9 @@ export function ProfileScreen() {
                     ? 'profile-refresh-btn profile-refresh-btn--loading'
                     : 'profile-refresh-btn'
                 }
-                accessibility-element
+                accessibility-element={true}
                 accessibility-label={t('pages.posts.refresh')}
+                accessibility-traits="button"
                 bindtap={() => {
                   void handleRefreshProfile();
                 }}
@@ -1336,192 +1961,266 @@ export function ProfileScreen() {
               </view>
             </view>
 
-            {/* Full-width session status row placed below profile-hero so it never warps */}
-            <view className="profile-session-row">
-              <view className="profile-session-badge">
-                <view className="profile-session-dot" />
-                <text className="profile-session-text" text-maxline="1">
-                  {t('pages.profile.sessionActiveShort')}
-                </text>
-              </view>
-            </view>
-
             {!!loadError && (
               <view className="status-banner status-banner--error">
                 <text className="status-banner-text status-banner-text--error">{loadError}</text>
               </view>
             )}
-
-            <view className="profile-id-row">
-              <text className="profile-id-label">{t('pages.profile.userId')}</text>
-              <text className="profile-id-value" text-maxline="1">
-                {userIdValue}
-              </text>
-            </view>
           </view>
         )}
 
         {auth.isLoggedIn && (
-          <view className="card-surface auth-card profile-posts-card">
-            <view className="profile-posts-header">
-              <text className="auth-pref-label">{t('pages.profile.myPostsTitle')}</text>
-              {myPosts.length > 0 && (
-                <view className="profile-posts-count-pill">
-                  <text className="profile-posts-count-text">{String(myPosts.length)}</text>
+          <view className="account-section">
+            <text className="account-section-label">{t('pages.profile.sectionContent')}</text>
+            <view className="card-surface account-group-card profile-posts-card">
+              <view
+                className="account-list-row account-disclosure-row"
+                accessibility-element={true}
+                accessibility-label={`${t('pages.profile.myPostsTitle')} (${t('pages.profile.postsCount', { count: myPosts.length })})`}
+                accessibility-traits={myPostsExpanded ? 'selected' : 'button'}
+                bindtap={() => setMyPostsExpanded((prev) => !prev)}
+              >
+                <view className="account-row-icon account-row-icon--accent">
+                  <NavIcon name="write" size={16} color="var(--accent-ink)" />
+                </view>
+                <view className="account-row-content">
+                  <text className="account-row-title account-row-title--single" text-maxline="1">
+                    {t('pages.profile.myPostsTitle')}
+                  </text>
+                </view>
+                <view className="account-row-trailing">
+                  <view className="profile-posts-count-pill">
+                    <text className="profile-posts-count-text" text-maxline="1">
+                      {myPostsCountLabel}
+                    </text>
+                  </view>
+                  <NavIcon
+                    name={myPostsExpanded ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                    color={mutedIconColor}
+                  />
+                </view>
+              </view>
+
+              {myPostsExpanded && (
+                <view className="account-posts-body">
+                  <view className="account-row-divider account-row-divider--full" />
+
+                  {myPostsLoading && myPosts.length === 0 ? (
+                    <view className="account-posts-state">
+                      <text className="muted-text">{t('common.loading')}</text>
+                    </view>
+                  ) : myPostsError && myPosts.length === 0 ? (
+                    <view className="account-posts-state profile-posts-error-row">
+                      <text className="profile-posts-error-text">
+                        {t('pages.profile.myPostsLoadError')}
+                      </text>
+                      <view
+                        className="profile-post-edit-btn"
+                        accessibility-element={true}
+                        accessibility-label={t('common.retry')}
+                        accessibility-traits="button"
+                        bindtap={() => setMyPostsReloadTick((prev) => prev + 1)}
+                      >
+                        <text className="profile-post-edit-text">{t('common.retry')}</text>
+                      </view>
+                    </view>
+                  ) : myPosts.length === 0 ? (
+                    <view className="account-posts-state">
+                      <text className="muted-text">{t('pages.profile.myPostsEmpty')}</text>
+                    </view>
+                  ) : (
+                    <view className="profile-posts-list">
+                      {visiblePosts.map((item, idx) => {
+                        const postDate = formatPostDate(item.createdAt, locale, true);
+                        const postRef = item.slug || item.id || item._id;
+                        return (
+                          <view
+                            key={item.id || item._id || item.slug}
+                            className="account-post-item"
+                          >
+                            {idx > 0 && (
+                              <view className="account-row-divider account-row-divider--full" />
+                            )}
+                            <view
+                              className="account-post-row profile-post-row"
+                              bindtap={() => openPost(postRef, item)}
+                            >
+                              <view className="profile-post-meta">
+                                <text className="profile-post-title" text-maxline="2">
+                                  {item.title}
+                                </text>
+                                {!!postDate && (
+                                  <text className="profile-post-date" text-maxline="1">
+                                    {postDate}
+                                  </text>
+                                )}
+                              </view>
+                              <view
+                                className="profile-post-edit-btn"
+                                accessibility-element={true}
+                                accessibility-label={`${t('pages.detail.editPost')} ${item.title}`}
+                                accessibility-traits="button"
+                                catchtap={() => openEditPost(item)}
+                              >
+                                <NavIcon name="edit" size={13} color={primaryIconColor} />
+                                <text className="profile-post-edit-text">
+                                  {t('pages.profile.myPostsEditBtn')}
+                                </text>
+                              </view>
+                            </view>
+                          </view>
+                        );
+                      })}
+
+                      {myPosts.length > INITIAL_VISIBLE_POSTS && (
+                        <view className="account-post-item">
+                          <view className="account-row-divider account-row-divider--full" />
+                          <view
+                            className="account-list-row account-posts-more-row"
+                            accessibility-element={true}
+                            accessibility-label={
+                              showAllPosts
+                                ? t('pages.profile.showLessPosts')
+                                : t('pages.profile.showAllPosts', { count: myPosts.length })
+                            }
+                            accessibility-traits="button"
+                            bindtap={() => setShowAllPosts((prev) => !prev)}
+                          >
+                            <text className="account-posts-more-text" text-maxline="1">
+                              {showAllPosts
+                                ? t('pages.profile.showLessPosts')
+                                : t('pages.profile.showAllPosts', { count: myPosts.length })}
+                            </text>
+                            <NavIcon
+                              name={showAllPosts ? 'chevron-up' : 'chevron-down'}
+                              size={14}
+                              color="var(--accent-ink)"
+                            />
+                          </view>
+                        </view>
+                      )}
+                    </view>
+                  )}
                 </view>
               )}
             </view>
-
-            {myPostsLoading && myPosts.length === 0 ? (
-              <text className="muted-text">{t('common.loading')}</text>
-            ) : myPostsError && myPosts.length === 0 ? (
-              <view className="profile-posts-error-row">
-                <text className="profile-posts-error-text">
-                  {t('pages.profile.myPostsLoadError')}
-                </text>
-                <view
-                  className="profile-post-edit-btn"
-                  bindtap={() => setMyPostsReloadTick((prev) => prev + 1)}
-                >
-                  <text className="profile-post-edit-text">{t('common.retry')}</text>
-                </view>
-              </view>
-            ) : myPosts.length === 0 ? (
-              <text className="muted-text">{t('pages.profile.myPostsEmpty')}</text>
-            ) : (
-              <view className="profile-posts-list">
-                {myPosts.map((item) => {
-                  const postDate = formatPostDate(item.createdAt, locale, true);
-                  const postRef = item.slug || item.id || item._id;
-                  return (
-                    <view
-                      key={item.id || item._id || item.slug}
-                      className="profile-post-row"
-                      bindtap={() => openPost(postRef, item)}
-                    >
-                      <view className="profile-post-meta">
-                        <text className="profile-post-title" text-maxline="2">
-                          {item.title}
-                        </text>
-                        {!!postDate && (
-                          <text className="profile-post-date" text-maxline="1">
-                            {postDate}
-                          </text>
-                        )}
-                      </view>
-                      <view
-                        className="profile-post-edit-btn"
-                        accessibility-element
-                        accessibility-label={`${t('pages.detail.editPost')} ${item.title}`}
-                        catchtap={() => openEditPost(item)}
-                      >
-                        <NavIcon name="edit" size={14} color={primaryIconColor} />
-                        <text className="profile-post-edit-text">
-                          {t('pages.profile.myPostsEditBtn')}
-                        </text>
-                      </view>
-                    </view>
-                  );
-                })}
-              </view>
-            )}
           </view>
         )}
 
         <PreferencesCard />
 
-        {/* Code & Cafe Web Ecosystem quick links when signed in */}
-        {auth.isLoggedIn && (
-          <view className="card-surface auth-card profile-ecosystem-card">
-            <text className="auth-pref-label">{t('pages.profile.webEcosystemTitle')}</text>
+        {auth.isLoggedIn && <ChatBubbleSettingsCard />}
 
-            <view className="profile-ecosystem-list">
+        {auth.isLoggedIn && (
+          <view className="account-section">
+            <text className="account-section-label">{t('pages.profile.webEcosystemTitle')}</text>
+            <view className="card-surface account-group-card profile-ecosystem-card">
               {hasPublicCv && (
-                <view
-                  className="profile-ecosystem-row"
-                  bindtap={() =>
-                    openExternalUrl(`${WEB_SITE_BASE_URL}/${encodeURIComponent(cleanUsername)}`)
-                  }
-                >
-                  <view className="profile-ecosystem-icon">
-                    <NavIcon name="account" size={18} color={primaryIconColor} />
+                <view className="account-ecosystem-item">
+                  <view
+                    className="account-list-row"
+                    accessibility-element={true}
+                    accessibility-label={t('pages.profile.openMyCv')}
+                    accessibility-traits="button"
+                    bindtap={() =>
+                      openExternalUrl(`${WEB_SITE_BASE_URL}/${encodeURIComponent(cleanUsername)}`)
+                    }
+                  >
+                    <view className="account-row-icon">
+                      <NavIcon name="account" size={16} color={primaryIconColor} />
+                    </view>
+                    <view className="account-row-content">
+                      <text className="account-row-title account-row-title--single" text-maxline="1">
+                        {t('pages.profile.openMyCv')}
+                      </text>
+                      <text
+                        className="account-row-subtitle account-row-subtitle--single"
+                        text-maxline="1"
+                      >
+                        {`codeandcafe.com/${cleanUsername}`}
+                      </text>
+                    </view>
+                    <NavIcon name="external-link" size={15} color={mutedIconColor} />
                   </view>
-                  <view className="profile-about-meta">
-                    <text className="profile-about-title" text-maxline="1">
-                      {t('pages.profile.openMyCv')}
-                    </text>
-                    <text className="profile-about-desc" text-maxline="1">
-                      {`codeandcafe.com/${cleanUsername}`}
-                    </text>
-                  </view>
-                  <NavIcon name="external-link" size={16} color={mutedIconColor} />
+                  <view className="account-row-divider" />
                 </view>
               )}
 
               <view
-                className="profile-ecosystem-row"
+                className="account-list-row"
+                accessibility-element={true}
+                accessibility-label={t('pages.profile.openCvStudio')}
+                accessibility-traits="button"
                 bindtap={() => openExternalUrl(`${WEB_SITE_BASE_URL}/cv-studio`)}
               >
-                <view className="profile-ecosystem-icon">
-                  <NavIcon name="edit" size={18} color={primaryIconColor} />
+                <view className="account-row-icon">
+                  <NavIcon name="edit" size={16} color={primaryIconColor} />
                 </view>
-                <view className="profile-about-meta">
-                  <text className="profile-about-title" text-maxline="1">
+                <view className="account-row-content">
+                  <text className="account-row-title account-row-title--single" text-maxline="1">
                     {t('pages.profile.openCvStudio')}
                   </text>
-                  <text className="profile-about-desc" text-maxline="1">
+                  <text
+                    className="account-row-subtitle account-row-subtitle--single"
+                    text-maxline="1"
+                  >
                     codeandcafe.com/cv-studio
                   </text>
                 </view>
-                <NavIcon name="external-link" size={16} color={mutedIconColor} />
+                <NavIcon name="external-link" size={15} color={mutedIconColor} />
               </view>
 
+              <view className="account-row-divider" />
+
               <view
-                className="profile-ecosystem-row"
+                className="account-list-row"
+                accessibility-element={true}
+                accessibility-label={t('pages.profile.openInterviews')}
+                accessibility-traits="button"
                 bindtap={() => openExternalUrl(`${WEB_SITE_BASE_URL}/interviews`)}
               >
-                <view className="profile-ecosystem-icon">
-                  <NavIcon name="globe" size={18} color={primaryIconColor} />
+                <view className="account-row-icon">
+                  <NavIcon name="globe" size={16} color={primaryIconColor} />
                 </view>
-                <view className="profile-about-meta">
-                  <text className="profile-about-title" text-maxline="1">
+                <view className="account-row-content">
+                  <text className="account-row-title account-row-title--single" text-maxline="1">
                     {t('pages.profile.openInterviews')}
                   </text>
-                  <text className="profile-about-desc" text-maxline="1">
+                  <text
+                    className="account-row-subtitle account-row-subtitle--single"
+                    text-maxline="1"
+                  >
                     codeandcafe.com/interviews
                   </text>
                 </view>
-                <NavIcon name="external-link" size={16} color={mutedIconColor} />
+                <NavIcon name="external-link" size={15} color={mutedIconColor} />
               </view>
             </view>
           </view>
         )}
 
-        <view className="card-surface auth-card profile-about-card" bindtap={openAbout}>
-          <view className="profile-about-row">
-            <view className="profile-about-icon">
-              <NavIcon name="info" size={18} color={primaryIconColor} />
-            </view>
-            <view className="profile-about-meta">
-              <text className="profile-about-title">{t('pages.profile.systemAbout')}</text>
-              <text className="profile-about-desc">{t('pages.profile.systemAboutDesc')}</text>
-            </view>
-            <NavIcon name="chevron-right" size={18} color={mutedIconColor} />
-          </view>
-        </view>
+        <SystemSectionCard userId={auth.isLoggedIn ? String(userIdValue) : undefined} />
 
         {auth.isLoggedIn && (
-          <view className="auth-logout-wrap">
-            <view
-              className={loggingOut ? 'btn-danger btn-primary--disabled' : 'btn-danger'}
-              bindtap={() => {
-                void handleLogout();
-              }}
-            >
-              <text className="btn-danger-text">
-                {loggingOut ? t('pages.profile.loggingOut') : t('pages.profile.logout')}
-              </text>
-            </view>
+          <view
+            className={
+              loggingOut
+                ? 'card-surface account-logout-card account-logout-card--disabled'
+                : 'card-surface account-logout-card'
+            }
+            accessibility-element={true}
+            accessibility-label={
+              loggingOut ? t('pages.profile.loggingOut') : t('pages.profile.logout')
+            }
+            accessibility-traits="button"
+            bindtap={() => {
+              void handleLogout();
+            }}
+          >
+            <text className="account-logout-text" text-maxline="1">
+              {loggingOut ? t('pages.profile.loggingOut') : t('pages.profile.logout')}
+            </text>
           </view>
         )}
       </view>

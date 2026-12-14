@@ -1,0 +1,814 @@
+package com.codeandcafe.blog
+
+import android.annotation.SuppressLint
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.GeolocationPermissions
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsAnimationCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewAssetLoader
+import com.codeandcafe.blog.bridge.AndroidBridge
+import kotlin.math.ceil
+import org.json.JSONObject
+
+/**
+ * Shared WebView hosting helper used by both [MainActivity] and [BubbleChatActivity].
+ * Encapsulates hardened WebView configuration, offline asset loading, Liquid Glass canvas
+ * theming, [AndroidBridge] binding, external intents/clipboard/share, error overlay, and
+ * JS event dispatch.
+ *
+ * NOTE: Deliberately never pauses process-wide WebView timers because doing so from a
+ * bubble window would freeze SSE streams inside [MainActivity].
+ */
+class MobileWebViewHost(
+    private val activity: AppCompatActivity,
+    private val vault: SecurePrefsVault,
+    private val bubbleManager: ChatBubbleManager,
+    private val isBubble: Boolean,
+    private val getSafeAreaTop: () -> Int = { 0 },
+    private val getSafeAreaBottom: () -> Int = { 0 },
+    private val getInitialConversationId: () -> String?,
+    private val getIsForeground: () -> Boolean,
+    private val onCanGoBackChanged: (Boolean) -> Unit,
+    private val onOpenRauthySso: (String) -> Unit,
+    private val onRequestNotificationPermission: () -> Boolean,
+    private val onCloseBubble: () -> Boolean,
+    private val onPageFinishedExtra: (() -> Unit)? = null,
+) {
+
+    lateinit var rootContainer: FrameLayout
+        private set
+    private lateinit var webViewContainer: FrameLayout
+    private lateinit var errorOverlay: LinearLayout
+    private lateinit var errorMessageView: TextView
+
+    var webView: WebView? = null
+        private set
+
+    @Volatile
+    private var bubbleImeBottomDp: Int = 0
+
+    @Volatile
+    private var bubbleImeVisible: Boolean = false
+
+    @Volatile
+    private var pageFinished: Boolean = false
+
+    @Volatile
+    private var pendingConversationId: String? = null
+
+    @Volatile
+    private var pendingCloseChatThread: Boolean = false
+
+    @Volatile
+    private var pendingBubbleStatusJson: String? = null
+
+    fun installRootViews(): FrameLayout {
+        rootContainer = FrameLayout(activity).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
+        }
+
+        webViewContainer = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+        }
+
+        errorOverlay = buildErrorOverlay()
+
+        rootContainer.addView(webViewContainer)
+        rootContainer.addView(errorOverlay)
+
+        activity.setContentView(rootContainer)
+        applyTheme(resolveEffectiveTheme(vault.getThemePreference()), vault.getThemePreset())
+        return rootContainer
+    }
+
+    /**
+     * Installs system-window insets and IME animation forwarding for embedded
+     * Android 11+ native [BubbleChatActivity] windows.
+     */
+    fun installBubbleInsets() {
+        WindowCompat.setDecorFitsSystemWindows(activity.window, true)
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
+            val insets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or
+                    WindowInsetsCompat.Type.ime(),
+            )
+            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
+
+            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val imeVisible =
+                windowInsets.isVisible(WindowInsetsCompat.Type.ime()) || imeInsets.bottom > 0
+            val imeBottomDp = computeImeBottomDp(imeInsets.bottom, imeVisible)
+            val imeChanged = imeBottomDp != bubbleImeBottomDp || imeVisible != bubbleImeVisible
+            bubbleImeBottomDp = imeBottomDp
+            bubbleImeVisible = imeVisible
+            if (imeChanged) {
+                dispatchBubbleImeInsets(imeBottomDp, imeVisible)
+                view.post {
+                    dispatchBubbleImeInsets(bubbleImeBottomDp, bubbleImeVisible)
+                }
+            }
+            WindowInsetsCompat.CONSUMED
+        }
+
+        ViewCompat.setWindowInsetsAnimationCallback(
+            rootContainer,
+            object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+                override fun onProgress(
+                    insets: WindowInsetsCompat,
+                    runningAnimations: MutableList<WindowInsetsAnimationCompat>,
+                ): WindowInsetsCompat {
+                    return insets
+                }
+
+                override fun onEnd(animation: WindowInsetsAnimationCompat) {
+                    super.onEnd(animation)
+                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
+                        val rootInsets = ViewCompat.getRootWindowInsets(rootContainer) ?: return
+                        val imeInsets = rootInsets.getInsets(WindowInsetsCompat.Type.ime())
+                        val imeVisible =
+                            rootInsets.isVisible(WindowInsetsCompat.Type.ime()) || imeInsets.bottom > 0
+                        val imeBottomDp = computeImeBottomDp(imeInsets.bottom, imeVisible)
+                        bubbleImeBottomDp = imeBottomDp
+                        bubbleImeVisible = imeVisible
+                        dispatchBubbleImeInsets(imeBottomDp, imeVisible)
+                    }
+                }
+            },
+        )
+        ViewCompat.requestApplyInsets(rootContainer)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun mountWebView() {
+        hideErrorOverlay()
+        destroyWebView()
+
+        val created = try {
+            WebView(activity)
+        } catch (_: Throwable) {
+            showErrorOverlay(activity.getString(R.string.error_webview_unavailable))
+            return
+        }
+
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+
+        created.layoutParams = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+        )
+        created.overScrollMode = View.OVER_SCROLL_NEVER
+        created.setBackgroundColor(
+            resolvePresetCanvasColor(
+                resolveEffectiveTheme(vault.getThemePreference()) == "light",
+                vault.getThemePreset(),
+            ),
+        )
+
+        created.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+            mediaPlaybackRequiresUserGesture = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(false)
+            textZoom = computeTextZoom()
+        }
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .setDomain(APP_DOMAIN)
+            .addPathHandler(MOBILE_PATH_PREFIX, MimeAwareAssetsPathHandler(activity, "mobile"))
+            .build()
+
+        val bridge = AndroidBridge(
+            vault = vault,
+            apiBaseUrl = BuildConfig.API_BASE_URL,
+            getSystemTheme = { getSystemTheme() },
+            getSafeAreaTop = getSafeAreaTop,
+            getSafeAreaBottom = getSafeAreaBottom,
+            isBubble = isBubble,
+            getInitialConversationId = getInitialConversationId,
+            readBubbleStatus = { bubbleManager.getBubbleStatus() },
+            onCanGoBackChanged = { canGoBack ->
+                activity.runOnUiThread {
+                    onCanGoBackChanged(canGoBack)
+                }
+            },
+            onThemeChanged = { nextTheme ->
+                activity.runOnUiThread {
+                    applyTheme(nextTheme, vault.getThemePreset())
+                }
+            },
+            onThemePreferenceChanged = { pref ->
+                activity.runOnUiThread {
+                    applyTheme(resolveEffectiveTheme(pref), vault.getThemePreset())
+                }
+            },
+            onThemePresetChanged = { preset ->
+                activity.runOnUiThread {
+                    applyTheme(resolveEffectiveTheme(vault.getThemePreference()), preset)
+                }
+            },
+            onOpenRauthySso = { url ->
+                activity.runOnUiThread {
+                    onOpenRauthySso(url)
+                }
+            },
+            onOpenExternalUrl = { url ->
+                openTrustedExternalUrl(url)
+            },
+            onShareText = { title, text, url ->
+                shareTextWithChooser(title, text, url)
+            },
+            onCopyToClipboard = { text ->
+                copyTextToClipboard(text)
+            },
+            onRequestNotificationPermission = onRequestNotificationPermission,
+            onOpenBubbleSettings = {
+                if (activity.isFinishing || activity.isDestroyed) {
+                    false
+                } else {
+                    activity.runOnUiThread {
+                        bubbleManager.openBubbleSettings(activity)
+                    }
+                    true
+                }
+            },
+            onSetSystemBubbleEnabled = { enabled ->
+                handleSetSystemBubbleEnabled(enabled)
+            },
+            onShowChatBubble = { payloadJson ->
+                // Post official Android Native Bubble while keeping MainActivity foreground
+                // so setAutoExpandBubble(true) expands immediately.
+                bubbleManager.showBubbleFromJson(payloadJson, getIsForeground())
+            },
+            onDismissChatBubble = { conversationId ->
+                val cleanId = conversationId.trim()
+                if (cleanId == ChatBubbleManager.DISMISS_ALL_TARGET) {
+                    bubbleManager.dismissAllBubbles()
+                    BubbleChatActivity.finishAllActive()
+                    true
+                } else if (cleanId.isNotEmpty()) {
+                    BubbleChatActivity.finishForConversation(cleanId)
+                    bubbleManager.dismissBubble(cleanId)
+                } else {
+                    false
+                }
+            },
+            onOpenConversationInMainApp = { conversationId ->
+                if (conversationId.isBlank() || activity.isFinishing || activity.isDestroyed) {
+                    false
+                } else {
+                    activity.runOnUiThread {
+                        bubbleManager.dismissAllBubbles()
+                        BubbleChatActivity.finishAllActive()
+                        bubbleManager.openConversationInMainApp(activity, conversationId)
+                        if (isBubble && !activity.isFinishing && !activity.isDestroyed) {
+                            activity.finish()
+                        }
+                    }
+                    true
+                }
+            },
+            onCloseBubble = onCloseBubble,
+            onAuthSessionChanged = { hasSession ->
+                handleAuthSessionChanged(hasSession)
+            },
+        )
+        created.addJavascriptInterface(bridge, BRIDGE_NAME)
+
+        created.webChromeClient = object : WebChromeClient() {
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?,
+            ) {
+                callback?.invoke(origin, false, false)
+            }
+        }
+
+        created.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest,
+            ): WebResourceResponse? {
+                return assetLoader.shouldInterceptRequest(request.url)
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest,
+            ): Boolean {
+                val uri = request.url ?: return true
+                if (isAppMobileUri(uri)) {
+                    return false
+                }
+                if (uri.scheme.equals("https", ignoreCase = true)) {
+                    openExternalBrowser(uri)
+                }
+                return true
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                pageFinished = true
+                if (isBubble && (bubbleImeVisible || bubbleImeBottomDp > 0)) {
+                    dispatchBubbleImeInsets(bubbleImeBottomDp, bubbleImeVisible)
+                }
+                onPageFinishedExtra?.invoke()
+                pendingConversationId?.let { convId ->
+                    pendingConversationId = null
+                    pendingCloseChatThread = false
+                    evaluateOpenConversation(convId)
+                }
+                if (pendingCloseChatThread) {
+                    pendingCloseChatThread = false
+                    evaluateCloseChatThread()
+                }
+                pendingBubbleStatusJson?.let { statusJson ->
+                    pendingBubbleStatusJson = null
+                    evaluateBubbleStatusChanged(statusJson)
+                }
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError,
+            ) {
+                if (request.isForMainFrame) {
+                    showErrorOverlay(activity.getString(R.string.error_page_failed))
+                }
+            }
+
+            override fun onReceivedHttpError(
+                view: WebView,
+                request: WebResourceRequest,
+                errorResponse: WebResourceResponse,
+            ) {
+                if (request.isForMainFrame && errorResponse.statusCode >= 400) {
+                    showErrorOverlay(activity.getString(R.string.error_page_failed))
+                }
+            }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: RenderProcessGoneDetail,
+            ): Boolean {
+                destroyWebView()
+                showErrorOverlay(activity.getString(R.string.error_page_failed))
+                return true
+            }
+        }
+
+        pageFinished = false
+        webView = created
+        webViewContainer.addView(created)
+        ViewCompat.requestApplyInsets(rootContainer)
+        created.loadUrl(ENTRY_URL)
+    }
+
+    fun destroyWebView() {
+        val current = webView ?: return
+        webView = null
+        pageFinished = false
+        webViewContainer.removeView(current)
+        try {
+            current.stopLoading()
+            current.removeJavascriptInterface(BRIDGE_NAME)
+            current.loadUrl("about:blank")
+            current.destroy()
+        } catch (_: Throwable) {
+            // Ignore cleanup failures.
+        }
+    }
+
+    fun onConfigurationChanged(newConfig: Configuration) {
+        val systemTheme = getSystemTheme(newConfig)
+        val effectiveTheme = resolveEffectiveTheme(vault.getThemePreference(), newConfig)
+        applyTheme(effectiveTheme, vault.getThemePreset())
+
+        val textZoom = computeTextZoom(newConfig)
+        webView?.settings?.textZoom = textZoom
+
+        val quotedTheme = JSONObject.quote(systemTheme)
+        webView?.evaluateJavascript(
+            "window.__cncSystemThemeChanged && window.__cncSystemThemeChanged($quotedTheme)",
+            null,
+        )
+    }
+
+    fun onResume() {
+        webView?.onResume()
+    }
+
+    fun onPause() {
+        // Deliberately never pause process-wide WebView timers so SSE stays live.
+        webView?.onPause()
+    }
+
+    fun onDestroy() {
+        destroyWebView()
+    }
+
+    fun dispatchAndroidBack(): Boolean {
+        val current = webView ?: return false
+        current.evaluateJavascript("window.__cncAndroidBack && window.__cncAndroidBack()", null)
+        return true
+    }
+
+    fun dispatchSsoSession(token: String, userId: String) {
+        val quotedToken = JSONObject.quote(token)
+        val quotedUserId = JSONObject.quote(userId)
+        activity.runOnUiThread {
+            webView?.evaluateJavascript(
+                "window.__cncSsoSession && window.__cncSsoSession($quotedToken, $quotedUserId)",
+                null,
+            )
+        }
+    }
+
+    fun dispatchOpenConversation(conversationId: String) {
+        val cleanId = conversationId.trim()
+        if (cleanId.isEmpty()) return
+        activity.runOnUiThread {
+            pendingCloseChatThread = false
+            if (!pageFinished || webView == null) {
+                pendingConversationId = cleanId
+            } else {
+                evaluateOpenConversation(cleanId)
+            }
+        }
+    }
+
+    fun dispatchCloseChatThread(conversationId: String? = null) {
+        if (isBubble) return
+        activity.runOnUiThread {
+            val cleanId = conversationId?.trim()
+            if (!cleanId.isNullOrEmpty() && pendingConversationId == cleanId) {
+                pendingConversationId = null
+            }
+            if (!pageFinished || webView == null) {
+                pendingCloseChatThread = true
+            } else {
+                evaluateCloseChatThread()
+            }
+        }
+    }
+
+    fun dispatchBubbleStatusChanged(statusJson: String) {
+        if (statusJson.isBlank()) return
+        activity.runOnUiThread {
+            if (!pageFinished || webView == null) {
+                pendingBubbleStatusJson = statusJson
+            } else {
+                evaluateBubbleStatusChanged(statusJson)
+            }
+        }
+    }
+
+    fun computeTextZoom(config: Configuration = activity.resources.configuration): Int {
+        return (config.fontScale * 100).toInt().coerceIn(85, 200)
+    }
+
+    fun computeImeBottomDp(imeBottomPx: Int, imeVisible: Boolean): Int {
+        if (!imeVisible || imeBottomPx <= 0) {
+            return 0
+        }
+        val density = activity.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+        return ceil(imeBottomPx / density).toInt().coerceAtLeast(0)
+    }
+
+    private fun dispatchBubbleImeInsets(imeBottomDp: Int, imeVisible: Boolean) {
+        val safeImeBottom = imeBottomDp.coerceAtLeast(0)
+        val jsVisible = if (imeVisible) "true" else "false"
+        webView?.evaluateJavascript(
+            "window.__cncImeInsets && window.__cncImeInsets($safeImeBottom, $jsVisible)",
+            null,
+        )
+    }
+
+    private fun evaluateOpenConversation(conversationId: String) {
+        val quotedId = JSONObject.quote(conversationId)
+        webView?.evaluateJavascript(
+            "window.__cncOpenConversation && window.__cncOpenConversation($quotedId)",
+            null,
+        )
+    }
+
+    private fun evaluateCloseChatThread() {
+        webView?.evaluateJavascript(
+            "window.__cncCloseChatThread && window.__cncCloseChatThread()",
+            null,
+        )
+    }
+
+    private fun evaluateBubbleStatusChanged(statusJson: String) {
+        val quotedJson = JSONObject.quote(statusJson)
+        webView?.evaluateJavascript(
+            "window.__cncBubbleStatusChanged && window.__cncBubbleStatusChanged($quotedJson)",
+            null,
+        )
+    }
+
+    private fun getSystemTheme(config: Configuration = activity.resources.configuration): String {
+        val nightModeFlags = config.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return if (nightModeFlags == Configuration.UI_MODE_NIGHT_YES) "dark" else "light"
+    }
+
+    private fun resolveEffectiveTheme(
+        preference: String,
+        config: Configuration = activity.resources.configuration,
+    ): String {
+        return when (SecurePrefsVault.normalizeThemePreference(preference)) {
+            "light" -> "light"
+            "dark" -> "dark"
+            else -> getSystemTheme(config)
+        }
+    }
+
+    private fun resolvePresetCanvasColor(isLight: Boolean, preset: String): Int {
+        return when (SecurePrefsVault.normalizeThemePreset(preset)) {
+            "espresso-roast" -> if (isLight) Color.parseColor("#F6F1EA") else Color.parseColor("#110D0B")
+            "cyber-indigo" -> if (isLight) Color.parseColor("#F4F5FB") else Color.parseColor("#090D1F")
+            "matcha-zen" -> if (isLight) Color.parseColor("#F2F5F0") else Color.parseColor("#0B120E")
+            "nordic-aurora" -> if (isLight) Color.parseColor("#EEF3F8") else Color.parseColor("#0C131D")
+            "rose-noir" -> if (isLight) Color.parseColor("#FAF2F4") else Color.parseColor("#141019")
+            "catppuccin" -> if (isLight) Color.parseColor("#EFF1F5") else Color.parseColor("#181825")
+            "tokyo-night" -> if (isLight) Color.parseColor("#ECEEF5") else Color.parseColor("#1A1B26")
+            "dracula" -> if (isLight) Color.parseColor("#F5F0DC") else Color.parseColor("#21222C")
+            "gruvbox" -> if (isLight) Color.parseColor("#F5EDCC") else Color.parseColor("#1D2021")
+            "solarized" -> if (isLight) Color.parseColor("#FDF6E3") else Color.parseColor("#002B36")
+            "kanagawa" -> if (isLight) Color.parseColor("#F2ECBC") else Color.parseColor("#1F1F28")
+            "monokai-pro" -> if (isLight) Color.parseColor("#F5EFEC") else Color.parseColor("#2D2A2E")
+            "geist-mono" -> if (isLight) Color.parseColor("#FAFAFA") else Color.parseColor("#000000")
+            else -> if (isLight) COLOR_BG_LIGHT else COLOR_BG_DARK
+        }
+    }
+
+    private fun handleSetSystemBubbleEnabled(enabled: Boolean): Boolean {
+        vault.setSystemBubbleEnabled(enabled)
+        if (enabled) {
+            if (vault.hasAuthSession() && bubbleManager.isBubblesSupported()) {
+                ChatBubbleSseService.startServiceIfEligible(activity)
+            }
+        } else {
+            ChatBubbleSseService.stopAndClear(activity)
+        }
+        dispatchBubbleStatusWithServiceSync()
+        return true
+    }
+
+    private fun handleAuthSessionChanged(hasSession: Boolean) {
+        if (!hasSession) {
+            ChatBubbleSseService.stopAndClear(activity)
+            bubbleManager.dismissAllBubbles()
+        } else if (vault.isSystemBubbleEnabled() && bubbleManager.isBubblesSupported()) {
+            ChatBubbleSseService.startServiceIfEligible(activity)
+        }
+        dispatchBubbleStatusWithServiceSync()
+    }
+
+    private fun dispatchBubbleStatusWithServiceSync() {
+        dispatchBubbleStatusChanged(bubbleManager.getBubbleStatus().toJsonString())
+        activity.runOnUiThread {
+            if (::rootContainer.isInitialized) {
+                rootContainer.postDelayed(
+                    {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            dispatchBubbleStatusChanged(bubbleManager.getBubbleStatus().toJsonString())
+                        }
+                    },
+                    SERVICE_STATUS_SYNC_DELAY_MS,
+                )
+            }
+        }
+    }
+
+    private fun applyTheme(theme: String, preset: String = vault.getThemePreset()) {
+        val isLight = theme == "light"
+        val bgColor = resolvePresetCanvasColor(isLight, preset)
+        rootContainer.setBackgroundColor(bgColor)
+        webViewContainer.setBackgroundColor(bgColor)
+        webView?.setBackgroundColor(bgColor)
+
+        val controller = WindowInsetsControllerCompat(activity.window, activity.window.decorView)
+        controller.isAppearanceLightStatusBars = isLight
+        controller.isAppearanceLightNavigationBars = isLight
+    }
+
+    private fun isAppMobileUri(uri: Uri): Boolean {
+        return uri.scheme.equals("https", ignoreCase = true) &&
+            uri.host.equals(APP_DOMAIN, ignoreCase = true) &&
+            (uri.path ?: "").startsWith(MOBILE_PATH_PREFIX)
+    }
+
+    private fun openTrustedExternalUrl(rawUrl: String): Boolean {
+        val uri = try {
+            Uri.parse(rawUrl.trim())
+        } catch (_: Throwable) {
+            return false
+        }
+        if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank()) {
+            return false
+        }
+        activity.runOnUiThread {
+            openExternalBrowser(uri)
+        }
+        return true
+    }
+
+    private fun openExternalBrowser(uri: Uri) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+            }
+            activity.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            // Ignore when no external browser is available.
+        }
+    }
+
+    private fun shareTextWithChooser(title: String, text: String, url: String): Boolean {
+        val parts = buildList {
+            if (text.isNotBlank()) {
+                add(text)
+            } else if (title.isNotBlank()) {
+                add(title)
+            }
+            if (url.isNotBlank() && !text.contains(url)) {
+                add(url)
+            }
+        }
+        val shareBody = parts.joinToString("\n\n").trim()
+        if (shareBody.isEmpty()) {
+            return false
+        }
+        activity.runOnUiThread {
+            try {
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    if (title.isNotBlank()) {
+                        putExtra(Intent.EXTRA_SUBJECT, title)
+                        putExtra(Intent.EXTRA_TITLE, title)
+                    }
+                    putExtra(Intent.EXTRA_TEXT, shareBody)
+                }
+                val chooserTitle = title.ifBlank { activity.getString(R.string.app_name) }
+                activity.startActivity(Intent.createChooser(sendIntent, chooserTitle))
+            } catch (_: ActivityNotFoundException) {
+                // Ignore when no external share target is available.
+            }
+        }
+        return true
+    }
+
+    private fun copyTextToClipboard(text: String): Boolean {
+        if (text.isBlank()) {
+            return false
+        }
+        val clipboardManager =
+            activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                ?: return false
+        activity.runOnUiThread {
+            try {
+                val clip = ClipData.newPlainText(activity.getString(R.string.app_name), text)
+                clipboardManager.setPrimaryClip(clip)
+            } catch (_: Throwable) {
+                // Ignore clipboard failures on restricted devices.
+            }
+        }
+        return true
+    }
+
+    private fun buildErrorOverlay(): LinearLayout {
+        val layout = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(COLOR_BG_DARK)
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+        }
+
+        val brandView = TextView(activity).apply {
+            text = activity.getString(R.string.app_name)
+            setTextColor(COLOR_AMBER)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+
+        val titleView = TextView(activity).apply {
+            text = activity.getString(R.string.error_title)
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, dp(8))
+        }
+
+        errorMessageView = TextView(activity).apply {
+            text = activity.getString(R.string.error_page_failed)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(20))
+        }
+
+        val retryBg = GradientDrawable().apply {
+            setColor(COLOR_AMBER)
+            cornerRadius = dp(12).toFloat()
+        }
+
+        val retryButton = Button(activity).apply {
+            text = activity.getString(R.string.error_retry)
+            isAllCaps = false
+            setTextColor(COLOR_BG_DARK)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setTypeface(typeface, Typeface.BOLD)
+            background = retryBg
+            setPadding(dp(28), dp(12), dp(28), dp(12))
+            setOnClickListener { mountWebView() }
+        }
+
+        layout.addView(brandView)
+        layout.addView(titleView)
+        layout.addView(errorMessageView)
+        layout.addView(retryButton)
+        return layout
+    }
+
+    private fun showErrorOverlay(message: String) {
+        errorMessageView.text = message
+        errorOverlay.visibility = View.VISIBLE
+    }
+
+    private fun hideErrorOverlay() {
+        errorOverlay.visibility = View.GONE
+    }
+
+    private fun dp(value: Int): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            activity.resources.displayMetrics,
+        ).toInt()
+    }
+
+    companion object {
+        const val APP_DOMAIN = "codeandcafe.com"
+        const val MOBILE_PATH_PREFIX = "/_mobile/"
+        const val ENTRY_URL = "https://codeandcafe.com/_mobile/index.html"
+        const val BRIDGE_NAME = "AndroidBridge"
+
+        val COLOR_BG_DARK = Color.parseColor("#07080C")
+        val COLOR_BG_LIGHT = Color.parseColor("#F2F2F7")
+        val COLOR_AMBER = Color.parseColor("#D9823B")
+
+        private const val SERVICE_STATUS_SYNC_DELAY_MS = 250L
+    }
+}

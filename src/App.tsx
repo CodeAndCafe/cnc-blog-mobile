@@ -20,6 +20,7 @@ import { HomeScreen } from './screens/HomeScreen';
 import { AboutScreen, NewPostScreen } from './screens/NewPostAndAboutScreens';
 import { PostDetailScreen } from './screens/PostDetailScreen';
 import { AppProvider, useApp } from './store/AppContext';
+import { ChatBubbleProvider } from './store/ChatBubbleContext';
 
 interface MediaQueryListLike {
   matches: boolean;
@@ -213,7 +214,15 @@ function useAccessibilityPreferences(): A11yPreferences {
 }
 
 function AppShell() {
-  const { theme, themePreset, route, isChatThreadActive, safeAreaTop, safeAreaBottom } = useApp();
+  const {
+    theme,
+    themePreset,
+    route,
+    isChatThreadActive,
+    isBubbleMode,
+    safeAreaTop,
+    safeAreaBottom,
+  } = useApp();
   const { reduceTransparency, reduceMotion, moreContrast } = useAccessibilityPreferences();
 
   const renderScreen = () => {
@@ -254,8 +263,9 @@ function AppShell() {
     }
   };
 
-  const hideShellChrome = route.name === 'chat' && isChatThreadActive;
+  const hideShellChrome = isBubbleMode || (route.name === 'chat' && isChatThreadActive);
   const hideBottomTabBar =
+    isBubbleMode ||
     hideShellChrome ||
     route.name === 'post-detail' ||
     route.name === 'edit-post' ||
@@ -276,6 +286,7 @@ function AppShell() {
     'app-shell',
     theme === 'dark' ? 'theme-dark' : 'theme-light',
     `preset-${themePreset}`,
+    isBubbleMode ? 'app-shell--bubble' : '',
     reduceTransparency ? 'a11y-reduce-transparency' : '',
     reduceMotion ? 'a11y-reduce-motion' : '',
     moreContrast ? 'a11y-more-contrast' : '',
@@ -299,7 +310,9 @@ function AppShell() {
 export function App() {
   return (
     <AppProvider>
-      <AppShell />
+      <ChatBubbleProvider>
+        <AppShell />
+      </ChatBubbleProvider>
     </AppProvider>
   );
 }

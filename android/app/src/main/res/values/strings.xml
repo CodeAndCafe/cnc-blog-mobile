@@ -7,4 +7,13 @@
     <string name="error_webview_unavailable">Android System WebView is unavailable or disabled on this device. Please enable or update Android System WebView and try again.</string>
     <string name="error_page_failed">A problem occurred while loading the application. Check your connection and try again.</string>
     <string name="error_retry">Retry</string>
+    <string name="chat_bubble_channel_name">Chat Messages</string>
+    <string name="chat_bubble_channel_description">Direct messages and group chat bubbles from Code &amp; Cafe</string>
+    <string name="chat_bubble_default_sender">Code &amp; Cafe</string>
+    <string name="chat_bubble_default_title">Chat</string>
+    <string name="chat_bubble_self_name">You</string>
+    <string name="chat_bubble_service_channel_name">Chat Bubble Background Sync</string>
+    <string name="chat_bubble_service_channel_description">Keeps Android chat bubbles updated when the app is in the background</string>
+    <string name="chat_bubble_service_notif_title">Code &amp; Cafe · Chat Bubbles</string>
+    <string name="chat_bubble_service_notif_text">Listening for new chat messages in the background</string>
 </resources>
