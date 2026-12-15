@@ -5,6 +5,7 @@ import {
   canEditPost,
   createPostComment,
   deleteComment,
+  deletePost,
   getLynxRuntime,
   getPostComments,
   getPostDetail,
@@ -15,6 +16,7 @@ import {
   updateComment,
 } from '../api/client';
 import { CategoryTag } from '../components/CategoryTag';
+import { DeletePostSheet } from '../components/DeletePostSheet';
 import { HtmlRichContent } from '../components/HtmlRichContent';
 import { LynxInput } from '../components/LynxInput';
 import { NavIcon } from '../components/NavIcons';
@@ -346,6 +348,7 @@ export function PostDetailScreen({
     auth,
     openPost,
     openEditPost,
+    finishDeletePost,
     navigateAuth,
     postsVersion,
     openExternalShare,
@@ -355,6 +358,9 @@ export function PostDetailScreen({
   const primaryIconColor = 'var(--color-01)';
 
   const [dmSubmitting, setDmSubmitting] = useState<boolean>(false);
+  const [deleteSheetOpen, setDeleteSheetOpen] = useState<boolean>(false);
+  const [deletingPost, setDeletingPost] = useState<boolean>(false);
+  const [deletePostError, setDeletePostError] = useState<string | null>(null);
   const [post, setPost] = useState<IPostItem | null>(initialPost ?? null);
   const [coverImageError, setCoverImageError] = useState<boolean>(false);
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
@@ -413,6 +419,11 @@ export function PostDetailScreen({
   useEffect(() => {
     setActiveHighlightId(highlightCommentId ?? null);
   }, [highlightCommentId]);
+
+  useEffect(() => {
+    setDeleteSheetOpen(false);
+    setDeletePostError(null);
+  }, [slugOrTitle]);
 
   useEffect(() => {
     if (initialPost) {
@@ -1219,6 +1230,49 @@ export function PostDetailScreen({
     openEditPost(post);
   }, [post, isPostOwner, openEditPost]);
 
+  const handleOpenDeleteSheet = useCallback(() => {
+    if (!post || !isPostOwner || deletingPost) {
+      return;
+    }
+    setDeletePostError(null);
+    setDeleteSheetOpen(true);
+  }, [post, isPostOwner, deletingPost]);
+
+  const handleCloseDeleteSheet = useCallback(() => {
+    if (deletingPost) {
+      return;
+    }
+    setDeleteSheetOpen(false);
+    setDeletePostError(null);
+  }, [deletingPost]);
+
+  const handleConfirmDeletePost = useCallback(async () => {
+    if (!post || !isPostOwner || deletingPost) {
+      return;
+    }
+    const postRef = post.slug || post.id || post._id || slugOrTitle;
+    if (!postRef) {
+      return;
+    }
+    setDeletingPost(true);
+    setDeletePostError(null);
+    try {
+      await deletePost(postRef, auth.token);
+      setDeleteSheetOpen(false);
+      finishDeletePost(postRef);
+    } catch (err: unknown) {
+      const errMessage =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : t('pages.deletePost.deleteFailed');
+      setDeletePostError(errMessage || t('pages.deletePost.deleteFailed'));
+    } finally {
+      setDeletingPost(false);
+    }
+  }, [post, isPostOwner, deletingPost, slugOrTitle, auth.token, finishDeletePost, t]);
+
   const handleExternalShare = useCallback(() => {
     if (!post) {
       return;
@@ -1239,11 +1293,12 @@ export function PostDetailScreen({
   }, [post, dmSubmitting, dmPostAuthor]);
 
   return (
-    <scroll-view
-      id="post-detail-scroll"
-      className="screen-scroll"
-      scroll-orientation="vertical"
-    >
+    <>
+      <scroll-view
+        id="post-detail-scroll"
+        className="screen-scroll"
+        scroll-orientation="vertical"
+      >
       <view className="screen-container post-detail-screen">
         {!post && loading && (
           <view className="post-detail-skeleton">
@@ -1391,6 +1446,21 @@ export function PostDetailScreen({
                     <NavIcon name="edit" size={16} color="#ffffff" />
                     <text className="post-detail-share-text post-detail-share-text--edit">
                       {t('pages.detail.editPost')}
+                    </text>
+                  </view>
+                )}
+
+                {isPostOwner && (
+                  <view
+                    className="post-detail-share-btn post-detail-share-btn--delete"
+                    accessibility-element
+                    accessibility-label={t('pages.detail.deletePost')}
+                    accessibility-traits="button"
+                    bindtap={handleOpenDeleteSheet}
+                  >
+                    <NavIcon name="trash" size={16} color="var(--danger-ink)" />
+                    <text className="post-detail-share-text post-detail-share-text--delete">
+                      {t('pages.detail.deletePost')}
                     </text>
                   </view>
                 )}
@@ -1703,6 +1773,18 @@ export function PostDetailScreen({
           </view>
         )}
       </view>
-    </scroll-view>
+      </scroll-view>
+
+      <DeletePostSheet
+        open={deleteSheetOpen}
+        postTitle={localizedPost.title || post?.title || slugOrTitle}
+        deleting={deletingPost}
+        error={deletePostError}
+        onCancel={handleCloseDeleteSheet}
+        onConfirm={() => {
+          void handleConfirmDeletePost();
+        }}
+      />
+    </>
   );
 }

@@ -1256,6 +1256,14 @@
   flex-shrink: 0;
 }
 
+.profile-post-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
 .profile-post-edit-btn {
   display: flex;
   flex-direction: row;
@@ -1281,6 +1289,34 @@
   font-size: 12px;
   font-weight: 600;
   color: var(--color-01);
+  white-space: nowrap;
+}
+
+.profile-post-delete-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding: 0 10px;
+  gap: 4px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: var(--danger-bg);
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition: opacity 0.12s ease, transform 0.12s ease;
+
+  &:active {
+    opacity: 0.78;
+    transform: scale(0.96);
+  }
+}
+
+.profile-post-delete-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--danger-ink);
   white-space: nowrap;
 }
 

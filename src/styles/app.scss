@@ -246,6 +246,7 @@ page {
 .app-shell.a11y-reduce-transparency .notif-sheet-card,
 .app-shell.a11y-reduce-transparency .forward-sheet-card,
 .app-shell.a11y-reduce-transparency .external-share-sheet-card,
+.app-shell.a11y-reduce-transparency .delete-post-sheet-card,
 .app-shell.a11y-reduce-transparency .chat-sheet-card,
 .app-shell.a11y-reduce-transparency .chat-thread-header,
 .app-shell.a11y-reduce-transparency .chat-composer,
@@ -273,6 +274,7 @@ page {
 .app-shell.a11y-reduce-transparency .notif-sheet-card,
 .app-shell.a11y-reduce-transparency .forward-sheet-card,
 .app-shell.a11y-reduce-transparency .external-share-sheet-card,
+.app-shell.a11y-reduce-transparency .delete-post-sheet-card,
 .app-shell.a11y-reduce-transparency .chat-sheet-card {
   background-color: var(--surface-glass-sheet);
   background-image: none;
@@ -303,6 +305,8 @@ page {
 .app-shell.a11y-reduce-transparency .notif-toast-dismiss-btn,
 .app-shell.a11y-reduce-transparency .forward-sheet-close,
 .app-shell.a11y-reduce-transparency .external-share-sheet-close,
+.app-shell.a11y-reduce-transparency .delete-post-sheet-close,
+.app-shell.a11y-reduce-transparency .delete-post-sheet-cancel,
 .app-shell.a11y-reduce-transparency .external-share-copy-btn,
 .app-shell.a11y-reduce-transparency .external-share-forward-row,
 .app-shell.a11y-reduce-transparency .forward-tab-pill,
@@ -321,6 +325,7 @@ page {
 .app-shell.a11y-more-contrast .notif-sheet-card,
 .app-shell.a11y-more-contrast .forward-sheet-card,
 .app-shell.a11y-more-contrast .external-share-sheet-card,
+.app-shell.a11y-more-contrast .delete-post-sheet-card,
 .app-shell.a11y-more-contrast .chat-sheet-card,
 .app-shell.a11y-more-contrast .notif-sheet-status,
 .app-shell.a11y-more-contrast .notif-sheet-mark-all,
@@ -329,6 +334,8 @@ page {
 .app-shell.a11y-more-contrast .notif-toast-dismiss-btn,
 .app-shell.a11y-more-contrast .forward-sheet-close,
 .app-shell.a11y-more-contrast .external-share-sheet-close,
+.app-shell.a11y-more-contrast .delete-post-sheet-close,
+.app-shell.a11y-more-contrast .delete-post-sheet-cancel,
 .app-shell.a11y-more-contrast .external-share-copy-btn,
 .app-shell.a11y-more-contrast .external-share-tile,
 .app-shell.a11y-more-contrast .external-share-forward-row,
@@ -362,6 +369,10 @@ page {
 .app-shell.a11y-reduce-motion .notif-sheet-card,
 .app-shell.a11y-reduce-motion .forward-sheet-card,
 .app-shell.a11y-reduce-motion .external-share-sheet-card,
+.app-shell.a11y-reduce-motion .delete-post-sheet-card,
+.app-shell.a11y-reduce-motion .delete-post-sheet-close,
+.app-shell.a11y-reduce-motion .delete-post-sheet-cancel,
+.app-shell.a11y-reduce-motion .delete-post-sheet-confirm,
 .app-shell.a11y-reduce-motion .chat-sheet-card,
 .app-shell.a11y-reduce-motion .chat-conv-card,
 .app-shell.a11y-reduce-motion .chat-composer-send,
@@ -396,6 +407,9 @@ page {
 .app-shell.a11y-reduce-motion .about-arch-tab:active,
 .app-shell.a11y-reduce-motion .btn-primary:active,
 .app-shell.a11y-reduce-motion .btn-outline:active,
-.app-shell.a11y-reduce-motion .btn-danger:active {
+.app-shell.a11y-reduce-motion .btn-danger:active,
+.app-shell.a11y-reduce-motion .delete-post-sheet-close:active,
+.app-shell.a11y-reduce-motion .delete-post-sheet-cancel:active,
+.app-shell.a11y-reduce-motion .delete-post-sheet-confirm:active {
   transform: none;
 }

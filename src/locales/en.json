@@ -230,6 +230,7 @@
       "updated_on": "Updated",
       "author_label": "Written by",
       "editPost": "Edit Post",
+      "deletePost": "Delete",
       "empty_content": "This article has no body content yet.",
       "availableLanguages": "Article language",
       "fallbackNotice": "Not available in this language yet. Showing {{language}}."
@@ -353,6 +354,7 @@
       "myPostsEmpty": "You have not published any posts yet.",
       "myPostsLoadError": "Could not load your posts.",
       "myPostsEditBtn": "Edit",
+      "myPostsDeleteBtn": "Delete",
       "openMyCv": "My Public CV",
       "openCvStudio": "CV Studio",
       "openInterviews": "Interviews Hub",
@@ -427,7 +429,16 @@
       "saveBtn": "Save Changes",
       "saving": "Saving...",
       "saveFailed": "Failed to save post changes.",
+      "deleteBtn": "Delete Post",
       "slugNote": "The article URL slug stays unchanged so existing links and comments keep working."
+    },
+    "deletePost": {
+      "title": "Delete this post?",
+      "description": "This article will be permanently removed from Code & Cafe.",
+      "warningNote": "This action cannot be undone. All comments and notifications for this post will also be removed.",
+      "confirmBtn": "Delete Post",
+      "deleting": "Deleting...",
+      "deleteFailed": "Could not delete post. Please try again."
     },
     "about": {
       "title": "About Code & Cafe",

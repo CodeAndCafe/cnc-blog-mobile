@@ -5,6 +5,7 @@ import {
   ApiError,
   canEditPost,
   createPost,
+  deletePost,
   getAbout,
   getCategories,
   getEffectiveApiBaseUrl,
@@ -17,6 +18,7 @@ import {
 } from '../api/client';
 import { BrandLogo } from '../components/BrandLogo';
 import { CategoryTag } from '../components/CategoryTag';
+import { DeletePostSheet } from '../components/DeletePostSheet';
 import { HtmlRichContent } from '../components/HtmlRichContent';
 import { LynxInput } from '../components/LynxInput';
 import { NavIcon } from '../components/NavIcons';
@@ -297,8 +299,17 @@ export interface NewPostScreenProps {
 }
 
 export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenProps = {}) {
-  const { t, locale, auth, navigateAuth, openPost, bumpPostsVersion, goBack, finishEditPost } =
-    useApp();
+  const {
+    t,
+    locale,
+    auth,
+    navigateAuth,
+    openPost,
+    bumpPostsVersion,
+    goBack,
+    finishEditPost,
+    finishDeletePost,
+  } = useApp();
 
   const isEditMode = Boolean(editingSlugOrId);
   const primaryIconColor = 'var(--color-01)';
@@ -332,6 +343,9 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [deleteSheetOpen, setDeleteSheetOpen] = useState(false);
+  const [deletingPost, setDeletingPost] = useState(false);
+  const [deletePostError, setDeletePostError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const initialPostRef = useRef<IPostItem | undefined>(initialPost);
@@ -666,8 +680,60 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     }
   }, [submitting, uploadingCover, canUploadCoverFile, auth.token, clearFieldError, t]);
 
+  const handleOpenDeleteSheet = useCallback(() => {
+    if (!isEditMode || !isAuthorizedToEdit || submitting || uploadingCover || deletingPost) {
+      return;
+    }
+    setDeletePostError(null);
+    setDeleteSheetOpen(true);
+  }, [isEditMode, isAuthorizedToEdit, submitting, uploadingCover, deletingPost]);
+
+  const handleCloseDeleteSheet = useCallback(() => {
+    if (deletingPost) {
+      return;
+    }
+    setDeleteSheetOpen(false);
+    setDeletePostError(null);
+  }, [deletingPost]);
+
+  const handleConfirmDeletePost = useCallback(async () => {
+    if (!isEditMode || !editingSlugOrId || !isAuthorizedToEdit || deletingPost) {
+      return;
+    }
+    const targetRef = editingPost?.slug || editingPost?.id || editingSlugOrId;
+    if (!targetRef) {
+      return;
+    }
+    setDeletingPost(true);
+    setDeletePostError(null);
+    try {
+      await deletePost(targetRef, auth.token);
+      setDeleteSheetOpen(false);
+      finishDeletePost(targetRef);
+    } catch (err: unknown) {
+      const errMessage =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : t('pages.deletePost.deleteFailed');
+      setDeletePostError(errMessage || t('pages.deletePost.deleteFailed'));
+    } finally {
+      setDeletingPost(false);
+    }
+  }, [
+    isEditMode,
+    editingSlugOrId,
+    isAuthorizedToEdit,
+    deletingPost,
+    editingPost,
+    auth.token,
+    finishDeletePost,
+    t,
+  ]);
+
   const handlePublish = useCallback(async () => {
-    if (submitting || uploadingCover) {
+    if (submitting || uploadingCover || deletingPost) {
       return;
     }
     setConfirmReset(false);
@@ -830,6 +896,7 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
   }, [
     submitting,
     uploadingCover,
+    deletingPost,
     drafts,
     defaultLocale,
     activeLocale,
@@ -940,13 +1007,34 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     <view className="compose-screen-shell">
       <scroll-view className="screen-scroll" scroll-orientation="vertical">
         <view className="screen-container write-about-screen compose-scroll-container">
-          <view className="compose-header">
-            <text className="section-heading">
-              {isEditMode ? t('pages.editPost.title') : t('pages.newPost.title')}
-            </text>
-            <text className="muted-text">
-              {isEditMode ? t('pages.editPost.subtitle') : t('pages.newPost.subtitle')}
-            </text>
+          <view className="compose-header-row">
+            <view className="compose-header">
+              <text className="section-heading">
+                {isEditMode ? t('pages.editPost.title') : t('pages.newPost.title')}
+              </text>
+              <text className="muted-text">
+                {isEditMode ? t('pages.editPost.subtitle') : t('pages.newPost.subtitle')}
+              </text>
+            </view>
+
+            {isEditMode && isAuthorizedToEdit && (
+              <view
+                className={
+                  submitting || uploadingCover || deletingPost
+                    ? 'btn-danger compose-delete-btn btn-primary--disabled'
+                    : 'btn-danger compose-delete-btn'
+                }
+                accessibility-element
+                accessibility-label={t('pages.editPost.deleteBtn')}
+                accessibility-traits="button"
+                bindtap={handleOpenDeleteSheet}
+              >
+                <NavIcon name="trash" size={15} color="var(--danger-ink)" />
+                <text className="btn-danger-text compose-delete-btn-text" text-maxline="1">
+                  {t('pages.editPost.deleteBtn')}
+                </text>
+              </view>
+            )}
           </view>
 
           {isEditMode && !!editingPost?.slug && (
@@ -1382,14 +1470,14 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
             <>
               <view
                 className={
-                  submitting || uploadingCover
+                  submitting || uploadingCover || deletingPost
                     ? 'btn-outline compose-reset-btn btn-primary--disabled'
                     : 'btn-outline compose-reset-btn'
                 }
                 accessibility-element
                 accessibility-label={t('common.cancel')}
                 bindtap={() => {
-                  if (!submitting && !uploadingCover) {
+                  if (!submitting && !uploadingCover && !deletingPost) {
                     goBack();
                   }
                 }}
@@ -1399,7 +1487,7 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
 
               <view
                 className={
-                  submitting || uploadingCover
+                  submitting || uploadingCover || deletingPost
                     ? 'btn-primary compose-publish-btn btn-primary--disabled'
                     : 'btn-primary compose-publish-btn'
                 }
@@ -1476,6 +1564,19 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
           )}
         </view>
       </view>
+
+      {isEditMode && (
+        <DeletePostSheet
+          open={deleteSheetOpen}
+          postTitle={title.trim() || editingPost?.title || editingSlugOrId || ''}
+          deleting={deletingPost}
+          error={deletePostError}
+          onCancel={handleCloseDeleteSheet}
+          onConfirm={() => {
+            void handleConfirmDeletePost();
+          }}
+        />
+      )}
     </view>
   );
 }

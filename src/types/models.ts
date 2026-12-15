@@ -257,6 +257,13 @@ export interface IUpdatePostResponse {
   post: IPostItem;
 }
 
+export interface IDeletePostResponse {
+  message: string;
+  deleted?: boolean;
+  postId?: string;
+  slug?: string;
+}
+
 export interface ILoginPayload {
   username: string;
   password: string;

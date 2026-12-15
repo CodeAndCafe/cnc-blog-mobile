@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
 
 import {
   ApiError,
+  deletePost,
   getMyPosts,
   getProfile,
   loginUser,
@@ -10,6 +11,7 @@ import {
   resolveMediaUrl,
 } from '../api/client';
 import { BrandLogo } from '../components/BrandLogo';
+import { DeletePostSheet } from '../components/DeletePostSheet';
 import { LynxInput } from '../components/LynxInput';
 import { NavIcon } from '../components/NavIcons';
 import { LOCALE_LABELS, SUPPORTED_LOCALES } from '../i18n';
@@ -1751,6 +1753,7 @@ export function ProfileScreen() {
     openPost,
     openEditPost,
     postsVersion,
+    bumpPostsVersion,
   } = useApp();
 
   const primaryIconColor = 'var(--color-01)';
@@ -1766,6 +1769,9 @@ export function ProfileScreen() {
   const [myPostsReloadTick, setMyPostsReloadTick] = useState(0);
   const [myPostsExpanded, setMyPostsExpanded] = useState(false);
   const [showAllPosts, setShowAllPosts] = useState(false);
+  const [pendingDeletePost, setPendingDeletePost] = useState<IPostItem | null>(null);
+  const [deletingPost, setDeletingPost] = useState(false);
+  const [deletePostError, setDeletePostError] = useState<string | null>(null);
   const autoFetchedTokenRef = useRef<string | null>(null);
 
   const rawAvatarUrl =
@@ -1814,6 +1820,8 @@ export function ProfileScreen() {
       setMyPostsError(false);
       setMyPostsExpanded(false);
       setShowAllPosts(false);
+      setPendingDeletePost(null);
+      setDeletePostError(null);
       return;
     }
     let cancelled = false;
@@ -1871,6 +1879,67 @@ export function ProfileScreen() {
     }
   }, [loggingOut, auth, navigateReplace]);
 
+  const handleOpenDeletePost = useCallback(
+    (item: IPostItem) => {
+      if (deletingPost) {
+        return;
+      }
+      setDeletePostError(null);
+      setPendingDeletePost(item);
+    },
+    [deletingPost],
+  );
+
+  const handleCancelDeletePost = useCallback(() => {
+    if (deletingPost) {
+      return;
+    }
+    setPendingDeletePost(null);
+    setDeletePostError(null);
+  }, [deletingPost]);
+
+  const handleConfirmDeletePost = useCallback(async () => {
+    if (!pendingDeletePost || deletingPost) {
+      return;
+    }
+    const target = pendingDeletePost;
+    const postRef = target.slug || target.id || target._id;
+    if (!postRef) {
+      return;
+    }
+    setDeletingPost(true);
+    setDeletePostError(null);
+    try {
+      await deletePost(postRef, auth.token);
+      setMyPosts((prev) =>
+        prev.filter((entry) => {
+          if (target.id && entry.id && entry.id === target.id) {
+            return false;
+          }
+          if (target._id && entry._id && entry._id === target._id) {
+            return false;
+          }
+          if (target.slug && entry.slug && entry.slug === target.slug) {
+            return false;
+          }
+          return true;
+        }),
+      );
+      setPendingDeletePost(null);
+      bumpPostsVersion();
+    } catch (err: unknown) {
+      const errMessage =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : t('pages.deletePost.deleteFailed');
+      setDeletePostError(errMessage || t('pages.deletePost.deleteFailed'));
+    } finally {
+      setDeletingPost(false);
+    }
+  }, [pendingDeletePost, deletingPost, auth.token, bumpPostsVersion, t]);
+
   const cleanUsername = auth.user?.username?.trim() || '';
   const hasPublicCv = Boolean(cleanUsername && !isReservedUsername(cleanUsername));
   const displayName =
@@ -1884,8 +1953,13 @@ export function ProfileScreen() {
   const myPostsCountLabel =
     myPostsLoading && myPosts.length === 0 ? '...' : String(myPosts.length);
 
+  const pendingDeleteTitle = pendingDeletePost
+    ? resolveLocalizedPost(pendingDeletePost, locale).title || pendingDeletePost.title
+    : '';
+
   return (
-    <scroll-view className="screen-scroll" scroll-orientation="vertical">
+    <>
+      <scroll-view className="screen-scroll" scroll-orientation="vertical">
       <view className="screen-container auth-screen auth-screen--centered account-screen">
         {!auth.isLoggedIn ? (
           <view className="card-surface auth-card">
@@ -2073,17 +2147,31 @@ export function ProfileScreen() {
                                   </view>
                                 )}
                               </view>
-                              <view
-                                className="profile-post-edit-btn"
-                                accessibility-element={true}
-                                accessibility-label={`${t('pages.detail.editPost')} ${localized.title}`}
-                                accessibility-traits="button"
-                                catchtap={() => openEditPost(item)}
-                              >
-                                <NavIcon name="edit" size={13} color={primaryIconColor} />
-                                <text className="profile-post-edit-text">
-                                  {t('pages.profile.myPostsEditBtn')}
-                                </text>
+                              <view className="profile-post-actions">
+                                <view
+                                  className="profile-post-edit-btn"
+                                  accessibility-element={true}
+                                  accessibility-label={`${t('pages.detail.editPost')} ${localized.title}`}
+                                  accessibility-traits="button"
+                                  catchtap={() => openEditPost(item)}
+                                >
+                                  <NavIcon name="edit" size={13} color={primaryIconColor} />
+                                  <text className="profile-post-edit-text">
+                                    {t('pages.profile.myPostsEditBtn')}
+                                  </text>
+                                </view>
+                                <view
+                                  className="profile-post-delete-btn"
+                                  accessibility-element={true}
+                                  accessibility-label={`${t('pages.profile.myPostsDeleteBtn')} ${localized.title}`}
+                                  accessibility-traits="button"
+                                  catchtap={() => handleOpenDeletePost(item)}
+                                >
+                                  <NavIcon name="trash" size={13} color="var(--danger-ink)" />
+                                  <text className="profile-post-delete-text">
+                                    {t('pages.profile.myPostsDeleteBtn')}
+                                  </text>
+                                </view>
                               </view>
                             </view>
                           </view>
@@ -2241,6 +2329,18 @@ export function ProfileScreen() {
           </view>
         )}
       </view>
-    </scroll-view>
+      </scroll-view>
+
+      <DeletePostSheet
+        open={Boolean(pendingDeletePost)}
+        postTitle={pendingDeleteTitle}
+        deleting={deletingPost}
+        error={deletePostError}
+        onCancel={handleCancelDeletePost}
+        onConfirm={() => {
+          void handleConfirmDeletePost();
+        }}
+      />
+    </>
   );
 }

@@ -102,6 +102,7 @@ export interface AppContextValue {
   openPost: (slugOrTitle: string, post?: IPostItem, highlightCommentId?: string) => void;
   openEditPost: (post: IPostItem) => void;
   finishEditPost: (updatedPost: IPostItem) => void;
+  finishDeletePost: (deletedIdOrSlug?: string) => void;
   openChat: (conversationId?: string) => void;
   openAbout: () => void;
   navigateAuth: (screen: AuthScreenName) => void;
@@ -1550,6 +1551,70 @@ export function AppProvider({
     });
   }, []);
 
+  const finishDeletePost = useCallback((deletedIdOrSlug?: string) => {
+    setNotificationsOpen(false);
+    setExternalSharePost(null);
+    setForwardModalPost(null);
+    setForwardModalHint(null);
+    setPostsVersion((prev) => prev + 1);
+
+    const normalizedTarget =
+      typeof deletedIdOrSlug === 'string' && deletedIdOrSlug.trim().length > 0
+        ? deletedIdOrSlug.trim().toLowerCase()
+        : null;
+    const originTab = activeTabRef.current;
+
+    const matchesDeleted = (entry: ScreenRoute): boolean => {
+      if (entry.name !== 'post-detail' && entry.name !== 'edit-post') {
+        return false;
+      }
+      if (!normalizedTarget) {
+        return true;
+      }
+      const candidates: Array<string | undefined> =
+        entry.name === 'post-detail'
+          ? [
+              entry.slugOrTitle,
+              entry.initialPost?.id,
+              entry.initialPost?._id,
+              entry.initialPost?.slug,
+            ]
+          : [
+              entry.slugOrId,
+              entry.initialPost?.id,
+              entry.initialPost?._id,
+              entry.initialPost?.slug,
+            ];
+      return candidates.some(
+        (candidate) =>
+          typeof candidate === 'string' && candidate.trim().toLowerCase() === normalizedTarget,
+      );
+    };
+
+    const scrubStack = (tabKey: TabKey, stack: ScreenRoute[]): ScreenRoute[] => {
+      const cleaned = stack.filter((entry) => !matchesDeleted(entry));
+      if (tabKey === originTab) {
+        while (
+          cleaned.length > 0 &&
+          (cleaned[cleaned.length - 1]?.name === 'edit-post' ||
+            cleaned[cleaned.length - 1]?.name === 'post-detail')
+        ) {
+          cleaned.pop();
+        }
+      }
+      return cleaned.length > 0 ? cleaned : [rootRouteForTab(tabKey, isLoggedInRef.current)];
+    };
+
+    setTabStacks((prev) => ({
+      home: [{ name: 'home' }],
+      chat: scrubStack('chat', prev.chat ?? []),
+      write: scrubStack('write', prev.write ?? []),
+      account: scrubStack('account', prev.account ?? []),
+    }));
+    activeTabRef.current = 'home';
+    setActiveTab('home');
+  }, []);
+
   const openChat = useCallback((conversationId?: string) => {
     setNotificationsOpen(false);
     activeTabRef.current = 'chat';
@@ -2391,6 +2456,7 @@ export function AppProvider({
       openPost,
       openEditPost,
       finishEditPost,
+      finishDeletePost,
       openChat,
       openAbout,
       navigateAuth,
@@ -2465,6 +2531,7 @@ export function AppProvider({
       openPost,
       openEditPost,
       finishEditPost,
+      finishDeletePost,
       openChat,
       openAbout,
       navigateAuth,

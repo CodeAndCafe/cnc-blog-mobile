@@ -230,6 +230,7 @@
       "updated_on": "更新日",
       "author_label": "著者",
       "editPost": "記事を編集",
+      "deletePost": "削除",
       "empty_content": "この記事にはまだ本文がありません。",
       "availableLanguages": "記事の言語",
       "fallbackNotice": "この言語の翻訳はまだありません。{{language}}版を表示しています。"
@@ -353,6 +354,7 @@
       "myPostsEmpty": "まだ投稿した記事はありません。",
       "myPostsLoadError": "自分の記事を読み込めませんでした。",
       "myPostsEditBtn": "編集",
+      "myPostsDeleteBtn": "削除",
       "openMyCv": "自分の公開CV",
       "openCvStudio": "CV Studio",
       "openInterviews": "面接体験記",
@@ -427,7 +429,16 @@
       "saveBtn": "変更を保存",
       "saving": "保存中...",
       "saveFailed": "記事の変更を保存できませんでした。",
+      "deleteBtn": "記事を削除",
       "slugNote": "既存のリンクやコメントを保つため、記事URLスラッグは変更されません。"
+    },
+    "deletePost": {
+      "title": "この記事を削除しますか？",
+      "description": "この記事は Code & Cafe から完全に削除されます。",
+      "warningNote": "この操作は取り消せません。この記事のコメントや通知もすべて削除されます。",
+      "confirmBtn": "記事を削除",
+      "deleting": "削除中...",
+      "deleteFailed": "記事を削除できませんでした。もう一度お試しください。"
     },
     "about": {
       "title": "Code & Cafeについて",

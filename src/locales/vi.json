@@ -230,6 +230,7 @@
       "updated_on": "Đã cập nhật",
       "author_label": "Tác giả",
       "editPost": "Sửa bài viết",
+      "deletePost": "Xóa",
       "empty_content": "Bài viết này chưa có nội dung.",
       "availableLanguages": "Ngôn ngữ bài viết",
       "fallbackNotice": "Chưa có bản dịch cho ngôn ngữ này. Đang hiển thị bản {{language}}."
@@ -353,6 +354,7 @@
       "myPostsEmpty": "Bạn chưa đăng bài viết nào.",
       "myPostsLoadError": "Không tải được danh sách bài viết của bạn.",
       "myPostsEditBtn": "Sửa",
+      "myPostsDeleteBtn": "Xóa",
       "openMyCv": "CV công khai của bạn",
       "openCvStudio": "CV Studio",
       "openInterviews": "Mục phỏng vấn",
@@ -427,7 +429,16 @@
       "saveBtn": "Lưu thay đổi",
       "saving": "Đang lưu...",
       "saveFailed": "Không lưu được thay đổi bài viết.",
+      "deleteBtn": "Xóa bài viết",
       "slugNote": "Đường dẫn bài viết giữ nguyên sau khi lưu để các liên kết và bình luận cũ không bị lỗi."
+    },
+    "deletePost": {
+      "title": "Xóa bài viết này?",
+      "description": "Bài viết này sẽ bị xóa vĩnh viễn khỏi Code & Cafe.",
+      "warningNote": "Hành động này không thể hoàn tác. Mọi bình luận và thông báo của bài viết này cũng sẽ bị xóa.",
+      "confirmBtn": "Xóa bài viết",
+      "deleting": "Đang xóa...",
+      "deleteFailed": "Không xóa được bài viết. Bạn thử lại nhé."
     },
     "about": {
       "title": "Giới thiệu Code & Cafe",

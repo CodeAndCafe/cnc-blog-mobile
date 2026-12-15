@@ -22,6 +22,7 @@ import type {
   ICreateCommentPayload,
   ICreatePostPayload,
   ICreatePostResponse,
+  IDeletePostResponse,
   IHealthResponse,
   ILoginPayload,
   ILoginResponse,
@@ -795,6 +796,32 @@ export async function updatePost(
   return {
     message: raw?.message ?? 'Post updated successfully',
     post: normalizePost(raw?.post ?? {}),
+  };
+}
+
+interface RawDeletePostResponse {
+  message?: string;
+  deleted?: boolean;
+  postId?: string;
+  slug?: string;
+}
+
+export async function deletePost(
+  idOrSlug: string,
+  token?: string | null,
+): Promise<IDeletePostResponse> {
+  const raw = await apiRequest<RawDeletePostResponse>(
+    `${API_ENDPOINTS.POSTS}/${encodeURIComponent(idOrSlug)}`,
+    {
+      method: 'DELETE',
+      token,
+    },
+  );
+  return {
+    message: raw?.message ?? 'Post deleted successfully',
+    ...(typeof raw?.deleted === 'boolean' ? { deleted: raw.deleted } : {}),
+    ...(typeof raw?.postId === 'string' ? { postId: raw.postId } : {}),
+    ...(typeof raw?.slug === 'string' ? { slug: raw.slug } : {}),
   };
 }
 

@@ -82,10 +82,42 @@
 /* ============================================================
    NewPostScreen - Composer Header & Segmented Toggle
    ============================================================ */
+.compose-header-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 10px;
+}
+
 .compose-header {
   display: flex;
   flex-direction: column;
+  flex: 1;
+  min-width: 180px;
   gap: 4px;
+}
+
+.compose-delete-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  height: 40px;
+  padding: 0 14px;
+  gap: 6px;
+  border: none;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.compose-delete-btn-text {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .compose-slug-note {

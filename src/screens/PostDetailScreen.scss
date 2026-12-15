@@ -210,6 +210,12 @@
   box-shadow: var(--prominent-shadow);
 }
 
+.post-detail-share-btn--delete {
+  border: none;
+  background-color: var(--danger-bg);
+  box-shadow: var(--tonal-specular-inset);
+}
+
 .post-detail-share-btn--disabled {
   opacity: 0.6;
 }
@@ -228,6 +234,10 @@
 
 .post-detail-share-text--edit {
   color: var(--prominent-fg, #ffffff);
+}
+
+.post-detail-share-text--delete {
+  color: var(--danger-ink);
 }
 
 .post-detail-share-handle {
