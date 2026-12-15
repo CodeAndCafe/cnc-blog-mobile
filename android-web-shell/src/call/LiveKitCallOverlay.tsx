@@ -524,6 +524,7 @@ export function LiveKitCallOverlay({
         },
       });
       roomRef.current = room;
+      let hasConnected = false;
 
       const handleSpeakerChange = (speakers: Participant[]) => {
         if (cancelled) return;
@@ -577,6 +578,7 @@ export function LiveKitCallOverlay({
           bumpSnapshot();
         })
         .on(RoomEvent.Disconnected, () => {
+          if (!hasConnected) return;
           stopCallTone();
           if (cancelled) return;
           releaseNativeHardware();
@@ -602,7 +604,9 @@ export function LiveKitCallOverlay({
 
       try {
         await room.connect(activeSession.livekitUrl, activeSession.token);
+        hasConnected = true;
         if (cancelled) {
+          room.removeAllListeners();
           await room.disconnect();
           return;
         }
@@ -651,9 +655,19 @@ export function LiveKitCallOverlay({
           bumpSnapshot();
         }
       } catch (err: unknown) {
+        if (roomRef.current === room) {
+          roomRef.current = null;
+        }
+        try {
+          room.removeAllListeners();
+          await room.disconnect();
+        } catch {
+          // Ignore disconnect cleanup errors after failed connect
+        }
         if (cancelled) {
           return;
         }
+        stopCallTone();
         releaseNativeHardware();
         const errMsg =
           err instanceof Error && err.message.trim().length > 0
