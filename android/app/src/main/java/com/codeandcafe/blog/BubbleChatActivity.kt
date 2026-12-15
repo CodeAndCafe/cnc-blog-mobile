@@ -99,6 +99,21 @@ class BubbleChatActivity : AppCompatActivity() {
                     true
                 }
             },
+            onOpenCallInMainApp = { payloadJson ->
+                if (payloadJson.isBlank() || isFinishing || isDestroyed) {
+                    false
+                } else {
+                    runOnUiThread {
+                        bubbleManager.dismissAllBubbles()
+                        BubbleChatActivity.finishAllActive()
+                        CallNotificationManager.openCallInMainApp(this, payloadJson)
+                        if (!isFinishing && !isDestroyed) {
+                            finish()
+                        }
+                    }
+                    true
+                }
+            },
         )
 
         webViewHost.installRootViews()

@@ -247,6 +247,7 @@ page {
 .app-shell.a11y-reduce-transparency .forward-sheet-card,
 .app-shell.a11y-reduce-transparency .external-share-sheet-card,
 .app-shell.a11y-reduce-transparency .delete-post-sheet-card,
+.app-shell.a11y-reduce-transparency .incoming-call-sheet-card,
 .app-shell.a11y-reduce-transparency .chat-sheet-card,
 .app-shell.a11y-reduce-transparency .chat-thread-header,
 .app-shell.a11y-reduce-transparency .chat-composer,
@@ -275,6 +276,7 @@ page {
 .app-shell.a11y-reduce-transparency .forward-sheet-card,
 .app-shell.a11y-reduce-transparency .external-share-sheet-card,
 .app-shell.a11y-reduce-transparency .delete-post-sheet-card,
+.app-shell.a11y-reduce-transparency .incoming-call-sheet-card,
 .app-shell.a11y-reduce-transparency .chat-sheet-card {
   background-color: var(--surface-glass-sheet);
   background-image: none;
@@ -326,6 +328,7 @@ page {
 .app-shell.a11y-more-contrast .forward-sheet-card,
 .app-shell.a11y-more-contrast .external-share-sheet-card,
 .app-shell.a11y-more-contrast .delete-post-sheet-card,
+.app-shell.a11y-more-contrast .incoming-call-sheet-card,
 .app-shell.a11y-more-contrast .chat-sheet-card,
 .app-shell.a11y-more-contrast .notif-sheet-status,
 .app-shell.a11y-more-contrast .notif-sheet-mark-all,
@@ -373,6 +376,8 @@ page {
 .app-shell.a11y-reduce-motion .delete-post-sheet-close,
 .app-shell.a11y-reduce-motion .delete-post-sheet-cancel,
 .app-shell.a11y-reduce-motion .delete-post-sheet-confirm,
+.app-shell.a11y-reduce-motion .incoming-call-sheet-card,
+.app-shell.a11y-reduce-motion .incoming-call-action,
 .app-shell.a11y-reduce-motion .chat-sheet-card,
 .app-shell.a11y-reduce-motion .chat-conv-card,
 .app-shell.a11y-reduce-motion .chat-composer-send,
@@ -410,6 +415,7 @@ page {
 .app-shell.a11y-reduce-motion .btn-danger:active,
 .app-shell.a11y-reduce-motion .delete-post-sheet-close:active,
 .app-shell.a11y-reduce-motion .delete-post-sheet-cancel:active,
-.app-shell.a11y-reduce-motion .delete-post-sheet-confirm:active {
+.app-shell.a11y-reduce-motion .delete-post-sheet-confirm:active,
+.app-shell.a11y-reduce-motion .incoming-call-action:active {
   transform: none;
 }

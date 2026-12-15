@@ -1,9 +1,19 @@
 import type {
+  CallParticipantState,
+  CallStatus,
+  CallType,
   ChatStreamPayload,
   CommentStreamPayload,
   ForwardPostPayload,
   ForwardPostResponse,
   IAboutResponse,
+  IActiveCallsResponse,
+  ICallConfigResponse,
+  ICallInitiator,
+  ICallMutationResponse,
+  ICallParticipant,
+  ICallTokenResponse,
+  IChatCall,
   IChatConversation,
   IChatConversationResponse,
   IChatConversationsResponse,
@@ -18,6 +28,7 @@ import type {
   ICommentLikeResponse,
   ICommentListResponse,
   ICommentMutationResponse,
+  IConversationActiveCallResponse,
   ICreateAccountPayload,
   ICreateCommentPayload,
   ICreatePostPayload,
@@ -90,6 +101,7 @@ const SAFE_RASTER_DATA_URI_REGEX =
 
 export class ApiError extends Error {
   status: number;
+  code?: string;
   details?: unknown;
 
   constructor(status: number, message: string, details?: unknown) {
@@ -97,6 +109,12 @@ export class ApiError extends Error {
     this.name = 'ApiError';
     this.status = status;
     this.details = details;
+    if (details && typeof details === 'object') {
+      const maybeCode = (details as { code?: unknown }).code;
+      if (typeof maybeCode === 'string' && maybeCode.trim().length > 0) {
+        this.code = maybeCode.trim();
+      }
+    }
   }
 }
 
@@ -2128,6 +2146,236 @@ export function getChatStreamUrl(token: string): string {
   return `${getApiBaseUrl()}${API_ENDPOINTS.CHAT}/stream?token=${encodeURIComponent(token)}`;
 }
 
+function normalizeCallStatus(raw: unknown): CallStatus {
+  if (
+    raw === 'ringing' ||
+    raw === 'active' ||
+    raw === 'ended' ||
+    raw === 'missed' ||
+    raw === 'declined'
+  ) {
+    return raw;
+  }
+  return 'ended';
+}
+
+function normalizeCallType(raw: unknown): CallType {
+  return raw === 'video' ? 'video' : 'audio';
+}
+
+function normalizeCallParticipantState(raw: unknown): CallParticipantState {
+  if (
+    raw === 'invited' ||
+    raw === 'joined' ||
+    raw === 'left' ||
+    raw === 'declined' ||
+    raw === 'missed'
+  ) {
+    return raw;
+  }
+  return 'invited';
+}
+
+function normalizeCallInitiator(
+  raw: Partial<ICallInitiator> | null | undefined,
+): ICallInitiator {
+  return {
+    id: typeof raw?.id === 'string' ? raw.id : '',
+    username: typeof raw?.username === 'string' ? raw.username : 'unknown',
+    fullName: typeof raw?.fullName === 'string' ? raw.fullName : '',
+    avatarUrl: resolveMediaUrl(raw?.avatarUrl),
+  };
+}
+
+export function normalizeCallParticipant(
+  raw: Partial<ICallParticipant> | null | undefined,
+): ICallParticipant {
+  const joinedAt =
+    typeof raw?.joinedAt === 'string' && raw.joinedAt.trim().length > 0 ? raw.joinedAt : null;
+  const leftAt =
+    typeof raw?.leftAt === 'string' && raw.leftAt.trim().length > 0 ? raw.leftAt : null;
+  return {
+    userId: typeof raw?.userId === 'string' ? raw.userId : '',
+    username: typeof raw?.username === 'string' ? raw.username : 'unknown',
+    fullName: typeof raw?.fullName === 'string' ? raw.fullName : '',
+    avatarUrl: resolveMediaUrl(raw?.avatarUrl),
+    state: normalizeCallParticipantState(raw?.state),
+    ...(joinedAt ? { joinedAt } : {}),
+    ...(leftAt ? { leftAt } : {}),
+  };
+}
+
+export function normalizeChatCall(
+  raw: Partial<IChatCall> | null | undefined,
+): IChatCall {
+  const participants = Array.isArray(raw?.participants)
+    ? raw.participants.map((p) => normalizeCallParticipant(p))
+    : [];
+  const joinedCount = participants.filter((p) => p.state === 'joined').length;
+  const activeParticipantCount =
+    typeof raw?.activeParticipantCount === 'number' && Number.isFinite(raw.activeParticipantCount)
+      ? Math.max(0, raw.activeParticipantCount)
+      : joinedCount;
+  const answeredAt =
+    typeof raw?.answeredAt === 'string' && raw.answeredAt.trim().length > 0
+      ? raw.answeredAt
+      : null;
+  const endedAt =
+    typeof raw?.endedAt === 'string' && raw.endedAt.trim().length > 0 ? raw.endedAt : null;
+  const endReason =
+    typeof raw?.endReason === 'string' && raw.endReason.trim().length > 0 ? raw.endReason : null;
+
+  return {
+    id: typeof raw?.id === 'string' ? raw.id : '',
+    conversationId: typeof raw?.conversationId === 'string' ? raw.conversationId : '',
+    conversationKind: raw?.conversationKind === 'group' ? 'group' : 'direct',
+    conversationTitle: typeof raw?.conversationTitle === 'string' ? raw.conversationTitle : '',
+    roomName: typeof raw?.roomName === 'string' ? raw.roomName : '',
+    callType: normalizeCallType(raw?.callType),
+    status: normalizeCallStatus(raw?.status),
+    initiator: normalizeCallInitiator(raw?.initiator),
+    participants,
+    activeParticipantCount,
+    startedAt: typeof raw?.startedAt === 'string' ? raw.startedAt : '',
+    ...(answeredAt ? { answeredAt } : {}),
+    ...(endedAt ? { endedAt } : {}),
+    ...(endReason ? { endReason } : {}),
+  };
+}
+
+function normalizeCallTokenResponse(
+  raw: Partial<ICallTokenResponse> | null | undefined,
+): ICallTokenResponse {
+  const call = normalizeChatCall(raw?.call);
+  return {
+    call,
+    livekitUrl: typeof raw?.livekitUrl === 'string' ? raw.livekitUrl.trim() : '',
+    token: typeof raw?.token === 'string' ? raw.token : '',
+    roomName: typeof raw?.roomName === 'string' && raw.roomName ? raw.roomName : call.roomName,
+    identity: typeof raw?.identity === 'string' ? raw.identity : '',
+    joinedExisting: Boolean(raw?.joinedExisting),
+  };
+}
+
+export async function getCallConfig(token?: string): Promise<ICallConfigResponse> {
+  const raw = await apiRequest<Partial<ICallConfigResponse>>(
+    `${API_ENDPOINTS.CHAT}/calls/config`,
+    { method: 'GET', token, cache: 'no-store' },
+  );
+  const configured = Boolean(raw?.configured);
+  const livekitUrl =
+    typeof raw?.livekitUrl === 'string' && raw.livekitUrl.trim().length > 0
+      ? raw.livekitUrl.trim()
+      : undefined;
+  return {
+    configured,
+    ...(livekitUrl ? { livekitUrl } : {}),
+  };
+}
+
+export async function listActiveCalls(token?: string): Promise<IActiveCallsResponse> {
+  const raw = await apiRequest<Partial<IActiveCallsResponse>>(
+    `${API_ENDPOINTS.CHAT}/calls/active`,
+    { method: 'GET', token, cache: 'no-store' },
+  );
+  const calls = Array.isArray(raw?.calls)
+    ? raw.calls.map((c) => normalizeChatCall(c)).filter((c) => Boolean(c.id))
+    : [];
+  return { calls };
+}
+
+export async function getConversationActiveCall(
+  conversationId: string,
+  token?: string,
+): Promise<IConversationActiveCallResponse> {
+  const raw = await apiRequest<Partial<IConversationActiveCallResponse>>(
+    `${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(conversationId)}/call/active`,
+    { method: 'GET', token, cache: 'no-store' },
+  );
+  const normalized = raw?.call ? normalizeChatCall(raw.call) : null;
+  return {
+    call: normalized && normalized.id ? normalized : null,
+  };
+}
+
+export async function startConversationCall(
+  conversationId: string,
+  callType: CallType = 'audio',
+  token?: string,
+): Promise<ICallTokenResponse> {
+  const raw = await apiRequest<Partial<ICallTokenResponse>>(
+    `${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(conversationId)}/call/start`,
+    {
+      method: 'POST',
+      body: { callType },
+      token,
+    },
+  );
+  return normalizeCallTokenResponse(raw);
+}
+
+export async function joinChatCall(
+  callId: string,
+  token?: string,
+): Promise<ICallTokenResponse> {
+  const raw = await apiRequest<Partial<ICallTokenResponse>>(
+    `${API_ENDPOINTS.CHAT}/calls/${encodeURIComponent(callId)}/join`,
+    {
+      method: 'POST',
+      token,
+    },
+  );
+  return normalizeCallTokenResponse(raw);
+}
+
+export async function declineChatCall(
+  callId: string,
+  token?: string,
+): Promise<ICallMutationResponse> {
+  const raw = await apiRequest<Partial<ICallMutationResponse>>(
+    `${API_ENDPOINTS.CHAT}/calls/${encodeURIComponent(callId)}/decline`,
+    {
+      method: 'POST',
+      token,
+    },
+  );
+  return {
+    call: normalizeChatCall(raw?.call),
+  };
+}
+
+export async function leaveChatCall(
+  callId: string,
+  token?: string,
+): Promise<ICallMutationResponse> {
+  const raw = await apiRequest<Partial<ICallMutationResponse>>(
+    `${API_ENDPOINTS.CHAT}/calls/${encodeURIComponent(callId)}/leave`,
+    {
+      method: 'POST',
+      token,
+    },
+  );
+  return {
+    call: normalizeChatCall(raw?.call),
+  };
+}
+
+export async function endChatCall(
+  callId: string,
+  token?: string,
+): Promise<ICallMutationResponse> {
+  const raw = await apiRequest<Partial<ICallMutationResponse>>(
+    `${API_ENDPOINTS.CHAT}/calls/${encodeURIComponent(callId)}/end`,
+    {
+      method: 'POST',
+      token,
+    },
+  );
+  return {
+    call: normalizeChatCall(raw?.call),
+  };
+}
+
 export function subscribeChatStream(
   token: string,
   onEvent: (payload: ChatStreamPayload) => void,
@@ -2184,6 +2432,7 @@ export function subscribeChatStream(
             totalUnread: res.totalUnread,
             conversation: conv,
             message: null,
+            call: null,
             conversationId: conv.id,
             readerUserId: null,
             lastReadAt: null,
@@ -2197,6 +2446,7 @@ export function subscribeChatStream(
           totalUnread: res.totalUnread,
           conversation: null,
           message: null,
+          call: null,
           conversationId: null,
           readerUserId: null,
           lastReadAt: null,
@@ -2302,6 +2552,7 @@ export function subscribeChatStream(
       if (!parsed || typeof parsed.kind !== 'string') {
         return;
       }
+      const normalizedCall = parsed.call ? normalizeChatCall(parsed.call) : null;
       onEvent({
         kind: parsed.kind,
         totalUnread:
@@ -2312,8 +2563,11 @@ export function subscribeChatStream(
           ? normalizeChatConversation(parsed.conversation)
           : null,
         message: parsed.message ? normalizeChatMessage(parsed.message) : null,
+        call: normalizedCall && normalizedCall.id ? normalizedCall : null,
         conversationId:
-          typeof parsed.conversationId === 'string' ? parsed.conversationId : null,
+          typeof parsed.conversationId === 'string'
+            ? parsed.conversationId
+            : normalizedCall?.conversationId || null,
         readerUserId: typeof parsed.readerUserId === 'string' ? parsed.readerUserId : null,
         lastReadAt: typeof parsed.lastReadAt === 'string' ? parsed.lastReadAt : null,
       });

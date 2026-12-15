@@ -15,6 +15,7 @@ import { CategoryTag } from '../components/CategoryTag';
 import { LynxInput } from '../components/LynxInput';
 import { NavIcon } from '../components/NavIcons';
 import { useApp } from '../store/AppContext';
+import { useOptionalCall } from '../store/CallContext';
 import { useOptionalChatBubble } from '../store/ChatBubbleContext';
 import type {
   IChatConversation,
@@ -374,6 +375,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     markChatRead,
   } = useApp();
   const chatBubble = useOptionalChatBubble();
+  const callCtx = useOptionalCall();
 
   const primaryIconColor = 'var(--color-01)';
   const mutedIconColor = 'var(--ink-muted)';
@@ -1956,11 +1958,24 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       : convDisplay.subtitle;
     const resolvedHeaderAvatar = resolveMediaUrl(convDisplay.avatarUrl);
     const headerAvatarKey = `thread-header-${selectedConversationId}`;
+    const conversationActiveCall = targetConvId
+      ? (callCtx?.activeCallsByConversation[targetConvId] ?? null)
+      : null;
+    const isConversationCallLive = Boolean(
+      conversationActiveCall &&
+        (conversationActiveCall.status === 'ringing' ||
+          conversationActiveCall.status === 'active'),
+    );
+    const isJoinedThisCall = Boolean(
+      conversationActiveCall && callCtx?.activeCall?.id === conversationActiveCall.id,
+    );
+    const callErrorMessage = !chatInfoOpen ? (callCtx?.callError ?? null) : null;
     const hasDraft = messageDraft.trim().length > 0;
     const isSendActive = hasDraft && !sendingMessage;
     const messagesListClass = [
       'chat-messages-list',
       !chatConnected ? 'chat-messages-list--offline' : '',
+      isConversationCallLive ? 'chat-messages-list--has-call-banner' : '',
       messagesError ? 'chat-messages-list--has-error' : '',
       sendError ? 'chat-messages-list--has-send-error' : '',
     ]
@@ -2004,8 +2019,8 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
             <view
               className={
                 showBubbleOrb
-                  ? 'chat-header-pill chat-header-pill--with-actions chat-thread-identity'
-                  : 'chat-header-pill chat-thread-identity'
+                  ? 'chat-header-pill chat-header-pill--with-actions chat-header-pill--call-layout chat-thread-identity'
+                  : 'chat-header-pill chat-header-pill--call-layout chat-thread-identity'
               }
               accessibility-element={true}
               accessibility-label={convDisplay.title}
@@ -2046,19 +2061,93 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
             </view>
 
             {isBubbleMode ? (
-              <view
-                className="chat-header-orb chat-header-icon-btn chat-bubble-close-btn"
-                accessibility-element={true}
-                accessibility-label={t('chatBubble.closeWindow')}
-                accessibility-traits="button"
-                bindtap={() => {
-                  void chatBubble?.closeSystemBubbleWindow();
-                }}
-              >
-                <NavIcon name="close" size={19} color={primaryIconColor} />
+              <view className="chat-thread-header-actions">
+                <view
+                  className={
+                    callCtx?.callBusy
+                      ? 'chat-header-orb chat-thread-call-audio-btn chat-header-orb--disabled'
+                      : 'chat-header-orb chat-thread-call-audio-btn'
+                  }
+                  accessibility-element={true}
+                  accessibility-label={t('call.audioCall')}
+                  accessibility-traits="button"
+                  bindtap={() => {
+                    if (targetConvId) {
+                      void callCtx?.startCall(targetConvId, 'audio');
+                    }
+                  }}
+                >
+                  <NavIcon name="phone" size={18} color={primaryIconColor} />
+                </view>
+
+                <view
+                  className={
+                    callCtx?.callBusy
+                      ? 'chat-header-orb chat-thread-call-video-btn chat-header-orb--disabled'
+                      : 'chat-header-orb chat-thread-call-video-btn'
+                  }
+                  accessibility-element={true}
+                  accessibility-label={t('call.videoCall')}
+                  accessibility-traits="button"
+                  bindtap={() => {
+                    if (targetConvId) {
+                      void callCtx?.startCall(targetConvId, 'video');
+                    }
+                  }}
+                >
+                  <NavIcon name="video" size={18} color={primaryIconColor} />
+                </view>
+
+                <view
+                  className="chat-header-orb chat-header-icon-btn chat-bubble-close-btn"
+                  accessibility-element={true}
+                  accessibility-label={t('chatBubble.closeWindow')}
+                  accessibility-traits="button"
+                  bindtap={() => {
+                    void chatBubble?.closeSystemBubbleWindow();
+                  }}
+                >
+                  <NavIcon name="close" size={19} color={primaryIconColor} />
+                </view>
               </view>
             ) : (
               <view className="chat-thread-header-actions">
+                <view
+                  className={
+                    callCtx?.callBusy
+                      ? 'chat-header-orb chat-thread-call-audio-btn chat-header-orb--disabled'
+                      : 'chat-header-orb chat-thread-call-audio-btn'
+                  }
+                  accessibility-element={true}
+                  accessibility-label={t('call.audioCall')}
+                  accessibility-traits="button"
+                  bindtap={() => {
+                    if (targetConvId) {
+                      void callCtx?.startCall(targetConvId, 'audio');
+                    }
+                  }}
+                >
+                  <NavIcon name="phone" size={18} color={primaryIconColor} />
+                </view>
+
+                <view
+                  className={
+                    callCtx?.callBusy
+                      ? 'chat-header-orb chat-thread-call-video-btn chat-header-orb--disabled'
+                      : 'chat-header-orb chat-thread-call-video-btn'
+                  }
+                  accessibility-element={true}
+                  accessibility-label={t('call.videoCall')}
+                  accessibility-traits="button"
+                  bindtap={() => {
+                    if (targetConvId) {
+                      void callCtx?.startCall(targetConvId, 'video');
+                    }
+                  }}
+                >
+                  <NavIcon name="video" size={18} color={primaryIconColor} />
+                </view>
+
                 {showBubbleOrb && (
                   <view
                     className="chat-header-orb chat-header-icon-btn chat-thread-bubble-btn"
@@ -2101,6 +2190,77 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               </view>
             )}
           </view>
+
+          {isConversationCallLive && conversationActiveCall && (
+            <view className="chat-active-call-banner">
+              <view className="chat-active-call-banner-lead">
+                <view className="chat-active-call-dot" />
+                <NavIcon
+                  name={conversationActiveCall.callType === 'video' ? 'video' : 'phone'}
+                  size={15}
+                  color="var(--success-ink)"
+                />
+                <view className="chat-active-call-meta">
+                  <text className="chat-active-call-title" text-maxline="1">
+                    {t(
+                      conversationActiveCall.callType === 'video'
+                        ? 'call.ongoingVideo'
+                        : 'call.ongoingAudio',
+                    )}
+                  </text>
+                  {conversationActiveCall.activeParticipantCount > 0 && (
+                    <text className="chat-active-call-count" text-maxline="1">
+                      {t('call.ongoingParticipants', {
+                        count: conversationActiveCall.activeParticipantCount,
+                      })}
+                    </text>
+                  )}
+                </view>
+              </view>
+
+              {isJoinedThisCall ? (
+                <view className="chat-active-call-incall-pill">
+                  <text className="chat-active-call-incall-text" text-maxline="1">
+                    {t('call.inCall')}
+                  </text>
+                </view>
+              ) : (
+                <view
+                  className={
+                    callCtx?.callBusy
+                      ? 'chat-active-call-join-btn chat-active-call-join-btn--disabled'
+                      : 'chat-active-call-join-btn'
+                  }
+                  accessibility-element={true}
+                  accessibility-label={t('call.joinCall')}
+                  accessibility-traits="button"
+                  bindtap={() => {
+                    if (!callCtx?.callBusy) {
+                      void callCtx?.joinCall(conversationActiveCall);
+                    }
+                  }}
+                >
+                  <text className="chat-active-call-join-text" text-maxline="1">
+                    {t('call.joinCall')}
+                  </text>
+                </view>
+              )}
+            </view>
+          )}
+
+          {!!callErrorMessage && (
+            <view
+              className="chat-call-error-pill"
+              accessibility-element={true}
+              accessibility-label={callErrorMessage}
+              accessibility-traits="button"
+              bindtap={() => callCtx?.clearCallError()}
+            >
+              <text className="chat-call-error-text" text-maxline="2">
+                {callErrorMessage}
+              </text>
+            </view>
+          )}
 
           {!chatConnected && (
             <view className="chat-header-offline-pill">

@@ -20,6 +20,8 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import com.codeandcafe.blog.MiniJson.optObject
+import com.codeandcafe.blog.MiniJson.optTrimmedString
 import org.json.JSONObject
 
 /**
@@ -39,6 +41,7 @@ class ChatBubbleSseService : Service() {
 
     private lateinit var vault: SecurePrefsVault
     private lateinit var bubbleManager: ChatBubbleManager
+    private lateinit var callNotificationManager: CallNotificationManager
 
     private val sseActive = AtomicBoolean(false)
     private val sseSleepLock = Object()
@@ -62,10 +65,23 @@ class ChatBubbleSseService : Service() {
         val readerUserId: String,
     )
 
+    internal data class IncomingCallSseEvent(
+        val kind: String,
+        val callId: String,
+        val conversationId: String,
+        val callType: String,
+        val status: String,
+        val conversationKind: String,
+        val conversationTitle: String,
+        val initiatorId: String,
+        val initiatorName: String,
+    )
+
     override fun onCreate() {
         super.onCreate()
         vault = SecurePrefsVault(this)
         bubbleManager = ChatBubbleManager(this).apply { ensureChannel() }
+        callNotificationManager = CallNotificationManager(this).apply { ensureChannel() }
         isRunning.set(true)
     }
 
@@ -76,12 +92,14 @@ class ChatBubbleSseService : Service() {
 
         when (action) {
             ACTION_STOP_AND_CLEAR -> {
+                callNotificationManager.cancelIncomingCall(null)
                 stopAllAndFinish()
                 return START_NOT_STICKY
             }
 
             ACTION_MAIN_APP_FOREGROUND -> {
                 isMainAppForeground.set(true)
+                callNotificationManager.cancelIncomingCall(null)
                 if (!isEligibleToRun()) {
                     stopAllAndFinish()
                     return START_NOT_STICKY
@@ -364,6 +382,11 @@ class ChatBubbleSseService : Service() {
             return
         }
         val myUserId = vault.getUserId()?.trim().orEmpty()
+        val callEvent = parseCallSseEventJson(dataJson)
+        if (callEvent != null) {
+            handleCallSseEvent(callEvent, myUserId)
+            return
+        }
         val parsed = parseChatSseEventJson(dataJson) ?: return
 
         if (parsed.kind == "conversation_read") {
@@ -416,6 +439,40 @@ class ChatBubbleSseService : Service() {
                 timestampMs = System.currentTimeMillis(),
             ),
             isAppForeground = false,
+        )
+    }
+
+    private fun handleCallSseEvent(event: IncomingCallSseEvent, myUserId: String) {
+        if (event.kind == "call_ended") {
+            callNotificationManager.cancelIncomingCall(event.callId)
+            return
+        }
+        if (event.kind == "call_updated" &&
+            (event.status == "ended" || event.status == "missed" || event.status == "declined")
+        ) {
+            callNotificationManager.cancelIncomingCall(event.callId)
+            return
+        }
+        if (!shouldShowIncomingCallNotification(
+                kind = event.kind,
+                initiatorId = event.initiatorId,
+                myUserId = myUserId,
+                isMainAppForeground = isMainAppForeground.get(),
+                callId = event.callId,
+                conversationId = event.conversationId,
+            )
+        ) {
+            return
+        }
+        callNotificationManager.showIncomingCall(
+            CallNotificationManager.IncomingCallPayload(
+                callId = event.callId,
+                conversationId = event.conversationId,
+                callType = event.callType,
+                callerName = event.initiatorName,
+                conversationTitle = event.conversationTitle,
+                isGroup = event.conversationKind.equals("group", ignoreCase = true),
+            ),
         )
     }
 
@@ -549,6 +606,67 @@ class ChatBubbleSseService : Service() {
                 return false
             }
             return true
+        }
+
+        internal fun shouldShowIncomingCallNotification(
+            kind: String,
+            initiatorId: String,
+            myUserId: String,
+            isMainAppForeground: Boolean,
+            callId: String,
+            conversationId: String,
+        ): Boolean {
+            if (kind != "call_started") return false
+            if (isMainAppForeground) return false
+            if (callId.isBlank() || conversationId.isBlank()) return false
+            if (myUserId.isNotBlank() && initiatorId.isNotBlank() && initiatorId == myUserId) {
+                return false
+            }
+            return true
+        }
+
+        internal fun parseCallSseEventJson(dataJson: String): IncomingCallSseEvent? {
+            val root = MiniJson.parseObject(dataJson) ?: return null
+            val kind = root.optTrimmedString("kind")
+            if (kind != "call_started" && kind != "call_updated" && kind != "call_ended") {
+                return null
+            }
+            val callObj = root.optObject("call")
+            val callId = callObj.optTrimmedString("id")
+                .ifEmpty { root.optTrimmedString("callId") }
+            if (callId.isEmpty()) return null
+
+            val conversationId = callObj.optTrimmedString("conversationId")
+                .ifEmpty { root.optTrimmedString("conversationId") }
+            if (kind == "call_started" && conversationId.isEmpty()) {
+                return null
+            }
+
+            val callType = CallNotificationManager.normalizeCallType(
+                callObj.optTrimmedString("callType")
+                    .ifEmpty { root.optTrimmedString("callType") },
+            )
+            val status = callObj.optTrimmedString("status")
+            val conversationKind = callObj.optTrimmedString("conversationKind")
+            val conversationTitle = callObj.optTrimmedString("conversationTitle")
+
+            val initiatorObj = callObj.optObject("initiator")
+            val initiatorId = initiatorObj.optTrimmedString("id")
+                .ifEmpty { callObj.optTrimmedString("initiatorId") }
+            val initiatorName = initiatorObj.optTrimmedString("fullName")
+                .ifEmpty { initiatorObj.optTrimmedString("username") }
+
+            return IncomingCallSseEvent(
+                kind = kind,
+                callId = callId,
+                conversationId = conversationId,
+                callType = callType,
+                status = status,
+                conversationKind = conversationKind,
+                conversationTitle = conversationTitle,
+                initiatorId = initiatorId,
+                initiatorName = initiatorName,
+            )
         }
 
         private fun JSONObject.optNonNullString(key: String): String {

@@ -150,6 +150,8 @@ export interface AppContextValue {
   copyTextToClipboard: (text: string) => Promise<boolean>;
   dmPostAuthor: (post: IPostItem) => Promise<void>;
   markChatRead: (conversationId: string) => Promise<void>;
+  subscribeCallEvents: (listener: (payload: ChatStreamPayload) => void) => () => void;
+  subscribeCallResync: (listener: () => void) => () => void;
   openExternalUrl: (url: string) => boolean;
   openDirectChatByUsername: (username: string) => Promise<void>;
 }
@@ -723,6 +725,25 @@ export function AppProvider({
 
   const backHandlersRef = useRef<Map<string, RegisteredBackHandler>>(new Map());
   const [backHandlerCount, setBackHandlerCount] = useState<number>(0);
+  const callEventListenersRef = useRef<Set<(payload: ChatStreamPayload) => void>>(new Set());
+  const callResyncListenersRef = useRef<Set<() => void>>(new Set());
+
+  const subscribeCallEvents = useCallback(
+    (listener: (payload: ChatStreamPayload) => void) => {
+      callEventListenersRef.current.add(listener);
+      return () => {
+        callEventListenersRef.current.delete(listener);
+      };
+    },
+    [],
+  );
+
+  const subscribeCallResync = useCallback((listener: () => void) => {
+    callResyncListenersRef.current.add(listener);
+    return () => {
+      callResyncListenersRef.current.delete(listener);
+    };
+  }, []);
 
   const chatConversationsRef = useRef<IChatConversation[]>(chatConversations);
   chatConversationsRef.current = chatConversations;
@@ -2465,6 +2486,18 @@ export function AppProvider({
             prev.map((item) => (item.id === targetId ? { ...item, unreadCount: 0 } : item)),
           );
         }
+      } else if (
+        payload.kind === 'call_started' ||
+        payload.kind === 'call_updated' ||
+        payload.kind === 'call_ended'
+      ) {
+        for (const listener of Array.from(callEventListenersRef.current)) {
+          try {
+            listener(payload);
+          } catch {
+            // Isolate call listener errors from chat SSE pipeline
+          }
+        }
       }
     };
 
@@ -2495,6 +2528,15 @@ export function AppProvider({
         if (activeConvId && (hasConnectedOnce || chatMessagesRef.current[activeConvId] === undefined)) {
           resyncThreadMessages(activeConvId);
         }
+        if (hasConnectedOnce) {
+          for (const listener of Array.from(callResyncListenersRef.current)) {
+            try {
+              listener();
+            } catch {
+              // Ignore call resync listener errors
+            }
+          }
+        }
         hasConnectedOnce = true;
       },
       () => {
@@ -2505,6 +2547,13 @@ export function AppProvider({
         const activeConvId = activeChatConversationIdRef.current;
         if (activeConvId) {
           resyncThreadMessages(activeConvId);
+        }
+        for (const listener of Array.from(callResyncListenersRef.current)) {
+          try {
+            listener();
+          } catch {
+            // Ignore call resync listener errors
+          }
         }
       },
     );
@@ -2616,6 +2665,8 @@ export function AppProvider({
       copyTextToClipboard,
       dmPostAuthor,
       markChatRead,
+      subscribeCallEvents,
+      subscribeCallResync,
       openExternalUrl,
       openDirectChatByUsername,
     }),
@@ -2692,6 +2743,8 @@ export function AppProvider({
       copyTextToClipboard,
       dmPostAuthor,
       markChatRead,
+      subscribeCallEvents,
+      subscribeCallResync,
       openExternalUrl,
       openDirectChatByUsername,
     ],

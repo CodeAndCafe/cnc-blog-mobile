@@ -1,3 +1,5 @@
+import type { IChatCall } from './call';
+
 export type LanguageCode = 'en' | 'vi' | 'ja';
 
 export type ThemeMode = 'dark' | 'light';
@@ -493,13 +495,17 @@ export type ChatStreamEventKind =
   | 'message_created'
   | 'conversation_created'
   | 'conversation_updated'
-  | 'conversation_read';
+  | 'conversation_read'
+  | 'call_started'
+  | 'call_updated'
+  | 'call_ended';
 
 export interface ChatStreamPayload {
   kind: ChatStreamEventKind;
   totalUnread: number;
   conversation?: IChatConversation | null;
   message?: IChatMessage | null;
+  call?: IChatCall | null;
   conversationId?: string | null;
   readerUserId?: string | null;
   lastReadAt?: string | null;
@@ -581,3 +587,4 @@ export type SimpleRouteName = Exclude<ScreenRoute['name'], 'post-detail' | 'edit
 export type ReplaceableRoute = ScreenRoute | SimpleRouteName;
 
 export * from './chatBubble';
+export * from './call';

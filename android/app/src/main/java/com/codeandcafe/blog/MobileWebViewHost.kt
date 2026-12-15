@@ -16,6 +16,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -62,6 +63,12 @@ class MobileWebViewHost(
     private val onRequestNotificationPermission: () -> Boolean,
     private val onCloseBubble: () -> Boolean,
     private val onPageFinishedExtra: (() -> Unit)? = null,
+    private val getCallPermissions: () -> CallPermissionsStatus = { CallPermissionsStatus() },
+    private val onRequestCallPermissions: (Boolean) -> Boolean = { false },
+    private val onSetCallAudioMode: (Boolean, Boolean) -> Boolean = { _, _ -> false },
+    private val onSetSpeakerphone: (Boolean) -> Boolean = { false },
+    private val onSetKeepScreenOn: (Boolean) -> Boolean = { false },
+    private val onOpenCallInMainApp: (String) -> Boolean = { false },
 ) {
 
     lateinit var rootContainer: FrameLayout
@@ -90,6 +97,14 @@ class MobileWebViewHost(
 
     @Volatile
     private var pendingBubbleStatusJson: String? = null
+
+    @Volatile
+    private var pendingCallActionJson: String? = null
+
+    @Volatile
+    private var pendingCallPermissionsResultJson: String? = null
+
+    private var pendingWebRtcPermissionRequest: PermissionRequest? = null
 
     fun installRootViews(): FrameLayout {
         rootContainer = FrameLayout(activity).apply {
@@ -209,7 +224,7 @@ class MobileWebViewHost(
             setSupportZoom(false)
             builtInZoomControls = false
             displayZoomControls = false
-            mediaPlaybackRequiresUserGesture = true
+            mediaPlaybackRequiresUserGesture = false
             cacheMode = WebSettings.LOAD_DEFAULT
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(false)
@@ -315,6 +330,12 @@ class MobileWebViewHost(
             onAuthSessionChanged = { hasSession ->
                 handleAuthSessionChanged(hasSession)
             },
+            readCallPermissionsStatus = getCallPermissions,
+            onRequestCallPermissions = onRequestCallPermissions,
+            onSetCallAudioMode = onSetCallAudioMode,
+            onSetSpeakerphone = onSetSpeakerphone,
+            onSetKeepScreenOn = onSetKeepScreenOn,
+            onOpenCallInMainApp = onOpenCallInMainApp,
         )
         created.addJavascriptInterface(bridge, BRIDGE_NAME)
 
@@ -324,6 +345,22 @@ class MobileWebViewHost(
                 callback: GeolocationPermissions.Callback?,
             ) {
                 callback?.invoke(origin, false, false)
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                activity.runOnUiThread {
+                    handleWebRtcPermissionRequest(request)
+                }
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                if (request == null) return
+                activity.runOnUiThread {
+                    if (pendingWebRtcPermissionRequest === request) {
+                        pendingWebRtcPermissionRequest = null
+                    }
+                }
             }
         }
 
@@ -369,6 +406,14 @@ class MobileWebViewHost(
                     pendingBubbleStatusJson = null
                     evaluateBubbleStatusChanged(statusJson)
                 }
+                pendingCallPermissionsResultJson?.let { permsJson ->
+                    pendingCallPermissionsResultJson = null
+                    evaluateCallPermissionsResult(permsJson)
+                }
+                pendingCallActionJson?.let { actionJson ->
+                    pendingCallActionJson = null
+                    evaluateCallAction(actionJson)
+                }
             }
 
             override fun onReceivedError(
@@ -409,6 +454,11 @@ class MobileWebViewHost(
     }
 
     fun destroyWebView() {
+        val pendingPerm = pendingWebRtcPermissionRequest
+        pendingWebRtcPermissionRequest = null
+        if (pendingPerm != null) {
+            safeDenyPermissionRequest(pendingPerm)
+        }
         val current = webView ?: return
         webView = null
         pageFinished = false
@@ -507,6 +557,31 @@ class MobileWebViewHost(
         }
     }
 
+    fun dispatchCallAction(payloadJson: String) {
+        val cleanJson = payloadJson.trim()
+        if (cleanJson.isEmpty()) return
+        activity.runOnUiThread {
+            if (!pageFinished || webView == null) {
+                pendingCallActionJson = cleanJson
+            } else {
+                evaluateCallAction(cleanJson)
+            }
+        }
+    }
+
+    fun dispatchCallPermissionsResult(statusJson: String) {
+        val cleanJson = statusJson.trim()
+        if (cleanJson.isEmpty()) return
+        activity.runOnUiThread {
+            resolvePendingWebRtcPermissionRequest()
+            if (!pageFinished || webView == null) {
+                pendingCallPermissionsResultJson = cleanJson
+            } else {
+                evaluateCallPermissionsResult(cleanJson)
+            }
+        }
+    }
+
     fun computeTextZoom(config: Configuration = activity.resources.configuration): Int {
         return (config.fontScale * 100).toInt().coerceIn(85, 200)
     }
@@ -549,6 +624,99 @@ class MobileWebViewHost(
             "window.__cncBubbleStatusChanged && window.__cncBubbleStatusChanged($quotedJson)",
             null,
         )
+    }
+
+    private fun evaluateCallAction(payloadJson: String) {
+        val quotedJson = JSONObject.quote(payloadJson)
+        webView?.evaluateJavascript(
+            "window.__cncCallAction && window.__cncCallAction($quotedJson)",
+            null,
+        )
+    }
+
+    private fun evaluateCallPermissionsResult(statusJson: String) {
+        val quotedJson = JSONObject.quote(statusJson)
+        webView?.evaluateJavascript(
+            "window.__cncCallPermissionsResult && window.__cncCallPermissionsResult($quotedJson)",
+            null,
+        )
+    }
+
+    private fun handleWebRtcPermissionRequest(request: PermissionRequest) {
+        if (activity.isFinishing || activity.isDestroyed || !isTrustedCallOrigin(request.origin, isBubble)) {
+            safeDenyPermissionRequest(request)
+            return
+        }
+
+        val requestedKnown = filterKnownWebRtcResources(request.resources)
+        if (requestedKnown.isEmpty()) {
+            safeDenyPermissionRequest(request)
+            return
+        }
+
+        val perms = getCallPermissions()
+        val grantable = filterGrantableWebRtcResources(
+            requestedResources = requestedKnown.toTypedArray(),
+            hasMicrophonePermission = perms.microphone,
+            hasCameraPermission = perms.camera,
+        )
+        if (grantable.size == requestedKnown.size) {
+            safeGrantPermissionRequest(request, grantable.toTypedArray())
+            return
+        }
+
+        val previousPending = pendingWebRtcPermissionRequest
+        pendingWebRtcPermissionRequest = request
+        if (previousPending != null && previousPending !== request) {
+            safeDenyPermissionRequest(previousPending)
+        }
+
+        val requireCamera = requestedKnown.contains(WEBRTC_RESOURCE_VIDEO_CAPTURE)
+        val launched = onRequestCallPermissions(requireCamera)
+        if (!launched && pendingWebRtcPermissionRequest === request) {
+            pendingWebRtcPermissionRequest = null
+            if (grantable.isNotEmpty()) {
+                safeGrantPermissionRequest(request, grantable.toTypedArray())
+            } else {
+                safeDenyPermissionRequest(request)
+            }
+        }
+    }
+
+    private fun resolvePendingWebRtcPermissionRequest() {
+        val pending = pendingWebRtcPermissionRequest ?: return
+        pendingWebRtcPermissionRequest = null
+        if (activity.isFinishing || activity.isDestroyed || !isTrustedCallOrigin(pending.origin, isBubble)) {
+            safeDenyPermissionRequest(pending)
+            return
+        }
+        val perms = getCallPermissions()
+        val grantable = filterGrantableWebRtcResources(
+            requestedResources = pending.resources,
+            hasMicrophonePermission = perms.microphone,
+            hasCameraPermission = perms.camera,
+        )
+        if (grantable.isNotEmpty()) {
+            safeGrantPermissionRequest(pending, grantable.toTypedArray())
+        } else {
+            safeDenyPermissionRequest(pending)
+        }
+    }
+
+    private fun safeGrantPermissionRequest(request: PermissionRequest, resources: Array<String>) {
+        try {
+            request.grant(resources)
+        } catch (_: Throwable) {
+            // Ignore stale or already-resolved WebView permission requests.
+        }
+    }
+
+    private fun safeDenyPermissionRequest(request: PermissionRequest) {
+        try {
+            request.deny()
+        } catch (_: Throwable) {
+            // Ignore stale or already-resolved WebView permission requests.
+        }
     }
 
     private fun getSystemTheme(config: Configuration = activity.resources.configuration): String {
@@ -805,10 +973,47 @@ class MobileWebViewHost(
         const val ENTRY_URL = "https://codeandcafe.com/_mobile/index.html"
         const val BRIDGE_NAME = "AndroidBridge"
 
-        val COLOR_BG_DARK = Color.parseColor("#07080C")
-        val COLOR_BG_LIGHT = Color.parseColor("#F2F2F7")
-        val COLOR_AMBER = Color.parseColor("#D9823B")
+        const val WEBRTC_RESOURCE_AUDIO_CAPTURE = "android.webkit.resource.AUDIO_CAPTURE"
+        const val WEBRTC_RESOURCE_VIDEO_CAPTURE = "android.webkit.resource.VIDEO_CAPTURE"
+
+        const val COLOR_BG_DARK = 0xFF07080C.toInt()
+        const val COLOR_BG_LIGHT = 0xFFF2F2F7.toInt()
+        const val COLOR_AMBER = 0xFFD9823B.toInt()
 
         private const val SERVICE_STATUS_SYNC_DELAY_MS = 250L
+
+        internal fun isTrustedCallOrigin(scheme: String?, host: String?, isBubble: Boolean): Boolean {
+            if (isBubble) return false
+            return scheme.equals("https", ignoreCase = true) &&
+                host.equals(APP_DOMAIN, ignoreCase = true)
+        }
+
+        internal fun isTrustedCallOrigin(origin: Uri?, isBubble: Boolean): Boolean {
+            if (origin == null) return false
+            return isTrustedCallOrigin(origin.scheme, origin.host, isBubble)
+        }
+
+        internal fun filterKnownWebRtcResources(requestedResources: Array<String>?): List<String> {
+            if (requestedResources.isNullOrEmpty()) return emptyList()
+            return requestedResources.distinct().filter { resource ->
+                resource == WEBRTC_RESOURCE_AUDIO_CAPTURE ||
+                    resource == WEBRTC_RESOURCE_VIDEO_CAPTURE
+            }
+        }
+
+        internal fun filterGrantableWebRtcResources(
+            requestedResources: Array<String>?,
+            hasMicrophonePermission: Boolean,
+            hasCameraPermission: Boolean,
+        ): List<String> {
+            if (requestedResources.isNullOrEmpty()) return emptyList()
+            return requestedResources.distinct().filter { resource ->
+                when (resource) {
+                    WEBRTC_RESOURCE_AUDIO_CAPTURE -> hasMicrophonePermission
+                    WEBRTC_RESOURCE_VIDEO_CAPTURE -> hasCameraPermission
+                    else -> false
+                }
+            }
+        }
     }
 }

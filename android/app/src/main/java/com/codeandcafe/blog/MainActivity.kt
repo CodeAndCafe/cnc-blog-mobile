@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Dialog
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
@@ -15,6 +16,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -29,6 +31,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
@@ -41,6 +44,8 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var vault: SecurePrefsVault
     private lateinit var bubbleManager: ChatBubbleManager
+    private lateinit var callAudioManager: CallAudioManager
+    private lateinit var callNotificationManager: CallNotificationManager
     private lateinit var webViewHost: MobileWebViewHost
 
     private var ssoDialog: Dialog? = null
@@ -82,15 +87,32 @@ class MainActivity : AppCompatActivity() {
         webViewHost.dispatchBubbleStatusChanged(bubbleManager.getBubbleStatus().toJsonString())
     }
 
+    private val callPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { _ ->
+        webViewHost.dispatchCallPermissionsResult(readCallPermissionsStatus().toJsonString())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         registerActiveInstance(this)
 
-        initialConversationId = ChatBubbleManager.extractConversationId(intent)
+        val initialCallActionJson = CallNotificationManager.extractCallActionJson(intent)
+        initialConversationId = if (initialCallActionJson.isNullOrBlank()) {
+            ChatBubbleManager.extractConversationId(intent)
+        } else {
+            null
+        }
         vault = SecurePrefsVault(this)
         bubbleManager = ChatBubbleManager(this).apply { ensureChannel() }
-        if (!initialConversationId.isNullOrBlank()) {
+        callAudioManager = CallAudioManager(this)
+        callNotificationManager = CallNotificationManager(this).apply { ensureChannel() }
+        if (!initialCallActionJson.isNullOrBlank()) {
+            callNotificationManager.cancelIncomingCall(null)
+            bubbleManager.dismissAllBubbles()
+            BubbleChatActivity.finishAllActive()
+        } else if (!initialConversationId.isNullOrBlank()) {
             bubbleManager.dismissAllBubbles()
             BubbleChatActivity.finishAllActive()
         }
@@ -120,12 +142,39 @@ class MainActivity : AppCompatActivity() {
                     dispatchImeInsetsToWebView(currentImeBottomDp, currentImeVisible)
                 }
             },
+            getCallPermissions = { readCallPermissionsStatus() },
+            onRequestCallPermissions = { requireCamera ->
+                requestCallPermissions(requireCamera)
+            },
+            onSetCallAudioMode = { active, speakerOn ->
+                callAudioManager.setCallAudioMode(active, speakerOn)
+            },
+            onSetSpeakerphone = { enabled ->
+                callAudioManager.setSpeakerphone(enabled)
+            },
+            onSetKeepScreenOn = { enabled ->
+                setKeepScreenOn(enabled)
+            },
+            onOpenCallInMainApp = { payloadJson ->
+                if (payloadJson.isBlank() || isFinishing || isDestroyed) {
+                    false
+                } else {
+                    callNotificationManager.cancelIncomingCall(null)
+                    bubbleManager.dismissAllBubbles()
+                    BubbleChatActivity.finishAllActive()
+                    webViewHost.dispatchCallAction(payloadJson)
+                    true
+                }
+            },
         )
 
         val rootContainer = webViewHost.installRootViews()
         installEdgeToEdgeInsets(rootContainer)
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
         webViewHost.mountWebView()
+        if (!initialCallActionJson.isNullOrBlank()) {
+            webViewHost.dispatchCallAction(initialCallActionJson)
+        }
     }
 
     private fun installEdgeToEdgeInsets(rootContainer: View) {
@@ -253,6 +302,14 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        val callActionJson = CallNotificationManager.extractCallActionJson(intent)
+        if (!callActionJson.isNullOrBlank()) {
+            callNotificationManager.cancelIncomingCall(null)
+            bubbleManager.dismissAllBubbles()
+            BubbleChatActivity.finishAllActive()
+            webViewHost.dispatchCallAction(callActionJson)
+            return
+        }
         val conversationId = ChatBubbleManager.extractConversationId(intent)
         if (!conversationId.isNullOrBlank()) {
             bubbleManager.dismissAllBubbles()
@@ -271,6 +328,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isActivityResumed = true
+        callNotificationManager.cancelIncomingCall(null)
         ChatBubbleSseService.notifyMainAppForeground(this)
         if (vault.hasAuthSession() &&
             vault.isSystemBubbleEnabled() &&
@@ -293,9 +351,75 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         unregisterActiveInstance(this)
+        callAudioManager.release()
+        try {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } catch (_: Throwable) {
+            // Ignore teardown window errors.
+        }
         dismissSsoDialog()
         webViewHost.onDestroy()
         super.onDestroy()
+    }
+
+    private fun readCallPermissionsStatus(): CallPermissionsStatus {
+        val hasCamera = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasMicrophone = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasBluetoothConnect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.BLUETOOTH_CONNECT,
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        return CallPermissionsStatus(
+            camera = hasCamera,
+            microphone = hasMicrophone,
+            bluetoothConnect = hasBluetoothConnect,
+        )
+    }
+
+    private fun requestCallPermissions(requireCamera: Boolean): Boolean {
+        if (isFinishing || isDestroyed) return false
+        val current = readCallPermissionsStatus()
+        val missing = buildMissingCallPermissions(
+            sdkInt = Build.VERSION.SDK_INT,
+            requireCamera = requireCamera,
+            hasMicrophone = current.microphone,
+            hasCamera = current.camera,
+            hasBluetoothConnect = current.bluetoothConnect,
+        )
+        if (missing.isEmpty()) {
+            webViewHost.dispatchCallPermissionsResult(current.toJsonString())
+            return true
+        }
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                callPermissionsLauncher.launch(missing.toTypedArray())
+            }
+        }
+        return true
+    }
+
+    private fun setKeepScreenOn(enabled: Boolean): Boolean {
+        if (isFinishing || isDestroyed) return false
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                if (enabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
+        return true
     }
 
     private fun requestPostNotificationsPermission(): Boolean {
@@ -582,6 +706,26 @@ class MainActivity : AppCompatActivity() {
             val host = synchronized(instanceLock) { activeInstance?.get() } ?: return
             if (host.isFinishing || host.isDestroyed) return
             host.webViewHost.dispatchCloseChatThread(conversationId)
+        }
+
+        internal fun buildMissingCallPermissions(
+            sdkInt: Int,
+            requireCamera: Boolean,
+            hasMicrophone: Boolean,
+            hasCamera: Boolean,
+            hasBluetoothConnect: Boolean,
+        ): List<String> {
+            return buildList {
+                if (!hasMicrophone) {
+                    add(Manifest.permission.RECORD_AUDIO)
+                }
+                if (requireCamera && !hasCamera) {
+                    add(Manifest.permission.CAMERA)
+                }
+                if (sdkInt >= Build.VERSION_CODES.S && !hasBluetoothConnect) {
+                    add(Manifest.permission.BLUETOOTH_CONNECT)
+                }
+            }
         }
 
         internal fun isTrustedRauthyStartUrl(rawUrl: String): Boolean {

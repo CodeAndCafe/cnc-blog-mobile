@@ -21,6 +21,12 @@ export interface NativeAndroidBridge {
   dismissChatBubble?: (conversationId: string) => boolean;
   openConversationInMainApp?: (conversationId: string) => boolean;
   closeBubble?: () => boolean;
+  getCallPermissionsStatus?: () => string;
+  requestCallPermissions?: (requireCamera: boolean) => boolean;
+  setCallAudioMode?: (active: boolean, speakerOn: boolean) => boolean;
+  setSpeakerphone?: (enabled: boolean) => boolean;
+  setKeepScreenOn?: (enabled: boolean) => boolean;
+  openCallInMainApp?: (payloadJson: string) => boolean;
 }
 
 interface LynxViewJSXProps
@@ -53,7 +59,10 @@ declare global {
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;
     __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
     __cncOpenConversation?: (conversationId: string) => void;
+    __cncCloseChatThread?: () => void;
     __cncBubbleStatusChanged?: (statusJson: string) => void;
+    __cncCallPermissionsResult?: (statusJson: string) => void;
+    __cncCallAction?: (payloadJson: string) => void;
   }
 }
 

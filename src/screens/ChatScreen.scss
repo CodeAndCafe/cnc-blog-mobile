@@ -545,7 +545,7 @@
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-shrink: 0;
   pointer-events: none;
 }
@@ -586,6 +586,10 @@
   box-shadow: var(--pill-selected-shadow);
 }
 
+.chat-header-orb--disabled {
+  opacity: 0.52;
+}
+
 .chat-header-pill {
   display: flex;
   flex-direction: row;
@@ -618,6 +622,11 @@
 
 .chat-header-pill--with-actions {
   max-width: calc(100% - 156px);
+}
+
+.chat-header-pill--call-layout {
+  flex: 1 1 0;
+  max-width: none;
 }
 
 .chat-thread-title-wrap {
@@ -703,6 +712,156 @@
   text-align: center;
 }
 
+/* Ongoing Active Call Banner & Call Error Pill (Zero extra backdrop-filter) */
+.chat-active-call-banner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 6px 8px 6px 12px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-glass);
+  pointer-events: auto;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.chat-active-call-banner-lead {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chat-active-call-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: #16a34a;
+  flex-shrink: 0;
+}
+
+.chat-active-call-meta {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+
+.chat-active-call-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 16px;
+  color: var(--color-01);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-active-call-count {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  color: var(--success-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-active-call-join-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: #16a34a;
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.28),
+    0 4px 12px rgba(22, 163, 74, 0.28);
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+
+  &:active {
+    opacity: 0.88;
+    transform: scale(0.96);
+  }
+}
+
+.chat-active-call-join-btn--disabled {
+  opacity: 0.55;
+}
+
+.chat-active-call-join-text {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 16px;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.chat-active-call-incall-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: var(--success-bg);
+  flex-shrink: 0;
+}
+
+.chat-active-call-incall-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--success-ink);
+  white-space: nowrap;
+}
+
+.chat-call-error-pill {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 6px 14px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: var(--danger-bg);
+  box-shadow: var(--shadow-glass);
+  pointer-events: auto;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.chat-call-error-text {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--danger-ink);
+  text-align: center;
+}
+
 /* ============================================================
    Messages List & Apple iMessage Bubbles
    ============================================================ */
@@ -737,6 +896,14 @@
 
 .chat-messages-list--offline {
   padding-top: calc(98px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));
+}
+
+.chat-messages-list--has-call-banner {
+  padding-top: calc(122px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));
+}
+
+.chat-messages-list--offline.chat-messages-list--has-call-banner {
+  padding-top: calc(150px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));
 }
 
 .chat-messages-list--has-error {
@@ -1940,6 +2107,8 @@
 .app-shell.a11y-more-contrast .chat-header-orb,
 .app-shell.a11y-more-contrast .chat-header-pill,
 .app-shell.a11y-more-contrast .chat-header-feedback-pill,
+.app-shell.a11y-more-contrast .chat-active-call-banner,
+.app-shell.a11y-more-contrast .chat-call-error-pill,
 .app-shell.a11y-more-contrast .chat-send-btn--idle,
 .app-shell.a11y-more-contrast .chat-bubble--peer,
 .app-shell.a11y-more-contrast .chat-toolbar-icon-btn,

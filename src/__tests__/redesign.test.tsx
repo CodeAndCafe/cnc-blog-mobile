@@ -359,6 +359,7 @@ describe('2. Apple HIG Two-Layer Liquid Glass & ReactLynx CSS Hygiene', () => {
       'ForwardPostSheet.scss',
       'ExternalShareSheet.scss',
       'DeletePostSheet.scss',
+      'IncomingCallSheet.scss',
       'ChatScreen.scss',
       'LynxInput.scss',
       'HomeScreen.scss',
@@ -729,6 +730,10 @@ describe('2. Apple HIG Two-Layer Liquid Glass & ReactLynx CSS Hygiene', () => {
       {
         selector: '.delete-post-sheet-card',
         ownerPath: ['src', 'components', 'DeletePostSheet.scss'],
+      },
+      {
+        selector: '.incoming-call-sheet-card',
+        ownerPath: ['src', 'components', 'IncomingCallSheet.scss'],
       },
       { selector: '.chat-sheet-card', ownerPath: ['src', 'screens', 'ChatScreen.scss'] },
     ];

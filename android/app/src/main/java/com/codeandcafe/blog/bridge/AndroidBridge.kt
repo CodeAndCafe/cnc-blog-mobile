@@ -2,6 +2,7 @@ package com.codeandcafe.blog.bridge
 
 import android.net.Uri
 import android.webkit.JavascriptInterface
+import com.codeandcafe.blog.CallPermissionsStatus
 import com.codeandcafe.blog.ChatBubbleManager
 import com.codeandcafe.blog.SecurePrefsVault
 import org.json.JSONObject
@@ -45,6 +46,12 @@ class AndroidBridge(
     private val onOpenConversationInMainApp: (String) -> Boolean = { false },
     private val onCloseBubble: () -> Boolean = { false },
     private val onAuthSessionChanged: (Boolean) -> Unit = {},
+    private val readCallPermissionsStatus: () -> CallPermissionsStatus = { CallPermissionsStatus() },
+    private val onRequestCallPermissions: (Boolean) -> Boolean = { false },
+    private val onSetCallAudioMode: (Boolean, Boolean) -> Boolean = { _, _ -> false },
+    private val onSetSpeakerphone: (Boolean) -> Boolean = { false },
+    private val onSetKeepScreenOn: (Boolean) -> Boolean = { false },
+    private val onOpenCallInMainApp: (String) -> Boolean = { false },
 ) {
 
     @JavascriptInterface
@@ -257,8 +264,43 @@ class AndroidBridge(
         return onCloseBubble()
     }
 
+    @JavascriptInterface
+    fun getCallPermissionsStatus(): String {
+        return readCallPermissionsStatus().toJsonString()
+    }
+
+    @JavascriptInterface
+    fun requestCallPermissions(requireCamera: Boolean): Boolean {
+        return onRequestCallPermissions(requireCamera)
+    }
+
+    @JavascriptInterface
+    fun setCallAudioMode(active: Boolean, speakerOn: Boolean): Boolean {
+        return onSetCallAudioMode(active, speakerOn)
+    }
+
+    @JavascriptInterface
+    fun setSpeakerphone(enabled: Boolean): Boolean {
+        return onSetSpeakerphone(enabled)
+    }
+
+    @JavascriptInterface
+    fun setKeepScreenOn(enabled: Boolean): Boolean {
+        return onSetKeepScreenOn(enabled)
+    }
+
+    @JavascriptInterface
+    fun openCallInMainApp(payloadJson: String?): Boolean {
+        val trimmed = payloadJson?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > MAX_CALL_PAYLOAD_LENGTH) {
+            return false
+        }
+        return onOpenCallInMainApp(trimmed)
+    }
+
     companion object {
         private const val MAX_BUBBLE_PAYLOAD_LENGTH = 16_384
+        private const val MAX_CALL_PAYLOAD_LENGTH = 16_384
         private const val MAX_CONVERSATION_ID_LENGTH = 256
     }
 }

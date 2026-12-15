@@ -23,7 +23,8 @@
   },
   "dependencies": {
     "@lynx-js/react": "^0.129.5",
-    "dayjs": "^1.11.23"
+    "dayjs": "^1.11.23",
+    "livekit-client": "^2.26.3"
   },
   "devDependencies": {
     "@lynx-js/lynx-core": "^0.1.4",

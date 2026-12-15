@@ -7,6 +7,7 @@ import { BottomTabBar } from './components/BottomTabBar';
 import { ExternalShareSheet } from './components/ExternalShareSheet';
 import { ForwardPostSheet } from './components/ForwardPostSheet';
 import { HeaderBar } from './components/HeaderBar';
+import { IncomingCallSheet } from './components/IncomingCallSheet';
 import { NotificationsSheet } from './components/NotificationsSheet';
 import { NotificationToast } from './components/NotificationToast';
 import {
@@ -20,6 +21,7 @@ import { HomeScreen } from './screens/HomeScreen';
 import { AboutScreen, NewPostScreen } from './screens/NewPostAndAboutScreens';
 import { PostDetailScreen } from './screens/PostDetailScreen';
 import { AppProvider, useApp } from './store/AppContext';
+import { CallProvider } from './store/CallContext';
 import { ChatBubbleProvider } from './store/ChatBubbleContext';
 
 interface MediaQueryListLike {
@@ -302,6 +304,7 @@ function AppShell() {
       <NotificationsSheet />
       <ForwardPostSheet />
       <ExternalShareSheet />
+      <IncomingCallSheet />
       <NotificationToast />
     </view>
   );
@@ -311,7 +314,9 @@ export function App() {
   return (
     <AppProvider>
       <ChatBubbleProvider>
-        <AppShell />
+        <CallProvider>
+          <AppShell />
+        </CallProvider>
       </ChatBubbleProvider>
     </AppProvider>
   );

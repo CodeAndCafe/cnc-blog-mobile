@@ -490,5 +490,32 @@
     "platformsLabel": "SNSへすばやく共有",
     "forwardInApp": "CNC Messenger で転送",
     "forwardInAppHint": "Code & Cafe のグループやDMへ送信"
+  },
+  "call": {
+    "audioCall": "音声通話",
+    "videoCall": "ビデオ通話",
+    "incomingAudio": "音声通話の着信",
+    "incomingVideo": "ビデオ通話の着信",
+    "incomingGroupAudio": "{{caller}}さんがグループ音声通話を開始しました",
+    "incomingGroupVideo": "{{caller}}さんがグループビデオ通話を開始しました",
+    "acceptAudio": "音声で応答",
+    "acceptVideo": "ビデオで応答",
+    "decline": "拒否",
+    "joinCall": "参加",
+    "inCall": "通話中",
+    "ongoingAudio": "音声通話が進行中",
+    "ongoingVideo": "ビデオ通話が進行中",
+    "ongoingParticipants": "{{count}}人が参加中",
+    "connecting": "接続中...",
+    "ringing": "呼び出し中...",
+    "reconnecting": "再接続中...",
+    "leave": "通話を退出",
+    "endForAll": "全員の通話を終了",
+    "notConfigured": "このサーバーでは音声・ビデオ通話が設定されていません。",
+    "alreadyEnded": "この通話はすでに終了しました。",
+    "permissionDenied": "通話にはマイクまたはカメラの権限が必要です。",
+    "startError": "通話を開始できませんでした。もう一度お試しください。",
+    "joinError": "通話に参加できませんでした。もう一度お試しください。",
+    "connectionError": "通話ルームへの接続が切れました。"
   }
 }

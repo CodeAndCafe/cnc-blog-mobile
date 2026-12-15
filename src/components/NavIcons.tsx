@@ -41,7 +41,10 @@ export type NavIconName =
   | 'send'
   | 'bubble'
   | 'minimize'
-  | 'expand';
+  | 'expand'
+  | 'phone'
+  | 'video'
+  | 'phone-off';
 
 export interface NavIconProps {
   name: NavIconName;
@@ -244,6 +247,21 @@ function getSvgInnerMarkup(name: NavIconName, color: string, filled: boolean): s
 
     case 'expand':
       return `<path d="M14.5 4.25h5.25V9.5" ${strokeAttrs}/><path d="M9.5 19.75H4.25V14.5" ${strokeAttrs}/><path d="M19.75 4.25L13.5 10.5" ${strokeAttrs}/><path d="M4.25 19.75l6.25-6.25" ${strokeAttrs}/>`;
+
+    case 'phone':
+      if (filled) {
+        return `<path d="M21 16.5v2.75a2 2 0 0 1-2.18 2 18.7 18.7 0 0 1-8.15-2.9 18.3 18.3 0 0 1-5.62-5.62A18.7 18.7 0 0 1 2.15 4.58 2 2 0 0 1 4.14 2.4h2.75a2 2 0 0 1 2 1.72c.12.92.34 1.82.66 2.68a2 2 0 0 1-.45 2.11L7.92 10.1a15.2 15.2 0 0 0 5.98 5.98l1.19-1.18a2 2 0 0 1 2.11-.45c.86.32 1.76.54 2.68.66A2 2 0 0 1 21 16.5Z" ${filledAttrs}/>`;
+      }
+      return `<path d="M21 16.5v2.75a2 2 0 0 1-2.18 2 18.7 18.7 0 0 1-8.15-2.9 18.3 18.3 0 0 1-5.62-5.62A18.7 18.7 0 0 1 2.15 4.58 2 2 0 0 1 4.14 2.4h2.75a2 2 0 0 1 2 1.72c.12.92.34 1.82.66 2.68a2 2 0 0 1-.45 2.11L7.92 10.1a15.2 15.2 0 0 0 5.98 5.98l1.19-1.18a2 2 0 0 1 2.11-.45c.86.32 1.76.54 2.68.66A2 2 0 0 1 21 16.5Z" ${strokeAttrs}/>`;
+
+    case 'video':
+      if (filled) {
+        return `<rect x="2.5" y="6" width="13.5" height="12" rx="2.5" ${filledAttrs}/><path d="M16 10.1l5.25-3.1a.75.75 0 0 1 1.15.64v8.72a.75.75 0 0 1-1.15.64L16 13.9v-3.8Z" ${filledAttrs}/>`;
+      }
+      return `<rect x="2.5" y="6" width="13.5" height="12" rx="2.5" ${strokeAttrs}/><path d="M16 10.1l5.25-3.1a.75.75 0 0 1 1.15.64v8.72a.75.75 0 0 1-1.15.64L16 13.9" ${strokeAttrs}/>`;
+
+    case 'phone-off':
+      return `<path d="M10.68 13.31a15.4 15.4 0 0 0 3.22 2.49l1.2-1.2a2 2 0 0 1 2.1-.45c.86.32 1.76.54 2.68.66A2 2 0 0 1 21.6 16.8v2.6a2 2 0 0 1-2.18 2 18.7 18.7 0 0 1-8.15-2.9 18.3 18.3 0 0 1-5.62-5.62 18.7 18.7 0 0 1-2.66-6.25" ${strokeAttrs}/><path d="M6.35 3.15h.54a2 2 0 0 1 2 1.72c.12.92.34 1.82.66 2.68a2 2 0 0 1-.45 2.11l-.9.9" ${strokeAttrs}/><path d="M3 3l18 18" ${strokeAttrs}/>`;
   }
 }
 

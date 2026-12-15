@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { LynxViewElement } from '@lynx-js/web-core/client';
+import {
+  deliverCallPermissionsResult,
+  isTerminalCallStatus,
+  parseCallDeepLinkPayload,
+  parseCallJoinSessionPayload,
+  type CallActionRequestedPayload,
+  type CallDeepLinkPayload,
+  type CallJoinSessionPayload,
+  type CallSessionStatePayload,
+  type ChatCallDto,
+} from '../../android-web-shell/src/call/callBridgeTypes';
+import { LiveKitCallOverlay } from '../../android-web-shell/src/call/LiveKitCallOverlay';
 
 type ViewportMode = 'mobile' | 'fullscreen';
 type BundleStatus = 'loading' | 'ready' | 'error';
@@ -125,6 +137,8 @@ declare global {
     __cncOpenConversation?: (conversationId: string) => void;
     __cncCloseChatThread?: () => void;
     __cncBubbleStatusChanged?: (statusJson: string) => void;
+    __cncCallPermissionsResult?: (statusJson: string) => void;
+    __cncCallAction?: (payloadJson: string) => void;
   }
 }
 
@@ -433,6 +447,12 @@ export function App() {
   const initialPropsJson = useMemo(() => JSON.stringify(initialProps), [initialProps]);
   const [viewportTheme, setViewportTheme] = useState<ThemeMode>(initialProps.theme);
   const [viewportPreset, setViewportPreset] = useState<ThemePresetId>(initialProps.themePreset);
+  const viewportThemeRef = useRef<ThemeMode>(viewportTheme);
+  viewportThemeRef.current = viewportTheme;
+  const viewportPresetRef = useRef<ThemePresetId>(viewportPreset);
+  viewportPresetRef.current = viewportPreset;
+  const isBubbleRef = useRef<boolean>(initialProps.isBubble);
+  isBubbleRef.current = initialProps.isBubble;
   const themePreferenceRef = useRef<ThemePreference>(initialProps.themePreference);
   const systemThemeRef = useRef<ThemeMode>(initialProps.systemTheme);
   const mockBubbleStatusRef = useRef<NativeChatBubbleStatus>(bootConfig.initialBubbleStatus);
@@ -447,6 +467,23 @@ export function App() {
   const pendingOpenConversationRef = useRef<string | null>(null);
   const pendingCloseChatThreadRef = useRef<boolean>(false);
   const pendingBubbleStatusRef = useRef<NativeChatBubbleStatus | null>(null);
+  const pendingCallActionRef = useRef<CallDeepLinkPayload | null>(null);
+  const lynxCanGoBackRef = useRef<boolean>(false);
+  const [callSession, setCallSession] = useState<CallJoinSessionPayload | null>(null);
+  const [callMinimized, setCallMinimized] = useState<boolean>(false);
+  const callSessionRef = useRef<CallJoinSessionPayload | null>(callSession);
+  callSessionRef.current = callSession;
+  const callMinimizedRef = useRef<boolean>(callMinimized);
+  callMinimizedRef.current = callMinimized;
+
+  const syncPreviewCanGoBack = useCallback(() => {
+    const overlayBlocksBack = Boolean(callSessionRef.current) && !callMinimizedRef.current;
+    setCanGoBack(lynxCanGoBackRef.current || overlayBlocksBack);
+  }, []);
+
+  useEffect(() => {
+    syncPreviewCanGoBack();
+  }, [callSession, callMinimized, syncPreviewCanGoBack]);
 
   useLayoutEffect(() => {
     themePreferenceRef.current = initialProps.themePreference;
@@ -579,7 +616,8 @@ export function App() {
           }
         }
         case 'nav.canGoBack': {
-          setCanGoBack(Boolean(data?.canGoBack));
+          lynxCanGoBackRef.current = Boolean(data?.canGoBack);
+          syncPreviewCanGoBack();
           return { ok: true };
         }
         case 'theme.set': {
@@ -680,11 +718,70 @@ export function App() {
           };
         case 'chat.closeBubble':
           return { closed: mockAndroidBubbleEnabledRef.current };
+        case 'call.joinSession': {
+          const parsed = parseCallJoinSessionPayload(data);
+          if (!parsed) {
+            return { ok: false };
+          }
+          const enriched: CallJoinSessionPayload = {
+            ...parsed,
+            theme: parsed.theme ?? viewportThemeRef.current,
+            themePreset: parsed.themePreset ?? viewportPresetRef.current,
+          };
+          callSessionRef.current = enriched;
+          callMinimizedRef.current = false;
+          setCallSession(enriched);
+          setCallMinimized(false);
+          syncPreviewCanGoBack();
+          return { ok: true };
+        }
+        case 'call.endSession': {
+          const targetId = typeof data?.callId === 'string' ? data.callId.trim() : '';
+          if (!targetId || callSessionRef.current?.call.id === targetId) {
+            callSessionRef.current = null;
+            callMinimizedRef.current = false;
+            setCallSession(null);
+            setCallMinimized(false);
+            syncPreviewCanGoBack();
+          }
+          return { ok: true };
+        }
+        case 'call.updateState': {
+          const incomingCall =
+            data?.call && typeof data.call === 'object' ? (data.call as ChatCallDto) : null;
+          if (!incomingCall || typeof incomingCall.id !== 'string' || !incomingCall.id) {
+            return { ok: false };
+          }
+          if (callSessionRef.current?.call.id === incomingCall.id) {
+            if (isTerminalCallStatus(incomingCall.status)) {
+              callSessionRef.current = null;
+              callMinimizedRef.current = false;
+              setCallSession(null);
+              setCallMinimized(false);
+              syncPreviewCanGoBack();
+            } else {
+              const updated: CallJoinSessionPayload = {
+                ...callSessionRef.current,
+                call: incomingCall,
+              };
+              callSessionRef.current = updated;
+              setCallSession(updated);
+            }
+          }
+          return { ok: true };
+        }
+        case 'call.openInMainApp': {
+          const parsed = parseCallDeepLinkPayload(data);
+          if (!parsed) {
+            return { opened: false };
+          }
+          return { opened: mockAndroidBubbleEnabledRef.current || isBubbleRef.current };
+        }
         default:
           return undefined;
       }
     },
-    [],
+    [syncPreviewCanGoBack],
   );
 
   useLayoutEffect(() => {
@@ -720,7 +817,25 @@ export function App() {
     };
 
     window.__cncAndroidBack = () => {
+      if (callSessionRef.current && !callMinimizedRef.current) {
+        callMinimizedRef.current = true;
+        setCallMinimized(true);
+        syncPreviewCanGoBack();
+        return;
+      }
       lynxViewRef.current?.sendGlobalEvent('androidBack', []);
+    };
+    window.__cncCallPermissionsResult = (statusJson: string) => {
+      deliverCallPermissionsResult(statusJson);
+    };
+    window.__cncCallAction = (payloadJson: string) => {
+      const parsed = parseCallDeepLinkPayload(payloadJson);
+      if (!parsed) return;
+      if (lynxReadyRef.current && lynxViewRef.current) {
+        lynxViewRef.current.sendGlobalEvent('callDeepLink', [parsed]);
+      } else {
+        pendingCallActionRef.current = parsed;
+      }
     };
     window.__cncSsoSession = (token: string, userId: string) => {
       safeSetStorage('token', token);
@@ -926,6 +1041,8 @@ export function App() {
 
     return () => {
       delete window.__cncAndroidBack;
+      delete window.__cncCallPermissionsResult;
+      delete window.__cncCallAction;
       delete window.__cncSsoSession;
       delete window.__cncOpenConversation;
       delete window.__cncCloseChatThread;
@@ -979,6 +1096,11 @@ export function App() {
         const queuedStatus = pendingBubbleStatusRef.current;
         pendingBubbleStatusRef.current = null;
         lynxViewRef.current?.sendGlobalEvent('bubbleStatusChanged', [queuedStatus]);
+      }
+      if (pendingCallActionRef.current) {
+        const queuedCallAction = pendingCallActionRef.current;
+        pendingCallActionRef.current = null;
+        lynxViewRef.current?.sendGlobalEvent('callDeepLink', [queuedCallAction]);
       }
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
@@ -1055,6 +1177,22 @@ export function App() {
     };
   }, [reloadKey]);
 
+  const handleCallSessionState = useCallback((state: CallSessionStatePayload) => {
+    lynxViewRef.current?.sendGlobalEvent('callSessionState', [state]);
+  }, []);
+
+  const handleCallActionRequested = useCallback((action: CallActionRequestedPayload) => {
+    lynxViewRef.current?.sendGlobalEvent('callActionRequested', [action]);
+  }, []);
+
+  const handleCloseCallOverlay = useCallback(() => {
+    callSessionRef.current = null;
+    callMinimizedRef.current = false;
+    setCallSession(null);
+    setCallMinimized(false);
+    syncPreviewCanGoBack();
+  }, [syncPreviewCanGoBack]);
+
   const handleReload = () => {
     setReloadKey((k) => k + 1);
   };
@@ -1113,6 +1251,7 @@ export function App() {
           <div
             className="lynx-viewport"
             style={{
+              position: 'relative',
               backgroundColor:
                 viewportTheme === 'light'
                   ? PRESET_CANVAS[viewportPreset].light
@@ -1131,6 +1270,16 @@ export function App() {
                 height: '100%',
                 display: 'flex',
               }}
+            />
+
+            <LiveKitCallOverlay
+              session={callSession}
+              minimized={callMinimized}
+              onMinimizedChange={setCallMinimized}
+              onSessionState={handleCallSessionState}
+              onActionRequested={handleCallActionRequested}
+              onCloseOverlay={handleCloseCallOverlay}
+              containerMode="contained"
             />
           </div>
         </div>

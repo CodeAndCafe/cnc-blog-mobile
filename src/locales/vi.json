@@ -490,5 +490,32 @@
     "platformsLabel": "Chia sẻ nhanh lên nền tảng",
     "forwardInApp": "Chuyển tiếp trong CNC Messenger",
     "forwardInAppHint": "Gửi vào nhóm hoặc nhắn riêng trên Code & Cafe"
+  },
+  "call": {
+    "audioCall": "Gọi thoại",
+    "videoCall": "Gọi video",
+    "incomingAudio": "Cuộc gọi thoại đến",
+    "incomingVideo": "Cuộc gọi video đến",
+    "incomingGroupAudio": "{{caller}} đang gọi thoại nhóm",
+    "incomingGroupVideo": "{{caller}} đang gọi video nhóm",
+    "acceptAudio": "Nghe thoại",
+    "acceptVideo": "Nghe video",
+    "decline": "Từ chối",
+    "joinCall": "Tham gia",
+    "inCall": "Đang gọi",
+    "ongoingAudio": "Cuộc gọi thoại đang diễn ra",
+    "ongoingVideo": "Cuộc gọi video đang diễn ra",
+    "ongoingParticipants": "{{count}} người tham gia",
+    "connecting": "Đang kết nối...",
+    "ringing": "Đang đổ chuông...",
+    "reconnecting": "Đang kết nối lại...",
+    "leave": "Rời cuộc gọi",
+    "endForAll": "Kết thúc tất cả",
+    "notConfigured": "Tính năng gọi thoại và video chưa được cấu hình trên máy chủ.",
+    "alreadyEnded": "Cuộc gọi này đã kết thúc.",
+    "permissionDenied": "Cần cấp quyền micro hoặc camera để thực hiện cuộc gọi.",
+    "startError": "Không thể bắt đầu cuộc gọi. Bạn thử lại nhé.",
+    "joinError": "Không thể tham gia cuộc gọi. Bạn thử lại nhé.",
+    "connectionError": "Mất kết nối tới phòng gọi."
   }
 }

@@ -16,4 +16,10 @@
     <string name="chat_bubble_service_channel_description">Keeps Android chat bubbles updated when the app is in the background</string>
     <string name="chat_bubble_service_notif_title">Code &amp; Cafe · Chat Bubbles</string>
     <string name="chat_bubble_service_notif_text">Listening for new chat messages in the background</string>
+    <string name="call_incoming_channel_name">Incoming Calls</string>
+    <string name="call_incoming_channel_description">Incoming audio and video calls from Code &amp; Cafe</string>
+    <string name="call_incoming_audio_text">Incoming audio call</string>
+    <string name="call_incoming_video_text">Incoming video call</string>
+    <string name="call_incoming_default_caller">Code &amp; Cafe</string>
+    <string name="call_incoming_action_answer">Answer</string>
 </resources>

@@ -490,5 +490,32 @@
     "platformsLabel": "Quick share to platforms",
     "forwardInApp": "Forward in CNC Messenger",
     "forwardInAppHint": "Send to a group or direct chat on Code & Cafe"
+  },
+  "call": {
+    "audioCall": "Audio call",
+    "videoCall": "Video call",
+    "incomingAudio": "Incoming audio call",
+    "incomingVideo": "Incoming video call",
+    "incomingGroupAudio": "{{caller}} started a group audio call",
+    "incomingGroupVideo": "{{caller}} started a group video call",
+    "acceptAudio": "Accept Audio",
+    "acceptVideo": "Accept Video",
+    "decline": "Decline",
+    "joinCall": "Join call",
+    "inCall": "In call",
+    "ongoingAudio": "Ongoing audio call",
+    "ongoingVideo": "Ongoing video call",
+    "ongoingParticipants": "{{count}} in call",
+    "connecting": "Connecting...",
+    "ringing": "Ringing...",
+    "reconnecting": "Reconnecting...",
+    "leave": "Leave call",
+    "endForAll": "End for all",
+    "notConfigured": "Audio and video calling is not configured on this server.",
+    "alreadyEnded": "This call has already ended.",
+    "permissionDenied": "Microphone or camera permission is required for calling.",
+    "startError": "Could not start the call. Please try again.",
+    "joinError": "Could not join the call. Please try again.",
+    "connectionError": "Lost connection to the call room."
   }
 }
