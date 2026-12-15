@@ -143,6 +143,7 @@
     "viewCv": "Xem CV",
     "accessDeniedNotice": "Bạn không còn quyền truy cập cuộc trò chuyện này.",
     "refresh": "Làm mới",
+    "loadConversationsError": "Không tải được danh sách cuộc trò chuyện. Nhấn Thử lại nhé.",
     "loadMessagesError": "Không tải được tin nhắn. Nhấn Làm mới để thử lại.",
     "startDirectError": "Không mở được cuộc trò chuyện riêng.",
     "addMembersError": "Không thêm được thành viên vào nhóm.",

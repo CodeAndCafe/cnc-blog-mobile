@@ -143,6 +143,7 @@
     "viewCv": "View CV",
     "accessDeniedNotice": "You no longer have access to this conversation.",
     "refresh": "Refresh",
+    "loadConversationsError": "Could not load conversations. Tap Retry to try again.",
     "loadMessagesError": "Could not load messages. Tap Refresh to retry.",
     "startDirectError": "Could not open direct chat.",
     "addMembersError": "Could not add members to this group.",

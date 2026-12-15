@@ -365,6 +365,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     chatConversations,
     chatConnected,
     chatLoading,
+    chatListError,
     chatMessagesByConversation,
     refreshChatConversations,
     upsertChatConversation,
@@ -403,8 +404,22 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const [messagesError, setMessagesError] = useState<string | null>(null);
   const [messagesReloadTick, setMessagesReloadTick] = useState<number>(0);
   const [messageDraft, setMessageDraft] = useState<string>('');
-  const [sendingMessage, setSendingMessage] = useState<boolean>(false);
+  const [sendingByConversation, setSendingByConversation] = useState<Record<string, boolean>>({});
   const [sendError, setSendError] = useState<string | null>(null);
+
+  const sendingRef = useRef<Set<string>>(new Set());
+  const selectedConversationIdRef = useRef<string | null>(selectedConversationId);
+  selectedConversationIdRef.current = selectedConversationId;
+  const messageDraftRef = useRef<string>(messageDraft);
+  messageDraftRef.current = messageDraft;
+  const sendingMessage = Boolean(
+    selectedConversationId && sendingByConversation[selectedConversationId],
+  );
+
+  const handleDraftChange = useCallback((next: string) => {
+    messageDraftRef.current = next;
+    setMessageDraft(next);
+  }, []);
 
   // Unified Floating Chat Info & Members sheet + embedded Add Members picker
   const [chatInfoOpen, setChatInfoOpen] = useState<boolean>(false);
@@ -1343,6 +1358,8 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
   // Reset thread UI overlays and scroll state when switching conversations
   useEffect(() => {
+    messageDraftRef.current = '';
+    setMessageDraft('');
     setSendError(null);
     setMessagesError(null);
     setChatInfoOpen(false);
@@ -1441,6 +1458,15 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     }
     return chatMessagesByConversation[selectedConversationId] ?? [];
   }, [chatMessagesByConversation, selectedConversationId]);
+
+  const activeThreadMessagesEntry = selectedConversationId
+    ? chatMessagesByConversation[selectedConversationId]
+    : undefined;
+  useEffect(() => {
+    if (activeThreadMessagesEntry !== undefined) {
+      setMessagesError(null);
+    }
+  }, [activeThreadMessagesEntry]);
 
   const existingMemberIds = useMemo(() => {
     const ids = new Set<string>();
@@ -1792,46 +1818,71 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     void refreshChatConversations();
   }, [chatLoading, refreshChatConversations]);
 
-  const handleSendMessage = useCallback(async () => {
-    if (!auth.token || !selectedConversationId || sendingMessage) {
-      return;
-    }
-    const trimmed = messageDraft.trim();
-    if (!trimmed) {
-      return;
-    }
+  const handleSendMessage = useCallback(
+    async (overrideText?: string) => {
+      const targetConversationId = selectedConversationIdRef.current;
+      if (!auth.token || !targetConversationId || sendingRef.current.has(targetConversationId)) {
+        return;
+      }
+      const rawDraft =
+        typeof overrideText === 'string' ? overrideText : messageDraftRef.current;
+      const trimmed = rawDraft.trim();
+      if (!trimmed) {
+        return;
+      }
 
-    setSendingMessage(true);
-    setSendError(null);
-    try {
-      const res = await sendChatMessage(
-        selectedConversationId,
-        { content: trimmed },
-        auth.token,
+      sendingRef.current.add(targetConversationId);
+      setSendingByConversation((prev) =>
+        prev[targetConversationId] ? prev : { ...prev, [targetConversationId]: true },
       );
-      if (res.message.id) {
-        appendChatMessage(selectedConversationId, res.message);
+      setSendError(null);
+      try {
+        const res = await sendChatMessage(
+          targetConversationId,
+          { content: trimmed },
+          auth.token,
+        );
+        if (!res.message.id) {
+          throw new Error(t('chat.sendError'));
+        }
+        appendChatMessage(targetConversationId, res.message);
+        if (res.conversation.id) {
+          upsertChatConversation(res.conversation);
+        }
+        if (selectedConversationIdRef.current === targetConversationId) {
+          if (
+            messageDraftRef.current === rawDraft ||
+            messageDraftRef.current.trim() === trimmed
+          ) {
+            messageDraftRef.current = '';
+            setMessageDraft('');
+          }
+          scrollMessagesToBottom({ force: true, smooth: false });
+        }
+      } catch (err: unknown) {
+        if (selectedConversationIdRef.current === targetConversationId) {
+          setSendError(err instanceof Error && err.message ? err.message : t('chat.sendError'));
+        }
+      } finally {
+        sendingRef.current.delete(targetConversationId);
+        setSendingByConversation((prev) => {
+          if (!prev[targetConversationId]) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[targetConversationId];
+          return next;
+        });
       }
-      if (res.conversation.id) {
-        upsertChatConversation(res.conversation);
-      }
-      setMessageDraft('');
-      scrollMessagesToBottom({ force: true, smooth: false });
-    } catch (err: unknown) {
-      setSendError(err instanceof Error && err.message ? err.message : t('chat.sendError'));
-    } finally {
-      setSendingMessage(false);
-    }
-  }, [
-    auth.token,
-    selectedConversationId,
-    sendingMessage,
-    messageDraft,
-    appendChatMessage,
-    upsertChatConversation,
-    scrollMessagesToBottom,
-    t,
-  ]);
+    },
+    [
+      auth.token,
+      appendChatMessage,
+      upsertChatConversation,
+      scrollMessagesToBottom,
+      t,
+    ],
+  );
 
   const handleOpenSharedPost = useCallback(
     (sharedPost: ISharedPostPreview) => {
@@ -2097,11 +2148,11 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               <view className="chat-empty-box">
                 <text className="muted-text">{t('chat.loadingMessages')}</text>
               </view>
-            ) : activeMessages.length === 0 ? (
+            ) : activeMessages.length === 0 && !messagesError ? (
               <view className="chat-empty-box">
                 <text className="muted-text">{t('chat.emptyMessages')}</text>
               </view>
-            ) : (
+            ) : activeMessages.length === 0 ? null : (
               activeMessages.map((msg, index) => {
                 const isOwn = Boolean(auth.userId && msg.sender.id === auth.userId);
                 const prevMsg = index > 0 ? activeMessages[index - 1] : undefined;
@@ -2280,14 +2331,13 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 id="chat-message-input"
                 variant="glass-pill"
                 value={messageDraft}
-                onChange={setMessageDraft}
+                onChange={handleDraftChange}
                 placeholder={t('chat.messagePlaceholder')}
                 maxLength={4000}
                 confirmType="send"
-                disabled={sendingMessage}
                 onFocus={handleComposerFocus}
-                onConfirm={() => {
-                  void handleSendMessage();
+                onConfirm={(next) => {
+                  void handleSendMessage(next);
                 }}
               />
             </view>
@@ -2898,6 +2948,22 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               <text className="status-banner-text status-banner-text--error">{listError}</text>
             </view>
           )}
+          {!listError && !!chatListError && chatConversations.length > 0 && (
+            <view className="status-banner status-banner--error chat-thread-error-banner">
+              <text className="status-banner-text status-banner-text--error">
+                {chatListError}
+              </text>
+              <view
+                className="chat-secondary-btn chat-error-retry-btn"
+                accessibility-element={true}
+                accessibility-label={t('common.retry')}
+                accessibility-traits="button"
+                bindtap={handleRefreshConversations}
+              >
+                <text className="chat-secondary-btn-text">{t('common.retry')}</text>
+              </view>
+            </view>
+          )}
 
           <view className="chat-filter-row">
             <view
@@ -3034,6 +3100,23 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           {chatLoading && chatConversations.length === 0 ? (
             <view className="chat-empty-box">
               <text className="muted-text">{t('chat.loadingConversations')}</text>
+            </view>
+          ) : chatListError && chatConversations.length === 0 ? (
+            <view className="empty-state chat-list-error-state">
+              <view className="status-banner status-banner--error chat-thread-error-banner">
+                <text className="status-banner-text status-banner-text--error">
+                  {chatListError}
+                </text>
+              </view>
+              <view
+                className="btn-primary chat-empty-new-group-btn"
+                accessibility-element={true}
+                accessibility-label={t('common.retry')}
+                accessibility-traits="button"
+                bindtap={handleRefreshConversations}
+              >
+                <text className="btn-primary-text">{t('common.retry')}</text>
+              </view>
             </view>
           ) : filteredConversations.length === 0 ? (
             <view className="empty-state">

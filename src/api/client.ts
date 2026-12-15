@@ -78,6 +78,7 @@ export const API_ENDPOINTS = {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 const SSE_ERROR_FALLBACK_THRESHOLD = 3;
+const EVENT_SOURCE_CLOSED = 2;
 const COMMENT_POLL_INTERVAL_MS = 15_000;
 const NOTIFICATION_POLL_INTERVAL_MS = 30_000;
 const CHAT_POLL_INTERVAL_MS = 6_000;
@@ -580,12 +581,26 @@ function resolveEventSource(): EventSourceCtor | null {
   return null;
 }
 
+function isEventSourceClosed(source: EventSource | null): boolean {
+  if (!source) {
+    return false;
+  }
+  const closedState =
+    typeof (source as unknown as { CLOSED?: unknown }).CLOSED === 'number'
+      ? (source as unknown as { CLOSED: number }).CLOSED
+      : typeof globalThis.EventSource?.CLOSED === 'number'
+        ? globalThis.EventSource.CLOSED
+        : EVENT_SOURCE_CLOSED;
+  return source.readyState === closedState;
+}
+
 interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
   token?: string | null;
   headers?: Record<string, string>;
   timeoutMs?: number;
+  cache?: RequestCache;
 }
 
 async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -595,6 +610,7 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
     token,
     headers = {},
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
+    cache,
   } = options;
   const url = `${getApiBaseUrl()}${path}`;
   const effectiveToken = token !== undefined ? token : currentAuthToken;
@@ -615,33 +631,65 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
   const fetchFn = resolveFetch();
   let controller: AbortController | null = null;
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  let abortReject: ((reason: Error) => void) | null = null;
+  const abortPromise =
+    timeoutMs > 0
+      ? new Promise<never>((_, reject) => {
+          abortReject = reject;
+        })
+      : null;
+  if (abortPromise) {
+    // Prevent unhandled rejection if timeout races with settled fetch/text promises
+    abortPromise.catch(() => {});
+  }
 
-  if (typeof AbortController !== 'undefined' && timeoutMs > 0) {
-    try {
-      controller = new AbortController();
-      timeoutId = setTimeout(() => {
-        try {
-          controller?.abort();
-        } catch {
-          // ignore abort errors
-        }
-      }, timeoutMs);
-    } catch {
-      controller = null;
+  if (timeoutMs > 0) {
+    if (typeof AbortController !== 'undefined') {
+      try {
+        controller = new AbortController();
+      } catch {
+        controller = null;
+      }
     }
+    timeoutId = setTimeout(() => {
+      try {
+        controller?.abort();
+      } catch {
+        // ignore abort errors
+      }
+      const abortErr = new Error('Request timed out');
+      abortErr.name = 'AbortError';
+      abortReject?.(abortErr);
+    }, timeoutMs);
   }
 
   let response: Response;
+  let rawText: string;
   try {
     const init: RequestInit = {
       method,
       headers: finalHeaders,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     };
+    if (cache) {
+      init.cache = cache;
+    }
     if (controller) {
       init.signal = controller.signal;
     }
-    response = await fetchFn(url, init);
+    const fetchPromise = fetchFn(url, init);
+    if (abortPromise) {
+      fetchPromise.catch(() => {});
+    }
+    response = abortPromise
+      ? await Promise.race([fetchPromise, abortPromise])
+      : await fetchPromise;
+
+    const textPromise = response.text();
+    if (abortPromise) {
+      textPromise.catch(() => {});
+    }
+    rawText = abortPromise ? await Promise.race([textPromise, abortPromise]) : await textPromise;
   } catch (err) {
     const isAbort =
       (err instanceof Error && err.name === 'AbortError') || Boolean(controller?.signal?.aborted);
@@ -654,10 +702,10 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
   } finally {
     if (timeoutId !== null) {
       clearTimeout(timeoutId);
+      timeoutId = null;
     }
   }
 
-  const rawText = await response.text();
   let parsed: unknown = null;
   if (rawText) {
     try {
@@ -1312,6 +1360,7 @@ export function subscribePostComments(
   postRef: string,
   onEvent: (payload: CommentStreamPayload) => void,
   onStatusChange?: (connected: boolean) => void,
+  onResync?: () => void,
 ): () => void {
   const trimmedRef = postRef.trim();
   if (!trimmedRef) {
@@ -1428,13 +1477,18 @@ export function subscribePostComments(
     }
   };
 
-  const startPolling = () => {
-    if (disposed || pollTimer !== null) {
+  const startPolling = (immediate = false) => {
+    if (disposed) {
       return;
     }
-    pollTimer = setInterval(() => {
+    if (pollTimer === null) {
+      pollTimer = setInterval(() => {
+        void runCommentPoll();
+      }, COMMENT_POLL_INTERVAL_MS);
+    }
+    if (immediate) {
       void runCommentPoll();
-    }, COMMENT_POLL_INTERVAL_MS);
+    }
   };
 
   const EventSourceCtor = resolveEventSource();
@@ -1467,6 +1521,17 @@ export function subscribePostComments(
     consecutiveErrors = 0;
     stopPolling();
     onStatusChange?.(true);
+  };
+
+  const handleResync = () => {
+    if (disposed) {
+      return;
+    }
+    if (onResync) {
+      onResync();
+      return;
+    }
+    void runCommentPoll();
   };
 
   const handleComment = (event: Event) => {
@@ -1503,6 +1568,24 @@ export function subscribePostComments(
     }
   };
 
+  const closeEventSource = () => {
+    if (!es) {
+      return;
+    }
+    const activeEs = es;
+    es = null;
+    try {
+      activeEs.onopen = null;
+      activeEs.onerror = null;
+      activeEs.removeEventListener('connected', handleConnected);
+      activeEs.removeEventListener('comment', handleComment);
+      activeEs.removeEventListener('resync', handleResync);
+      activeEs.close();
+    } catch {
+      // ignore close errors
+    }
+  };
+
   es.onopen = handleConnected;
   es.onerror = () => {
     if (disposed) {
@@ -1510,25 +1593,23 @@ export function subscribePostComments(
     }
     consecutiveErrors += 1;
     onStatusChange?.(false);
+    if (isEventSourceClosed(es)) {
+      closeEventSource();
+      startPolling(true);
+      return;
+    }
     if (consecutiveErrors >= SSE_ERROR_FALLBACK_THRESHOLD) {
-      startPolling();
+      startPolling(true);
     }
   };
   es.addEventListener('connected', handleConnected);
   es.addEventListener('comment', handleComment);
+  es.addEventListener('resync', handleResync);
 
   return () => {
     disposed = true;
     stopPolling();
-    if (es) {
-      try {
-        es.removeEventListener('connected', handleConnected);
-        es.removeEventListener('comment', handleComment);
-        es.close();
-      } catch {
-        // ignore close errors
-      }
-    }
+    closeEventSource();
     onStatusChange?.(false);
   };
 }
@@ -1538,6 +1619,7 @@ export function subscribeNotifications(
   onEvent: (payload: NotificationStreamPayload) => void,
   onStatusChange?: (connected: boolean) => void,
   onConnected?: (unreadCount: number) => void,
+  onResync?: () => void,
 ): () => void {
   const trimmedToken = token.trim();
   if (!trimmedToken) {
@@ -1606,13 +1688,18 @@ export function subscribeNotifications(
     }
   };
 
-  const startPolling = () => {
-    if (disposed || pollTimer !== null) {
+  const startPolling = (immediate = false) => {
+    if (disposed) {
       return;
     }
-    pollTimer = setInterval(() => {
+    if (pollTimer === null) {
+      pollTimer = setInterval(() => {
+        void runNotificationPoll();
+      }, NOTIFICATION_POLL_INTERVAL_MS);
+    }
+    if (immediate) {
       void runNotificationPoll();
-    }, NOTIFICATION_POLL_INTERVAL_MS);
+    }
   };
 
   const EventSourceCtor = resolveEventSource();
@@ -1667,6 +1754,17 @@ export function subscribeNotifications(
     }
   };
 
+  const handleResync = () => {
+    if (disposed) {
+      return;
+    }
+    if (onResync) {
+      onResync();
+      return;
+    }
+    void runNotificationPoll();
+  };
+
   const handleNotification = (event: Event) => {
     if (disposed) {
       return;
@@ -1695,6 +1793,24 @@ export function subscribeNotifications(
     }
   };
 
+  const closeEventSource = () => {
+    if (!es) {
+      return;
+    }
+    const activeEs = es;
+    es = null;
+    try {
+      activeEs.onopen = null;
+      activeEs.onerror = null;
+      activeEs.removeEventListener('connected', handleConnected);
+      activeEs.removeEventListener('notification', handleNotification);
+      activeEs.removeEventListener('resync', handleResync);
+      activeEs.close();
+    } catch {
+      // ignore close errors
+    }
+  };
+
   es.onopen = handleOpen;
   es.onerror = () => {
     if (disposed) {
@@ -1702,25 +1818,23 @@ export function subscribeNotifications(
     }
     consecutiveErrors += 1;
     onStatusChange?.(false);
+    if (isEventSourceClosed(es)) {
+      closeEventSource();
+      startPolling(true);
+      return;
+    }
     if (consecutiveErrors >= SSE_ERROR_FALLBACK_THRESHOLD) {
-      startPolling();
+      startPolling(true);
     }
   };
   es.addEventListener('connected', handleConnected);
   es.addEventListener('notification', handleNotification);
+  es.addEventListener('resync', handleResync);
 
   return () => {
     disposed = true;
     stopPolling();
-    if (es) {
-      try {
-        es.removeEventListener('connected', handleConnected);
-        es.removeEventListener('notification', handleNotification);
-        es.close();
-      } catch {
-        // ignore close errors
-      }
-    }
+    closeEventSource();
     onStatusChange?.(false);
   };
 }
@@ -1829,7 +1943,7 @@ export async function getChatUsers(
   const q = encodeURIComponent(query.trim());
   const raw = await apiRequest<Partial<IChatUsersResponse>>(
     `${API_ENDPOINTS.CHAT}/users?q=${q}&limit=${encodeURIComponent(String(limit))}`,
-    { method: 'GET', token },
+    { method: 'GET', token, cache: 'no-store' },
   );
   return {
     users: Array.isArray(raw?.users) ? raw.users.map((u) => normalizeChatUser(u)) : [],
@@ -1842,7 +1956,7 @@ export async function getChatConversations(
 ): Promise<IChatConversationsResponse> {
   const raw = await apiRequest<Partial<IChatConversationsResponse>>(
     `${API_ENDPOINTS.CHAT}/conversations?limit=${encodeURIComponent(String(limit))}`,
-    { method: 'GET', token },
+    { method: 'GET', token, cache: 'no-store' },
   );
   const conversations = Array.isArray(raw?.conversations)
     ? raw.conversations.map((c) => normalizeChatConversation(c))
@@ -1920,7 +2034,7 @@ export async function getChatMessages(
 ): Promise<IChatMessagesResponse> {
   const raw = await apiRequest<Partial<IChatMessagesResponse>>(
     `${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(conversationId)}/messages?limit=${encodeURIComponent(String(limit))}`,
-    { method: 'GET', token },
+    { method: 'GET', token, cache: 'no-store' },
   );
   return {
     conversation: normalizeChatConversation(raw?.conversation),
@@ -2019,6 +2133,7 @@ export function subscribeChatStream(
   onEvent: (payload: ChatStreamPayload) => void,
   onStatusChange?: (connected: boolean) => void,
   onConnected?: (totalUnread: number) => void,
+  onResync?: () => void,
 ): () => void {
   const trimmedToken = token.trim();
   if (!trimmedToken) {
@@ -2097,13 +2212,18 @@ export function subscribeChatStream(
     }
   };
 
-  const startPolling = () => {
-    if (disposed || pollTimer !== null) {
+  const startPolling = (immediate = false) => {
+    if (disposed) {
       return;
     }
-    pollTimer = setInterval(() => {
+    if (pollTimer === null) {
+      pollTimer = setInterval(() => {
+        void runChatPoll();
+      }, CHAT_POLL_INTERVAL_MS);
+    }
+    if (immediate) {
       void runChatPoll();
-    }, CHAT_POLL_INTERVAL_MS);
+    }
   };
 
   const EventSourceCtor = resolveEventSource();
@@ -2158,6 +2278,17 @@ export function subscribeChatStream(
     }
   };
 
+  const handleResync = () => {
+    if (disposed) {
+      return;
+    }
+    if (onResync) {
+      onResync();
+      return;
+    }
+    void runChatPoll();
+  };
+
   const handleChat = (event: Event) => {
     if (disposed) {
       return;
@@ -2191,6 +2322,24 @@ export function subscribeChatStream(
     }
   };
 
+  const closeEventSource = () => {
+    if (!es) {
+      return;
+    }
+    const activeEs = es;
+    es = null;
+    try {
+      activeEs.onopen = null;
+      activeEs.onerror = null;
+      activeEs.removeEventListener('connected', handleConnected);
+      activeEs.removeEventListener('chat', handleChat);
+      activeEs.removeEventListener('resync', handleResync);
+      activeEs.close();
+    } catch {
+      // ignore close errors
+    }
+  };
+
   es.onopen = handleOpen;
   es.onerror = () => {
     if (disposed) {
@@ -2198,25 +2347,23 @@ export function subscribeChatStream(
     }
     consecutiveErrors += 1;
     onStatusChange?.(false);
+    if (isEventSourceClosed(es)) {
+      closeEventSource();
+      startPolling(true);
+      return;
+    }
     if (consecutiveErrors >= SSE_ERROR_FALLBACK_THRESHOLD) {
-      startPolling();
+      startPolling(true);
     }
   };
   es.addEventListener('connected', handleConnected);
   es.addEventListener('chat', handleChat);
+  es.addEventListener('resync', handleResync);
 
   return () => {
     disposed = true;
     stopPolling();
-    if (es) {
-      try {
-        es.removeEventListener('connected', handleConnected);
-        es.removeEventListener('chat', handleChat);
-        es.close();
-      } catch {
-        // ignore close errors
-      }
-    }
+    closeEventSource();
     onStatusChange?.(false);
   };
 }

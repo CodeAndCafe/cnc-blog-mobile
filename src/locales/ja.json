@@ -143,6 +143,7 @@
     "viewCv": "CVを見る",
     "accessDeniedNotice": "この会話へのアクセス権がありません。",
     "refresh": "更新",
+    "loadConversationsError": "会話一覧を読み込めませんでした。再試行をタップしてください。",
     "loadMessagesError": "メッセージを読み込めませんでした。更新をタップして再試行してください。",
     "startDirectError": "ダイレクトチャットを開始できませんでした。",
     "addMembersError": "グループにメンバーを追加できませんでした。",

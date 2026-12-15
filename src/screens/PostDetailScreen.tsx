@@ -569,11 +569,31 @@ export function PostDetailScreen({
       }
     };
 
-    const unsubscribe = subscribePostComments(activePostRef, handleStreamEvent, (connected) => {
-      if (!cancelled) {
-        setCommentsLive(connected);
-      }
-    });
+    const unsubscribe = subscribePostComments(
+      activePostRef,
+      handleStreamEvent,
+      (connected) => {
+        if (!cancelled) {
+          setCommentsLive(connected);
+        }
+      },
+      () => {
+        if (cancelled) {
+          return;
+        }
+        getPostComments(activePostRef, auth.token ?? undefined)
+          .then((res) => {
+            if (!cancelled) {
+              setComments(res.comments);
+              setCommentsLoadFailed(false);
+              setCommentsError(null);
+            }
+          })
+          .catch(() => {
+            // Non-fatal if background resync fails
+          });
+      },
+    );
 
     return () => {
       cancelled = true;

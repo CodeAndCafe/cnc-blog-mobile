@@ -145,6 +145,8 @@ export function LynxInput({
   const handleConfirm = (e: { detail?: { value?: string } }) => {
     composingRef.current = false;
     const next = e.detail?.value ?? value;
+    lastReportedRef.current = next;
+    onChange(next);
     onConfirm?.(next);
   };
 
@@ -207,6 +209,7 @@ export function LynxInput({
             type={textareaType}
             maxlength={effectiveMaxLength}
             confirm-type={confirmType}
+            send-composing-input={true}
             disabled={disabled ? true : undefined}
             readonly={readonly ? true : undefined}
             bindinput={handleInput}
@@ -225,6 +228,7 @@ export function LynxInput({
             type={effectiveInputType}
             maxlength={effectiveMaxLength}
             confirm-type={confirmType}
+            send-composing-input={true}
             disabled={disabled ? true : undefined}
             readonly={readonly ? true : undefined}
             bindinput={handleInput}

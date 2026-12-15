@@ -14,6 +14,10 @@ declare module '@lynx-js/types' {
      * Placeholder text color attribute supported by `<input>` / `<x-input>`.
      */
     'placeholder-color'?: string;
+    /**
+     * Emit live `bindinput` events during IME composition (Vietnamese Telex/VNI, Gboard, CJK).
+     */
+    'send-composing-input'?: boolean;
   }
 
   interface TextAreaProps {
@@ -26,6 +30,10 @@ declare module '@lynx-js/types' {
      * Placeholder text color attribute supported by `<textarea>` / `<x-textarea>`.
      */
     'placeholder-color'?: string;
+    /**
+     * Emit live `bindinput` events during IME composition (Vietnamese Telex/VNI, Gboard, CJK).
+     */
+    'send-composing-input'?: boolean;
   }
 
   /**
