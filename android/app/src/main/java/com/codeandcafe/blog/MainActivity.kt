@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -50,6 +51,8 @@ class MainActivity : AppCompatActivity() {
 
     private var ssoDialog: Dialog? = null
     private var ssoWebView: WebView? = null
+    private var pendingFileUploadRequest: NativeFileBridgeHelper.FilePickAndUploadRequest? = null
+    private var pendingWebViewFileCallback: ValueCallback<Array<Uri>>? = null
 
     @Volatile
     private var initialConversationId: String? = null
@@ -91,6 +94,18 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { _ ->
         webViewHost.dispatchCallPermissionsResult(readCallPermissionsStatus().toJsonString())
+    }
+
+    private val bridgeOpenDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        handleBridgeDocumentPicked(uri)
+    }
+
+    private val webViewFileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        handleWebViewFileChooserResult(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -165,6 +180,12 @@ class MainActivity : AppCompatActivity() {
                     webViewHost.dispatchCallAction(payloadJson)
                     true
                 }
+            },
+            onPickAndUploadFile = { requestJson ->
+                startPickAndUploadFile(requestJson)
+            },
+            onShowFileChooser = { callback, mimeTypes ->
+                launchWebViewFileChooser(callback, mimeTypes)
             },
         )
 
@@ -358,8 +379,115 @@ class MainActivity : AppCompatActivity() {
             // Ignore teardown window errors.
         }
         dismissSsoDialog()
+        clearPendingFilePickers()
         webViewHost.onDestroy()
         super.onDestroy()
+    }
+
+    private fun startPickAndUploadFile(requestJson: String): Boolean {
+        if (isFinishing || isDestroyed) return false
+        val request = NativeFileBridgeHelper.parsePickAndUploadRequest(requestJson) ?: return false
+        if (!NativeFileBridgeHelper.isTrustedUploadUrl(request.uploadUrl)) {
+            webViewHost.dispatchFileUploadResult(
+                NativeFileBridgeHelper.FilePickAndUploadResult
+                    .failure(request.requestId, "invalid_url")
+                    .toJsonString(),
+            )
+            return true
+        }
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            pendingFileUploadRequest?.let { previous ->
+                webViewHost.dispatchFileUploadResult(
+                    NativeFileBridgeHelper.FilePickAndUploadResult
+                        .cancelled(previous.requestId)
+                        .toJsonString(),
+                )
+            }
+            pendingFileUploadRequest = request
+            val mimeTypes = NativeFileBridgeHelper.parseAcceptToMimeTypes(request.accept)
+            try {
+                bridgeOpenDocumentLauncher.launch(mimeTypes)
+            } catch (_: Throwable) {
+                pendingFileUploadRequest = null
+                webViewHost.dispatchFileUploadResult(
+                    NativeFileBridgeHelper.FilePickAndUploadResult
+                        .failure(request.requestId, "picker_unavailable")
+                        .toJsonString(),
+                )
+            }
+        }
+        return true
+    }
+
+    private fun handleBridgeDocumentPicked(uri: Uri?) {
+        val request = pendingFileUploadRequest ?: return
+        pendingFileUploadRequest = null
+        if (uri == null) {
+            webViewHost.dispatchFileUploadResult(
+                NativeFileBridgeHelper.FilePickAndUploadResult
+                    .cancelled(request.requestId)
+                    .toJsonString(),
+            )
+            return
+        }
+        NativeFileBridgeHelper.uploadDocumentAsync(
+            context = applicationContext,
+            uri = uri,
+            request = request,
+            fallbackApiToken = vault.getToken(),
+        ) { result ->
+            if (!isDestroyed) {
+                webViewHost.dispatchFileUploadResult(result.toJsonString())
+            }
+        }
+    }
+
+    private fun launchWebViewFileChooser(
+        callback: ValueCallback<Array<Uri>>,
+        mimeTypes: Array<String>,
+    ): Boolean {
+        if (isFinishing || isDestroyed) return false
+        val previous = pendingWebViewFileCallback
+        pendingWebViewFileCallback = null
+        if (previous != null) {
+            try {
+                previous.onReceiveValue(null)
+            } catch (_: Throwable) {
+                // Ignore stale WebView chooser callback errors.
+            }
+        }
+        pendingWebViewFileCallback = callback
+        return try {
+            webViewFileChooserLauncher.launch(mimeTypes)
+            true
+        } catch (_: Throwable) {
+            pendingWebViewFileCallback = null
+            false
+        }
+    }
+
+    private fun handleWebViewFileChooserResult(uri: Uri?) {
+        val callback = pendingWebViewFileCallback ?: return
+        pendingWebViewFileCallback = null
+        try {
+            callback.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+        } catch (_: Throwable) {
+            // Ignore stale WebView chooser callback errors.
+        }
+    }
+
+    private fun clearPendingFilePickers() {
+        pendingFileUploadRequest = null
+        val callback = pendingWebViewFileCallback
+        pendingWebViewFileCallback = null
+        if (callback != null) {
+            try {
+                callback.onReceiveValue(null)
+            } catch (_: Throwable) {
+                // Ignore teardown callback errors.
+            }
+        }
     }
 
     private fun readCallPermissionsStatus(): CallPermissionsStatus {

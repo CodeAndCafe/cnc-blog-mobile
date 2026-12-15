@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from '@lynx-js/reac
 import dayjs from 'dayjs';
 
 import {
+  API_ENDPOINTS,
   ApiError,
   canEditPost,
   createPost,
@@ -12,9 +13,9 @@ import {
   getHealth,
   getPostDetail,
   getPublicCv,
+  pickAndUploadFile,
   resolveMediaUrl,
   updatePost,
-  uploadImage,
 } from '../api/client';
 import { BrandLogo } from '../components/BrandLogo';
 import { CategoryTag } from '../components/CategoryTag';
@@ -347,7 +348,6 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
   const [deletingPost, setDeletingPost] = useState(false);
   const [deletePostError, setDeletePostError] = useState<string | null>(null);
 
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const initialPostRef = useRef<IPostItem | undefined>(initialPost);
   initialPostRef.current = initialPost;
   const originalImageRef = useRef<string>(initialCoverImage);
@@ -440,14 +440,6 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     );
   }, [drafts, image, categories.length, categoryInput]);
 
-  const canUploadCoverFile = useMemo(
-    () =>
-      typeof document !== 'undefined' &&
-      typeof document.createElement === 'function' &&
-      typeof FormData !== 'undefined',
-    [],
-  );
-
   useEffect(() => {
     setCoverPreviewError(false);
   }, [resolvedCoverPreview]);
@@ -457,15 +449,6 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
       setConfirmReset(false);
     }
   }, [isDirty, confirmReset]);
-
-  useEffect(() => {
-    return () => {
-      if (fileInputRef.current?.parentNode) {
-        fileInputRef.current.parentNode.removeChild(fileInputRef.current);
-        fileInputRef.current = null;
-      }
-    };
-  }, []);
 
   const previewPost = useMemo<IPostItem>(
     () => ({
@@ -619,66 +602,80 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     setMode('edit');
   }, [locale]);
 
-  const handleUploadCoverImage = useCallback(() => {
-    if (submitting || uploadingCover || !canUploadCoverFile) {
+  const handleUploadCoverImage = useCallback(async () => {
+    if (submitting || uploadingCover) {
       return;
     }
+    setUploadingCover(true);
+    setSubmitError(null);
+    clearFieldError('image');
+
     try {
-      if (fileInputRef.current?.parentNode) {
-        fileInputRef.current.parentNode.removeChild(fileInputRef.current);
+      const apiBase = getEffectiveApiBaseUrl();
+      const uploadUrl = `${apiBase}${API_ENDPOINTS.UPLOAD_IMAGE}`;
+      const result = await pickAndUploadFile({
+        uploadUrl,
+        token: auth.token ?? undefined,
+        fieldName: 'file',
+        accept: 'image/*',
+        maxSizeBytes: 20_971_520,
+      });
+
+      if (result.cancelled) {
+        return;
       }
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = 'image/png,image/jpeg,image/webp,image/gif,image/avif';
-      input.style.display = 'none';
-      fileInputRef.current = input;
 
-      input.onchange = () => {
-        const file = input.files?.[0];
-        if (input.parentNode) {
-          input.parentNode.removeChild(input);
-        }
-        if (fileInputRef.current === input) {
-          fileInputRef.current = null;
-        }
-        if (!file) {
-          return;
-        }
-        setUploadingCover(true);
-        setSubmitError(null);
-        clearFieldError('image');
+      if (!result.ok) {
+        const bodyObj =
+          result.body && typeof result.body === 'object'
+            ? (result.body as Record<string, unknown>)
+            : null;
+        const serverErr =
+          (typeof bodyObj?.message === 'string' && bodyObj.message.trim()) ||
+          (typeof bodyObj?.error === 'string' && bodyObj.error.trim()) ||
+          '';
+        const errMessage =
+          result.error === 'file_too_large'
+            ? t('pages.newPost.coverTooLarge')
+            : serverErr || result.error || t('pages.newPost.coverLoadError');
+        setFieldErrors((prev) => ({ ...prev, image: errMessage }));
+        setSubmitError(errMessage);
+        return;
+      }
 
-        void uploadImage(file, file.name || 'cover.png', auth.token ?? undefined)
-          .then((res) => {
-            const uploadedUrl = res.filePath || res.url || '';
-            if (uploadedUrl) {
-              hasUserEditedRef.current = true;
-              setImage(uploadedUrl);
-              setCoverPreviewError(false);
-              clearFieldError('image');
-            }
-          })
-          .catch((err: unknown) => {
-            const errMessage =
-              err instanceof ApiError
-                ? err.message
-                : err instanceof Error
-                  ? err.message
-                  : t('pages.newPost.coverLoadError');
-            setFieldErrors((prev) => ({ ...prev, image: errMessage }));
-            setSubmitError(errMessage);
-          })
-          .finally(() => {
-            setUploadingCover(false);
-          });
-      };
+      const bodyObj =
+        result.body && typeof result.body === 'object'
+          ? (result.body as Record<string, unknown>)
+          : null;
+      const rawFilePath =
+        (typeof bodyObj?.filePath === 'string' && bodyObj.filePath.trim()) ||
+        (typeof bodyObj?.url === 'string' && bodyObj.url.trim()) ||
+        '';
+      const resolvedUrl = resolveMediaUrl(rawFilePath) || rawFilePath;
+      if (!resolvedUrl) {
+        const errMessage = t('pages.newPost.coverLoadError');
+        setFieldErrors((prev) => ({ ...prev, image: errMessage }));
+        setSubmitError(errMessage);
+        return;
+      }
 
-      document.body?.appendChild(input);
-      input.click();
-    } catch {
-      // Gracefully keep URL paste + presets if local file picker is unavailable
+      hasUserEditedRef.current = true;
+      setImage(resolvedUrl);
+      setCoverPreviewError(false);
+      clearFieldError('image');
+    } catch (err: unknown) {
+      const errMessage =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : t('pages.newPost.coverLoadError');
+      setFieldErrors((prev) => ({ ...prev, image: errMessage }));
+      setSubmitError(errMessage);
+    } finally {
+      setUploadingCover(false);
     }
-  }, [submitting, uploadingCover, canUploadCoverFile, auth.token, clearFieldError, t]);
+  }, [submitting, uploadingCover, auth.token, clearFieldError, t]);
 
   const handleOpenDeleteSheet = useCallback(() => {
     if (!isEditMode || !isAuthorizedToEdit || submitting || uploadingCover || deletingPost) {
@@ -1295,25 +1292,25 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
                   })}
                 </view>
 
-                {canUploadCoverFile && (
-                  <view
-                    className={
-                      submitting || uploadingCover
-                        ? 'btn-outline cover-upload-btn btn-primary--disabled'
-                        : 'btn-outline cover-upload-btn'
-                    }
-                    accessibility-element
-                    accessibility-label={t('pages.newPost.uploadCoverBtn')}
-                    bindtap={handleUploadCoverImage}
-                  >
-                    <NavIcon name="plus" size={16} color={primaryIconColor} />
-                    <text className="cover-upload-btn-text">
-                      {uploadingCover
-                        ? t('pages.newPost.uploadingCover')
-                        : t('pages.newPost.uploadCoverBtn')}
-                    </text>
-                  </view>
-                )}
+                <view
+                  className={
+                    submitting || uploadingCover
+                      ? 'btn-outline cover-upload-btn btn-primary--disabled'
+                      : 'btn-outline cover-upload-btn'
+                  }
+                  accessibility-element
+                  accessibility-label={t('pages.newPost.uploadCoverBtn')}
+                  bindtap={() => {
+                    void handleUploadCoverImage();
+                  }}
+                >
+                  <NavIcon name="plus" size={16} color={primaryIconColor} />
+                  <text className="cover-upload-btn-text">
+                    {uploadingCover
+                      ? t('pages.newPost.uploadingCover')
+                      : t('pages.newPost.uploadCoverBtn')}
+                  </text>
+                </view>
 
                 <LynxInput
                   placeholder={t('pages.newPost.coverImagePlaceholder')}

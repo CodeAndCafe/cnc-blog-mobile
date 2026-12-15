@@ -12,6 +12,12 @@ import {
   type ChatCallDto,
 } from '../../android-web-shell/src/call/callBridgeTypes';
 import { LiveKitCallOverlay } from '../../android-web-shell/src/call/LiveKitCallOverlay';
+import {
+  downloadFileInBrowser,
+  parseFileDownloadRequest,
+  parseFilePickAndUploadRequest,
+  pickAndUploadFileInBrowser,
+} from '../../android-web-shell/src/file/fileBridgeHelper';
 
 type ViewportMode = 'mobile' | 'fullscreen';
 type BundleStatus = 'loading' | 'ready' | 'error';
@@ -776,6 +782,25 @@ export function App() {
             return { opened: false };
           }
           return { opened: mockAndroidBubbleEnabledRef.current || isBubbleRef.current };
+        }
+        case 'file.pickAndUpload': {
+          const req = parseFilePickAndUploadRequest(data);
+          if (!req) {
+            return {
+              requestId: typeof data?.requestId === 'string' ? data.requestId : '',
+              cancelled: false,
+              ok: false,
+              error: 'invalid_url',
+            };
+          }
+          return pickAndUploadFileInBrowser(req);
+        }
+        case 'file.download': {
+          const req = parseFileDownloadRequest(data);
+          if (!req) {
+            return { ok: false, error: 'invalid_url' };
+          }
+          return downloadFileInBrowser(req);
         }
         default:
           return undefined;

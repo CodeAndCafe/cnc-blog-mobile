@@ -465,13 +465,81 @@ export interface ISharedPostPreview {
   authorFullName: string;
 }
 
+export type ChatAttachmentKind = 'image' | 'video' | 'audio' | 'file';
+
+export interface IChatAttachment {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  kind: ChatAttachmentKind;
+  downloadUrl: string;
+}
+
+export interface IChatReactionSummary {
+  emoji: string;
+  count: number;
+  userIds: string[];
+  reactedByMe: boolean;
+}
+
 export interface IChatMessage {
   id: string;
   conversationId: string;
   sender: IChatUserDirectory;
   content: string;
   sharedPost?: ISharedPostPreview | null;
+  attachments?: IChatAttachment[];
+  reactions?: IChatReactionSummary[];
   createdAt: string;
+}
+
+export interface IChatReactionToggleResponse {
+  conversationId: string;
+  messageId: string;
+  emoji: string;
+  reacted: boolean;
+  reactions: IChatReactionSummary[];
+}
+
+export interface IUploadChatAttachmentResponse {
+  message: IChatMessage;
+  conversation: IChatConversation;
+  attachments: IChatAttachment[];
+}
+
+export interface FilePickAndUploadRequest {
+  requestId: string;
+  uploadUrl: string;
+  token?: string;
+  fieldName: string;
+  accept: string;
+  maxSizeBytes: number;
+  extraFields?: Record<string, string>;
+}
+
+export interface FilePickAndUploadResult {
+  requestId: string;
+  cancelled: boolean;
+  ok: boolean;
+  status?: number;
+  error?: string;
+  fileName?: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  body?: unknown;
+}
+
+export interface FileDownloadRequest {
+  url: string;
+  filename: string;
+  mimeType?: string;
+  token?: string;
+}
+
+export interface FileDownloadResult {
+  ok: boolean;
+  error?: string;
 }
 
 export type ChatConversationKind = 'direct' | 'group';
@@ -493,6 +561,7 @@ export interface IChatConversation {
 
 export type ChatStreamEventKind =
   | 'message_created'
+  | 'message_reaction_updated'
   | 'conversation_created'
   | 'conversation_updated'
   | 'conversation_read'
@@ -509,6 +578,11 @@ export interface ChatStreamPayload {
   conversationId?: string | null;
   readerUserId?: string | null;
   lastReadAt?: string | null;
+  messageId?: string | null;
+  actorUserId?: string | null;
+  emoji?: string | null;
+  reacted?: boolean | null;
+  reactions?: IChatReactionSummary[] | null;
 }
 
 export interface IChatUsersResponse {

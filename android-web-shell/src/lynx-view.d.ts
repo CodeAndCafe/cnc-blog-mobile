@@ -27,6 +27,8 @@ export interface NativeAndroidBridge {
   setSpeakerphone?: (enabled: boolean) => boolean;
   setKeepScreenOn?: (enabled: boolean) => boolean;
   openCallInMainApp?: (payloadJson: string) => boolean;
+  pickAndUploadFile?: (requestJson: string) => boolean;
+  downloadFile?: (requestJson: string) => boolean;
 }
 
 interface LynxViewJSXProps
@@ -63,6 +65,7 @@ declare global {
     __cncBubbleStatusChanged?: (statusJson: string) => void;
     __cncCallPermissionsResult?: (statusJson: string) => void;
     __cncCallAction?: (payloadJson: string) => void;
+    __cncFileUploadResult?: (payloadJson: string) => void;
   }
 }
 

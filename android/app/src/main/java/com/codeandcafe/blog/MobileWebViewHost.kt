@@ -18,6 +18,8 @@ import android.view.ViewGroup
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -69,6 +71,8 @@ class MobileWebViewHost(
     private val onSetSpeakerphone: (Boolean) -> Boolean = { false },
     private val onSetKeepScreenOn: (Boolean) -> Boolean = { false },
     private val onOpenCallInMainApp: (String) -> Boolean = { false },
+    private val onPickAndUploadFile: (String) -> Boolean = { false },
+    private val onShowFileChooser: (ValueCallback<Array<Uri>>, Array<String>) -> Boolean = { _, _ -> false },
 ) {
 
     lateinit var rootContainer: FrameLayout
@@ -103,6 +107,9 @@ class MobileWebViewHost(
 
     @Volatile
     private var pendingCallPermissionsResultJson: String? = null
+
+    private val pendingFileUploadResultsLock = Any()
+    private val pendingFileUploadResultsJson = mutableListOf<String>()
 
     private var pendingWebRtcPermissionRequest: PermissionRequest? = null
 
@@ -336,8 +343,36 @@ class MobileWebViewHost(
             onSetSpeakerphone = onSetSpeakerphone,
             onSetKeepScreenOn = onSetKeepScreenOn,
             onOpenCallInMainApp = onOpenCallInMainApp,
+            onPickAndUploadFile = onPickAndUploadFile,
+            onDownloadFile = { requestJson ->
+                handleDownloadFile(requestJson)
+            },
         )
         created.addJavascriptInterface(bridge, BRIDGE_NAME)
+
+        created.setDownloadListener { url, _, contentDisposition, mimetype, _ ->
+            if (activity.isFinishing || activity.isDestroyed) return@setDownloadListener
+            val cleanUrl = url?.trim().orEmpty()
+            if (!NativeFileBridgeHelper.isTrustedDownloadUrl(cleanUrl)) {
+                return@setDownloadListener
+            }
+            val guessedName = try {
+                URLUtil.guessFileName(cleanUrl, contentDisposition, mimetype)
+            } catch (_: Throwable) {
+                NativeFileBridgeHelper.extractFallbackFileNameFromUrl(cleanUrl)
+            }
+            val request = NativeFileBridgeHelper.FileDownloadRequest(
+                url = cleanUrl,
+                filename = NativeFileBridgeHelper.sanitizeFileName(guessedName),
+                mimeType = mimetype?.trim()?.takeIf { it.isNotEmpty() },
+                token = null,
+            )
+            NativeFileBridgeHelper.enqueueDownloadAsync(
+                context = activity.applicationContext,
+                request = request,
+                fallbackApiToken = vault.getToken(),
+            )
+        }
 
         created.webChromeClient = object : WebChromeClient() {
             override fun onGeolocationPermissionsShowPrompt(
@@ -345,6 +380,19 @@ class MobileWebViewHost(
                 callback: GeolocationPermissions.Callback?,
             ) {
                 callback?.invoke(origin, false, false)
+            }
+
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?,
+            ): Boolean {
+                if (filePathCallback == null || activity.isFinishing || activity.isDestroyed) {
+                    return false
+                }
+                val mimeTypes =
+                    NativeFileBridgeHelper.parseAcceptTypesFromArray(fileChooserParams?.acceptTypes)
+                return onShowFileChooser(filePathCallback, mimeTypes)
             }
 
             override fun onPermissionRequest(request: PermissionRequest?) {
@@ -413,6 +461,18 @@ class MobileWebViewHost(
                 pendingCallActionJson?.let { actionJson ->
                     pendingCallActionJson = null
                     evaluateCallAction(actionJson)
+                }
+                val queuedUploads = synchronized(pendingFileUploadResultsLock) {
+                    if (pendingFileUploadResultsJson.isEmpty()) {
+                        emptyList()
+                    } else {
+                        val copy = ArrayList(pendingFileUploadResultsJson)
+                        pendingFileUploadResultsJson.clear()
+                        copy
+                    }
+                }
+                for (uploadJson in queuedUploads) {
+                    evaluateFileUploadResult(uploadJson)
                 }
             }
 
@@ -582,6 +642,21 @@ class MobileWebViewHost(
         }
     }
 
+    fun dispatchFileUploadResult(payloadJson: String) {
+        val cleanJson = payloadJson.trim()
+        if (cleanJson.isEmpty()) return
+        activity.runOnUiThread {
+            if (activity.isDestroyed) return@runOnUiThread
+            if (!pageFinished || webView == null) {
+                synchronized(pendingFileUploadResultsLock) {
+                    pendingFileUploadResultsJson.add(cleanJson)
+                }
+            } else {
+                evaluateFileUploadResult(cleanJson)
+            }
+        }
+    }
+
     fun computeTextZoom(config: Configuration = activity.resources.configuration): Int {
         return (config.fontScale * 100).toInt().coerceIn(85, 200)
     }
@@ -639,6 +714,25 @@ class MobileWebViewHost(
         webView?.evaluateJavascript(
             "window.__cncCallPermissionsResult && window.__cncCallPermissionsResult($quotedJson)",
             null,
+        )
+    }
+
+    private fun evaluateFileUploadResult(payloadJson: String) {
+        val quotedJson = JSONObject.quote(payloadJson)
+        webView?.evaluateJavascript(
+            "window.__cncFileUploadResult && window.__cncFileUploadResult($quotedJson)",
+            null,
+        )
+    }
+
+    private fun handleDownloadFile(requestJson: String): Boolean {
+        if (activity.isFinishing || activity.isDestroyed) {
+            return false
+        }
+        return NativeFileBridgeHelper.enqueueDownloadFromJson(
+            context = activity.applicationContext,
+            requestJson = requestJson,
+            fallbackApiToken = vault.getToken(),
         )
     }
 

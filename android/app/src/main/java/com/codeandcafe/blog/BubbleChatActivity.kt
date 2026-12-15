@@ -3,8 +3,10 @@ package com.codeandcafe.blog
 import android.Manifest
 import android.content.Intent
 import android.content.res.Configuration
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.webkit.ValueCallback
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -32,6 +34,9 @@ class BubbleChatActivity : AppCompatActivity() {
     @Volatile
     private var hasRequestedNotificationOnce: Boolean = false
 
+    private var pendingFileUploadRequest: NativeFileBridgeHelper.FilePickAndUploadRequest? = null
+    private var pendingWebViewFileCallback: ValueCallback<Array<Uri>>? = null
+
     private val backPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             if (!webViewHost.dispatchAndroidBack()) {
@@ -45,6 +50,18 @@ class BubbleChatActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission(),
     ) { _ ->
         webViewHost.dispatchBubbleStatusChanged(bubbleManager.getBubbleStatus().toJsonString())
+    }
+
+    private val bridgeOpenDocumentLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        handleBridgeDocumentPicked(uri)
+    }
+
+    private val webViewFileChooserLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        handleWebViewFileChooserResult(uri)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -114,6 +131,12 @@ class BubbleChatActivity : AppCompatActivity() {
                     true
                 }
             },
+            onPickAndUploadFile = { requestJson ->
+                startPickAndUploadFile(requestJson)
+            },
+            onShowFileChooser = { callback, mimeTypes ->
+                launchWebViewFileChooser(callback, mimeTypes)
+            },
         )
 
         webViewHost.installRootViews()
@@ -159,8 +182,115 @@ class BubbleChatActivity : AppCompatActivity() {
     override fun onDestroy() {
         unregisterInstance(this)
         ChatBubbleSseService.setActiveBubbleConversation(null)
+        clearPendingFilePickers()
         webViewHost.onDestroy()
         super.onDestroy()
+    }
+
+    private fun startPickAndUploadFile(requestJson: String): Boolean {
+        if (isFinishing || isDestroyed) return false
+        val request = NativeFileBridgeHelper.parsePickAndUploadRequest(requestJson) ?: return false
+        if (!NativeFileBridgeHelper.isTrustedUploadUrl(request.uploadUrl)) {
+            webViewHost.dispatchFileUploadResult(
+                NativeFileBridgeHelper.FilePickAndUploadResult
+                    .failure(request.requestId, "invalid_url")
+                    .toJsonString(),
+            )
+            return true
+        }
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+            pendingFileUploadRequest?.let { previous ->
+                webViewHost.dispatchFileUploadResult(
+                    NativeFileBridgeHelper.FilePickAndUploadResult
+                        .cancelled(previous.requestId)
+                        .toJsonString(),
+                )
+            }
+            pendingFileUploadRequest = request
+            val mimeTypes = NativeFileBridgeHelper.parseAcceptToMimeTypes(request.accept)
+            try {
+                bridgeOpenDocumentLauncher.launch(mimeTypes)
+            } catch (_: Throwable) {
+                pendingFileUploadRequest = null
+                webViewHost.dispatchFileUploadResult(
+                    NativeFileBridgeHelper.FilePickAndUploadResult
+                        .failure(request.requestId, "picker_unavailable")
+                        .toJsonString(),
+                )
+            }
+        }
+        return true
+    }
+
+    private fun handleBridgeDocumentPicked(uri: Uri?) {
+        val request = pendingFileUploadRequest ?: return
+        pendingFileUploadRequest = null
+        if (uri == null) {
+            webViewHost.dispatchFileUploadResult(
+                NativeFileBridgeHelper.FilePickAndUploadResult
+                    .cancelled(request.requestId)
+                    .toJsonString(),
+            )
+            return
+        }
+        NativeFileBridgeHelper.uploadDocumentAsync(
+            context = applicationContext,
+            uri = uri,
+            request = request,
+            fallbackApiToken = vault.getToken(),
+        ) { result ->
+            if (!isDestroyed) {
+                webViewHost.dispatchFileUploadResult(result.toJsonString())
+            }
+        }
+    }
+
+    private fun launchWebViewFileChooser(
+        callback: ValueCallback<Array<Uri>>,
+        mimeTypes: Array<String>,
+    ): Boolean {
+        if (isFinishing || isDestroyed) return false
+        val previous = pendingWebViewFileCallback
+        pendingWebViewFileCallback = null
+        if (previous != null) {
+            try {
+                previous.onReceiveValue(null)
+            } catch (_: Throwable) {
+                // Ignore stale WebView chooser callback errors.
+            }
+        }
+        pendingWebViewFileCallback = callback
+        return try {
+            webViewFileChooserLauncher.launch(mimeTypes)
+            true
+        } catch (_: Throwable) {
+            pendingWebViewFileCallback = null
+            false
+        }
+    }
+
+    private fun handleWebViewFileChooserResult(uri: Uri?) {
+        val callback = pendingWebViewFileCallback ?: return
+        pendingWebViewFileCallback = null
+        try {
+            callback.onReceiveValue(if (uri != null) arrayOf(uri) else null)
+        } catch (_: Throwable) {
+            // Ignore stale WebView chooser callback errors.
+        }
+    }
+
+    private fun clearPendingFilePickers() {
+        pendingFileUploadRequest = null
+        val callback = pendingWebViewFileCallback
+        pendingWebViewFileCallback = null
+        if (callback != null) {
+            try {
+                callback.onReceiveValue(null)
+            } catch (_: Throwable) {
+                // Ignore teardown callback errors.
+            }
+        }
     }
 
     private fun requestPostNotificationsPermission(): Boolean {

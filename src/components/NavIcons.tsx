@@ -44,7 +44,12 @@ export type NavIconName =
   | 'expand'
   | 'phone'
   | 'video'
-  | 'phone-off';
+  | 'phone-off'
+  | 'paperclip'
+  | 'smile'
+  | 'download'
+  | 'file'
+  | 'image';
 
 export interface NavIconProps {
   name: NavIconName;
@@ -262,6 +267,21 @@ function getSvgInnerMarkup(name: NavIconName, color: string, filled: boolean): s
 
     case 'phone-off':
       return `<path d="M10.68 13.31a15.4 15.4 0 0 0 3.22 2.49l1.2-1.2a2 2 0 0 1 2.1-.45c.86.32 1.76.54 2.68.66A2 2 0 0 1 21.6 16.8v2.6a2 2 0 0 1-2.18 2 18.7 18.7 0 0 1-8.15-2.9 18.3 18.3 0 0 1-5.62-5.62 18.7 18.7 0 0 1-2.66-6.25" ${strokeAttrs}/><path d="M6.35 3.15h.54a2 2 0 0 1 2 1.72c.12.92.34 1.82.66 2.68a2 2 0 0 1-.45 2.11l-.9.9" ${strokeAttrs}/><path d="M3 3l18 18" ${strokeAttrs}/>`;
+
+    case 'paperclip':
+      return `<path d="M21.44 11.05l-8.49 8.49a5.5 5.5 0 0 1-7.78-7.78l8.49-8.49a3.5 3.5 0 0 1 4.95 4.95l-8.49 8.49a1.5 1.5 0 0 1-2.12-2.12l7.78-7.78" ${strokeAttrs}/>`;
+
+    case 'smile':
+      return `<circle cx="12" cy="12" r="9.25" ${strokeAttrs}/><path d="M8.5 14.25s1.35 2 3.5 2 3.5-2 3.5-2" ${strokeAttrs}/><circle cx="9.25" cy="9.75" r="1" fill="${color}"/><circle cx="14.75" cy="9.75" r="1" fill="${color}"/>`;
+
+    case 'download':
+      return `<path d="M12 3.75v11.5" ${strokeAttrs}/><path d="M7.5 11.25L12 15.75l4.5-4.5" ${strokeAttrs}/><path d="M4.25 16.75v2a1.75 1.75 0 0 0 1.75 1.75h12a1.75 1.75 0 0 0 1.75-1.75v-2" ${strokeAttrs}/>`;
+
+    case 'file':
+      return `<path d="M14 2.75H6.5a1.75 1.75 0 0 0-1.75 1.75v15a1.75 1.75 0 0 0 1.75 1.75h11a1.75 1.75 0 0 0 1.75-1.75V8.5L14 2.75Z" ${strokeAttrs}/><path d="M14 2.75V8.5h5.25" ${strokeAttrs}/><path d="M8.5 13h7M8.5 16.5h4.5" ${strokeAttrs}/>`;
+
+    case 'image':
+      return `<rect x="3.25" y="4.25" width="17.5" height="15.5" rx="2.25" ${strokeAttrs}/><circle cx="8.75" cy="9.5" r="1.4" fill="${color}"/><path d="M20.75 15.25l-4.5-4.5-6.5 6.5" ${strokeAttrs}/><path d="M12.5 16l-2.75-2.75L4 19" ${strokeAttrs}/>`;
   }
 }
 

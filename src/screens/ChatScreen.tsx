@@ -1,26 +1,44 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from '@lynx-js/react';
 
 import {
+  API_ENDPOINTS,
   ApiError,
   addGroupMembers,
   createGroupChat,
+  downloadFile,
   getChatMessages,
   getChatUsers,
+  getEffectiveApiBaseUrl,
   getLynxRuntime,
+  normalizeChatAttachment,
+  normalizeChatConversation,
+  normalizeChatMessage,
   openDirectChat,
+  pickAndUploadFile,
+  resolveChatAttachmentUrl,
   resolveMediaUrl,
   sendChatMessage,
+  toggleChatMessageReaction,
 } from '../api/client';
 import { CategoryTag } from '../components/CategoryTag';
 import { LynxInput } from '../components/LynxInput';
 import { NavIcon } from '../components/NavIcons';
+import {
+  EMOJI_CATEGORIES,
+  QUICK_REACTION_EMOJIS,
+  getRecentEmojis,
+  recordRecentEmoji,
+  type EmojiCategoryId,
+} from '../lib/emojiCatalog';
 import { useApp } from '../store/AppContext';
 import { useOptionalCall } from '../store/CallContext';
 import { useOptionalChatBubble } from '../store/ChatBubbleContext';
 import type {
+  IChatAttachment,
   IChatConversation,
   IChatMessage,
   IChatParticipant,
+  IChatReactionSummary,
   IChatUserDirectory,
   ISharedPostPreview,
 } from '../types/models';
@@ -51,6 +69,79 @@ function parseMessageTimestampMs(iso: string | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+const MAX_CHAT_ATTACHMENT_BYTES = 26_214_400;
+
+function formatFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) {
+    return '0 B';
+  }
+  if (bytes < 1024) {
+    return `${Math.round(bytes)} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function getFileExtensionLabel(fileName: string, mimeType: string): string {
+  const dotIdx = fileName.lastIndexOf('.');
+  if (dotIdx > 0 && dotIdx < fileName.length - 1) {
+    const ext = fileName.slice(dotIdx + 1).trim();
+    if (ext.length > 0 && ext.length <= 8) {
+      return ext.toUpperCase();
+    }
+  }
+  const slashIdx = mimeType.indexOf('/');
+  if (slashIdx > 0 && slashIdx < mimeType.length - 1) {
+    return mimeType.slice(slashIdx + 1, slashIdx + 9).toUpperCase();
+  }
+  return 'FILE';
+}
+
+function applyOptimisticReactionToggle(
+  prev: IChatReactionSummary[],
+  emoji: string,
+  userId: string | null,
+): IChatReactionSummary[] {
+  const idx = prev.findIndex((item) => item.emoji === emoji);
+  if (idx === -1) {
+    return [
+      ...prev,
+      {
+        emoji,
+        count: 1,
+        userIds: userId ? [userId] : [],
+        reactedByMe: true,
+      },
+    ];
+  }
+  const existing = prev[idx];
+  if (existing.reactedByMe) {
+    const nextCount = Math.max(0, existing.count - 1);
+    if (nextCount <= 0) {
+      return prev.filter((_, i) => i !== idx);
+    }
+    const nextUsers = userId
+      ? existing.userIds.filter((uid) => uid !== userId)
+      : existing.userIds;
+    return prev.map((item, i) =>
+      i === idx
+        ? { ...item, count: nextCount, userIds: nextUsers, reactedByMe: false }
+        : item,
+    );
+  }
+  const nextUsers =
+    userId && !existing.userIds.includes(userId)
+      ? [...existing.userIds, userId]
+      : existing.userIds;
+  return prev.map((item, i) =>
+    i === idx
+      ? { ...item, count: existing.count + 1, userIds: nextUsers, reactedByMe: true }
+      : item,
+  );
+}
+
 function areMessagesInSameBurst(
   a: IChatMessage | undefined,
   b: IChatMessage | undefined,
@@ -62,6 +153,9 @@ function areMessagesInSameBurst(
     return false;
   }
   if (a.sharedPost || b.sharedPost) {
+    return false;
+  }
+  if ((a.attachments && a.attachments.length > 0) || (b.attachments && b.attachments.length > 0)) {
     return false;
   }
   const tA = parseMessageTimestampMs(a.createdAt);
@@ -371,6 +465,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     refreshChatConversations,
     upsertChatConversation,
     appendChatMessage,
+    updateChatMessageReactions,
     setConversationMessages,
     markChatRead,
   } = useApp();
@@ -408,14 +503,30 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const [messageDraft, setMessageDraft] = useState<string>('');
   const [sendingByConversation, setSendingByConversation] = useState<Record<string, boolean>>({});
   const [sendError, setSendError] = useState<string | null>(null);
+  const [uploadingByConversation, setUploadingByConversation] = useState<Record<string, boolean>>(
+    {},
+  );
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+
+  // Emoji picker sheet & message reactions state
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState<boolean>(false);
+  const [emojiCategory, setEmojiCategory] = useState<EmojiCategoryId>('smileys');
+  const [recentEmojis, setRecentEmojis] = useState<string[]>(() => getRecentEmojis());
+  const [quickReactMessageId, setQuickReactMessageId] = useState<string | null>(null);
+  const [reactionPickerMessageId, setReactionPickerMessageId] = useState<string | null>(null);
 
   const sendingRef = useRef<Set<string>>(new Set());
+  const uploadingRef = useRef<Set<string>>(new Set());
+  const reactionInFlightRef = useRef<Set<string>>(new Set());
   const selectedConversationIdRef = useRef<string | null>(selectedConversationId);
   selectedConversationIdRef.current = selectedConversationId;
   const messageDraftRef = useRef<string>(messageDraft);
   messageDraftRef.current = messageDraft;
   const sendingMessage = Boolean(
     selectedConversationId && sendingByConversation[selectedConversationId],
+  );
+  const uploadingAttachment = Boolean(
+    selectedConversationId && uploadingByConversation[selectedConversationId],
   );
 
   const handleDraftChange = useCallback((next: string) => {
@@ -841,8 +952,14 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     }
   }, []);
 
+  const closeEmojiPicker = useCallback(() => {
+    setEmojiPickerOpen(false);
+    setReactionPickerMessageId(null);
+  }, []);
+
   const newGroupSwipe = useSheetSwipeDismiss(closeNewGroupSheet);
   const chatInfoSwipe = useSheetSwipeDismiss(closeChatInfoSheet);
+  const emojiSwipe = useSheetSwipeDismiss(closeEmojiPicker);
 
   const lastInitialConvIdRef = useRef<string | undefined>(initialConversationId);
   const lastChatNavNonceRef = useRef<number>(chatNavigationNonce);
@@ -928,15 +1045,29 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     };
   }, [closeChatInfoSheet, isBubbleMode]);
 
-  // Android back handler for ALL sheets (newGroupOpen, chatInfoOpen, addMembersOpen) and thread exit.
+  // Android back handler for ALL sheets (emojiPickerOpen, reactionPickerMessageId, quickReactMessageId, newGroupOpen, chatInfoOpen, addMembersOpen) and thread exit.
   // In Android OS Bubble mode, only intercept Back while an overlay sheet is open so Back at the
   // root chat thread lets Android SystemUI natively collapse the bubble instead of navigating away.
   useEffect(() => {
-    const hasSheetOpen = newGroupOpen || chatInfoOpen || addMembersOpen;
+    const hasSheetOpen =
+      newGroupOpen ||
+      chatInfoOpen ||
+      addMembersOpen ||
+      emojiPickerOpen ||
+      Boolean(reactionPickerMessageId) ||
+      Boolean(quickReactMessageId);
     if (!auth.isLoggedIn || (isBubbleMode ? !hasSheetOpen : !selectedConversationId && !hasSheetOpen)) {
       return;
     }
     return registerBackHandler('chat-overlays-and-thread', 20, () => {
+      if (emojiPickerOpen || reactionPickerMessageId) {
+        closeEmojiPicker();
+        return true;
+      }
+      if (quickReactMessageId) {
+        setQuickReactMessageId(null);
+        return true;
+      }
       if (newGroupOpen) {
         closeNewGroupSheet();
         return true;
@@ -963,7 +1094,11 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     newGroupOpen,
     chatInfoOpen,
     addMembersOpen,
+    emojiPickerOpen,
+    reactionPickerMessageId,
+    quickReactMessageId,
     isBubbleMode,
+    closeEmojiPicker,
     closeNewGroupSheet,
     closeChatInfoSheet,
     registerBackHandler,
@@ -982,6 +1117,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       setSelectedAddUsers([]);
       setMemberFeedback(null);
       setListError(null);
+      setEmojiPickerOpen(false);
+      setReactionPickerMessageId(null);
+      setQuickReactMessageId(null);
+      setAttachmentError(null);
     }
     wasLoggedInRef.current = auth.isLoggedIn;
   }, [auth.isLoggedIn, refreshChatConversations]);
@@ -1363,9 +1502,13 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     messageDraftRef.current = '';
     setMessageDraft('');
     setSendError(null);
+    setAttachmentError(null);
     setMessagesError(null);
     setChatInfoOpen(false);
     setAddMembersOpen(false);
+    setEmojiPickerOpen(false);
+    setReactionPickerMessageId(null);
+    setQuickReactMessageId(null);
     setSelectedAddUsers([]);
     setAddMemberSearch('');
     setAddMembersError(null);
@@ -1523,6 +1666,45 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     }
     return posts;
   }, [activeMessages]);
+
+  const sharedAttachmentsInThread = useMemo<IChatAttachment[]>(() => {
+    const seen = new Set<string>();
+    const files: IChatAttachment[] = [];
+    for (let i = activeMessages.length - 1; i >= 0; i -= 1) {
+      const list = activeMessages[i]?.attachments;
+      if (!list || list.length === 0) {
+        continue;
+      }
+      for (let j = list.length - 1; j >= 0; j -= 1) {
+        const att = list[j];
+        if (!att || !att.id || seen.has(att.id)) {
+          continue;
+        }
+        seen.add(att.id);
+        files.push(att);
+      }
+    }
+    return files;
+  }, [activeMessages]);
+
+  const memberNameMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const member of activeConversation?.members ?? []) {
+      if (member.id) {
+        map.set(member.id, member.fullName || member.username);
+      }
+    }
+    if (activeConversation?.peerUser?.id) {
+      map.set(
+        activeConversation.peerUser.id,
+        activeConversation.peerUser.fullName || activeConversation.peerUser.username,
+      );
+    }
+    if (auth.userId && auth.user) {
+      map.set(auth.userId, auth.user.fullName || auth.user.username);
+    }
+    return map;
+  }, [activeConversation?.members, activeConversation?.peerUser, auth.user, auth.userId]);
 
   // Auto-scroll thread to newest message on initial open, own sent message,
   // or incoming peer SSE message ONLY when the user is already at the bottom.
@@ -1897,6 +2079,238 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     [openPost],
   );
 
+  const handlePickAndUploadAttachment = useCallback(async () => {
+    const targetConversationId = selectedConversationIdRef.current;
+    if (!auth.token || !targetConversationId || uploadingRef.current.has(targetConversationId)) {
+      return;
+    }
+
+    const rawDraft = messageDraftRef.current;
+    const caption = rawDraft.trim();
+
+    uploadingRef.current.add(targetConversationId);
+    setUploadingByConversation((prev) =>
+      prev[targetConversationId] ? prev : { ...prev, [targetConversationId]: true },
+    );
+    setAttachmentError(null);
+    setSendError(null);
+
+    try {
+      const apiBase = getEffectiveApiBaseUrl();
+      const uploadUrl = `${apiBase}${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(targetConversationId)}/attachments`;
+      const result = await pickAndUploadFile({
+        uploadUrl,
+        token: auth.token,
+        fieldName: 'file',
+        accept: '*/*',
+        maxSizeBytes: MAX_CHAT_ATTACHMENT_BYTES,
+        ...(caption ? { extraFields: { content: caption } } : {}),
+      });
+
+      if (result.cancelled) {
+        return;
+      }
+
+      if (!result.ok) {
+        if (selectedConversationIdRef.current === targetConversationId) {
+          const bodyObj =
+            result.body && typeof result.body === 'object'
+              ? (result.body as Record<string, unknown>)
+              : null;
+          const serverErr =
+            (typeof bodyObj?.message === 'string' && bodyObj.message.trim()) ||
+            (typeof bodyObj?.error === 'string' && bodyObj.error.trim()) ||
+            '';
+          const mappedError =
+            result.error === 'file_too_large'
+              ? t('chat.attachmentTooLarge')
+              : result.error === 'empty_file'
+                ? t('chat.attachmentEmptyError')
+                : result.error === 'bridge_unavailable'
+                  ? t('chat.attachmentUnsupported')
+                  : serverErr || t('chat.attachmentUploadError');
+          setAttachmentError(mappedError);
+        }
+        return;
+      }
+
+      const bodyObj =
+        result.body && typeof result.body === 'object'
+          ? (result.body as Record<string, unknown>)
+          : null;
+      const rawMessage =
+        bodyObj?.message && typeof bodyObj.message === 'object'
+          ? (bodyObj.message as Partial<IChatMessage>)
+          : null;
+      const rawConversation =
+        bodyObj?.conversation && typeof bodyObj.conversation === 'object'
+          ? (bodyObj.conversation as Partial<IChatConversation>)
+          : null;
+      const topLevelAttachments = Array.isArray(bodyObj?.attachments)
+        ? bodyObj.attachments
+            .map((item) => normalizeChatAttachment(item as Partial<IChatAttachment>))
+            .filter((item): item is IChatAttachment => item !== null)
+        : [];
+
+      if (rawMessage) {
+        const normalizedMsg = normalizeChatMessage({
+          ...rawMessage,
+          ...(topLevelAttachments.length > 0 &&
+          (!Array.isArray(rawMessage.attachments) || rawMessage.attachments.length === 0)
+            ? { attachments: topLevelAttachments }
+            : {}),
+        });
+        if (normalizedMsg.id) {
+          appendChatMessage(targetConversationId, normalizedMsg);
+        }
+      }
+
+      if (rawConversation) {
+        const normalizedConv = normalizeChatConversation(rawConversation);
+        if (normalizedConv.id) {
+          upsertChatConversation(normalizedConv);
+        }
+      }
+
+      if (selectedConversationIdRef.current === targetConversationId) {
+        if (
+          caption &&
+          (messageDraftRef.current === rawDraft || messageDraftRef.current.trim() === caption)
+        ) {
+          messageDraftRef.current = '';
+          setMessageDraft('');
+        }
+        scrollMessagesToBottom({ force: true, smooth: false });
+      }
+    } catch (err: unknown) {
+      if (selectedConversationIdRef.current === targetConversationId) {
+        setAttachmentError(
+          err instanceof Error && err.message ? err.message : t('chat.attachmentUploadError'),
+        );
+      }
+    } finally {
+      uploadingRef.current.delete(targetConversationId);
+      setUploadingByConversation((prev) => {
+        if (!prev[targetConversationId]) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[targetConversationId];
+        return next;
+      });
+    }
+  }, [auth.token, appendChatMessage, upsertChatConversation, scrollMessagesToBottom, t]);
+
+  const handleDownloadAttachment = useCallback(
+    async (att: IChatAttachment) => {
+      if (!att.downloadUrl) {
+        return;
+      }
+      setAttachmentError(null);
+      const resolvedUrl = resolveChatAttachmentUrl(att.downloadUrl, null);
+      if (!resolvedUrl) {
+        setAttachmentError(t('chat.attachmentDownloadError'));
+        return;
+      }
+      const res = await downloadFile({
+        url: resolvedUrl,
+        filename: att.fileName,
+        mimeType: att.mimeType,
+        token: auth.token ?? undefined,
+      });
+      if (!res.ok) {
+        setAttachmentError(t('chat.attachmentDownloadError'));
+      }
+    },
+    [auth.token, t],
+  );
+
+  const handleToggleReaction = useCallback(
+    async (messageId: string, emoji: string) => {
+      const targetConversationId = selectedConversationIdRef.current;
+      const cleanEmoji = emoji.trim();
+      if (!auth.token || !targetConversationId || !messageId || !cleanEmoji) {
+        return;
+      }
+      const pendingKey = `${messageId}:${cleanEmoji}`;
+      if (reactionInFlightRef.current.has(pendingKey)) {
+        return;
+      }
+
+      setQuickReactMessageId(null);
+      setSendError(null);
+
+      const currentList = chatMessagesByConversation[targetConversationId] ?? [];
+      const targetMsg = currentList.find((m) => m.id === messageId);
+      const previousReactions = targetMsg?.reactions ?? [];
+      const optimisticReactions = applyOptimisticReactionToggle(
+        previousReactions,
+        cleanEmoji,
+        auth.userId,
+      );
+
+      updateChatMessageReactions(targetConversationId, messageId, optimisticReactions);
+      setRecentEmojis(recordRecentEmoji(cleanEmoji));
+
+      reactionInFlightRef.current.add(pendingKey);
+      try {
+        const res = await toggleChatMessageReaction(messageId, cleanEmoji, auth.token);
+        updateChatMessageReactions(
+          res.conversationId || targetConversationId,
+          res.messageId || messageId,
+          res.reactions,
+        );
+      } catch {
+        updateChatMessageReactions(targetConversationId, messageId, previousReactions);
+        if (selectedConversationIdRef.current === targetConversationId) {
+          setSendError(t('chat.reactionError'));
+        }
+      } finally {
+        reactionInFlightRef.current.delete(pendingKey);
+      }
+    },
+    [auth.token, auth.userId, chatMessagesByConversation, updateChatMessageReactions, t],
+  );
+
+  const handleToggleComposerEmojiPicker = useCallback(() => {
+    setQuickReactMessageId(null);
+    setReactionPickerMessageId(null);
+    setEmojiPickerOpen((prev) => {
+      const next = !prev;
+      if (next) {
+        const recents = getRecentEmojis();
+        setRecentEmojis(recents);
+        setEmojiCategory(recents.length > 0 ? 'recent' : 'smileys');
+      }
+      return next;
+    });
+  }, []);
+
+  const handleOpenReactionEmojiPicker = useCallback((messageId: string) => {
+    const recents = getRecentEmojis();
+    setRecentEmojis(recents);
+    setEmojiCategory(recents.length > 0 ? 'recent' : 'smileys');
+    setQuickReactMessageId(null);
+    setReactionPickerMessageId(messageId);
+    setEmojiPickerOpen(true);
+  }, []);
+
+  const handleSelectEmoji = useCallback(
+    (emoji: string) => {
+      const updatedRecent = recordRecentEmoji(emoji);
+      setRecentEmojis(updatedRecent);
+      if (reactionPickerMessageId) {
+        const targetId = reactionPickerMessageId;
+        setEmojiPickerOpen(false);
+        setReactionPickerMessageId(null);
+        void handleToggleReaction(targetId, emoji);
+        return;
+      }
+      handleDraftChange(`${messageDraftRef.current}${emoji}`);
+    },
+    [handleDraftChange, handleToggleReaction, reactionPickerMessageId],
+  );
+
   const handleOpenNativeBubble = useCallback(
     async (conversationId: string) => {
       if (!chatBubble || !conversationId) {
@@ -1978,6 +2392,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       isConversationCallLive ? 'chat-messages-list--has-call-banner' : '',
       messagesError ? 'chat-messages-list--has-error' : '',
       sendError ? 'chat-messages-list--has-send-error' : '',
+      uploadingAttachment || attachmentError ? 'chat-messages-list--has-attachment' : '',
     ]
       .filter(Boolean)
       .join(' ');
@@ -2328,6 +2743,26 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 const shared = msg.sharedPost;
                 const sharedImg = shared ? resolveMediaUrl(shared.image) : '';
                 const sharedImgKey = `msg-shared-${msg.id}`;
+                const attachments = msg.attachments ?? [];
+                const reactions = msg.reactions ?? [];
+                const isQuickReactOpen = quickReactMessageId === msg.id;
+                const reactedEmojiSet = new Set(
+                  reactions.filter((r) => r.reactedByMe).map((r) => r.emoji),
+                );
+
+                const reactTriggerButton = (
+                  <view
+                    className="chat-react-trigger-btn"
+                    accessibility-element={true}
+                    accessibility-label={t('chat.reactToMessage')}
+                    accessibility-traits="button"
+                    bindtap={() => {
+                      setQuickReactMessageId((prev) => (prev === msg.id ? null : msg.id));
+                    }}
+                  >
+                    <NavIcon name="smile" size={16} color={mutedIconColor} />
+                  </view>
+                );
 
                 const rowClassName = [
                   'chat-msg-row',
@@ -2384,15 +2819,60 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                           <view className="chat-msg-avatar-spacer" />
                         ))}
 
+                      {isOwn && reactTriggerButton}
+
                       <view
                         className={
                           isOwn
                             ? 'chat-msg-col chat-msg-col--own'
                             : 'chat-msg-col chat-msg-col--peer'
                         }
+                        bindlongpress={() => {
+                          setQuickReactMessageId(msg.id);
+                        }}
                       >
+                        {isQuickReactOpen && (
+                          <view className="chat-quick-react-bar">
+                            {QUICK_REACTION_EMOJIS.map((quickEmoji) => {
+                              const active = reactedEmojiSet.has(quickEmoji);
+                              return (
+                                <view
+                                  key={`${msg.id}-qr-${quickEmoji}`}
+                                  className={
+                                    active
+                                      ? 'chat-quick-react-btn chat-quick-react-btn--active'
+                                      : 'chat-quick-react-btn'
+                                  }
+                                  accessibility-element={true}
+                                  accessibility-label={`${t('chat.reactToMessage')} ${quickEmoji}`}
+                                  accessibility-traits="button"
+                                  bindtap={() => {
+                                    void handleToggleReaction(msg.id, quickEmoji);
+                                  }}
+                                >
+                                  <text className="chat-quick-react-emoji">{quickEmoji}</text>
+                                </view>
+                              );
+                            })}
+                            <view
+                              className="chat-quick-react-more-btn"
+                              accessibility-element={true}
+                              accessibility-label={t('chat.moreReactions')}
+                              accessibility-traits="button"
+                              bindtap={() => handleOpenReactionEmojiPicker(msg.id)}
+                            >
+                              <NavIcon name="plus" size={16} color={primaryIconColor} />
+                            </view>
+                          </view>
+                        )}
+
                         {!!msg.content && (
-                          <view className={bubbleClassName}>
+                          <view
+                            className={bubbleClassName}
+                            bindlongpress={() => {
+                              setQuickReactMessageId(msg.id);
+                            }}
+                          >
                             <text
                               className={
                                 isOwn
@@ -2402,6 +2882,77 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                             >
                               {msg.content}
                             </text>
+                          </view>
+                        )}
+
+                        {attachments.length > 0 && (
+                          <view className="chat-attachments-stack">
+                            {attachments.map((att) => {
+                              const attImgKey = `msg-att-${msg.id}-${att.id}`;
+                              const inlineUrl =
+                                att.kind === 'image'
+                                  ? resolveChatAttachmentUrl(att.downloadUrl, auth.token, {
+                                      inline: true,
+                                    })
+                                  : '';
+                              if (att.kind === 'image' && inlineUrl && !failedImages[attImgKey]) {
+                                return (
+                                  <view
+                                    key={att.id}
+                                    className="chat-attachment-image-wrap"
+                                    accessibility-element={true}
+                                    accessibility-label={`${t('chat.downloadFile')} ${att.fileName}`}
+                                    accessibility-traits="button"
+                                    bindtap={() => {
+                                      void handleDownloadAttachment(att);
+                                    }}
+                                  >
+                                    <image
+                                      className="chat-attachment-image"
+                                      src={inlineUrl}
+                                      mode="aspectFill"
+                                      binderror={() => handleImageError(attImgKey)}
+                                    />
+                                    <view className="chat-attachment-image-caption">
+                                      <text className="chat-attachment-image-name" text-maxline="1">
+                                        {att.fileName}
+                                      </text>
+                                      <NavIcon name="download" size={14} color={primaryIconColor} />
+                                    </view>
+                                  </view>
+                                );
+                              }
+                              return (
+                                <view key={att.id} className="chat-file-card">
+                                  <view className="chat-file-icon-box">
+                                    <NavIcon
+                                      name={att.kind === 'image' ? 'image' : 'file'}
+                                      size={20}
+                                      color="var(--accent-ink)"
+                                    />
+                                  </view>
+                                  <view className="chat-file-meta">
+                                    <text className="chat-file-name" text-maxline="1">
+                                      {att.fileName}
+                                    </text>
+                                    <text className="chat-file-info" text-maxline="1">
+                                      {`${getFileExtensionLabel(att.fileName, att.mimeType)} · ${formatFileSize(att.sizeBytes)}`}
+                                    </text>
+                                  </view>
+                                  <view
+                                    className="chat-file-download-btn"
+                                    accessibility-element={true}
+                                    accessibility-label={`${t('chat.downloadFile')} ${att.fileName}`}
+                                    accessibility-traits="button"
+                                    bindtap={() => {
+                                      void handleDownloadAttachment(att);
+                                    }}
+                                  >
+                                    <NavIcon name="download" size={18} color={primaryIconColor} />
+                                  </view>
+                                </view>
+                              );
+                            })}
                           </view>
                         )}
 
@@ -2456,7 +3007,58 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                             </view>
                           </view>
                         )}
+
+                        {reactions.length > 0 && (
+                          <view
+                            className={
+                              isOwn
+                                ? 'chat-reactions-row chat-reactions-row--own'
+                                : 'chat-reactions-row chat-reactions-row--peer'
+                            }
+                          >
+                            {reactions.map((reaction) => {
+                              const reactorNames = reaction.userIds
+                                .map((uid) => memberNameMap.get(uid))
+                                .filter((name): name is string => Boolean(name))
+                                .join(', ');
+                              const reactionA11yLabel = reactorNames
+                                ? `${reaction.emoji} ${reaction.count} (${reactorNames})`
+                                : `${reaction.emoji} ${reaction.count}`;
+                              return (
+                                <view
+                                  key={`${msg.id}-react-${reaction.emoji}`}
+                                  className={
+                                    reaction.reactedByMe
+                                      ? 'chat-reaction-pill chat-reaction-pill--active'
+                                      : 'chat-reaction-pill'
+                                  }
+                                  accessibility-element={true}
+                                  accessibility-label={reactionA11yLabel}
+                                  accessibility-traits={
+                                    reaction.reactedByMe ? 'selected' : 'button'
+                                  }
+                                  bindtap={() => {
+                                    void handleToggleReaction(msg.id, reaction.emoji);
+                                  }}
+                                >
+                                  <text className="chat-reaction-emoji">{reaction.emoji}</text>
+                                  <text
+                                    className={
+                                      reaction.reactedByMe
+                                        ? 'chat-reaction-count chat-reaction-count--active'
+                                        : 'chat-reaction-count'
+                                    }
+                                  >
+                                    {String(reaction.count)}
+                                  </text>
+                                </view>
+                              );
+                            })}
+                          </view>
+                        )}
                       </view>
+
+                      {!isOwn && reactTriggerButton}
                     </view>
 
                     {isLastInGroup && !!timeLabel && (
@@ -2479,6 +3081,24 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
         <view className="chat-composer">
           <view className="chat-scroll-fade-bottom" />
+          {uploadingAttachment && (
+            <view className="chat-upload-strip">
+              <NavIcon name="file" size={16} color="var(--accent-ink)" />
+              <text className="chat-upload-strip-text" text-maxline="1">
+                {t('chat.uploadingAttachment')}
+              </text>
+            </view>
+          )}
+          {!!attachmentError && (
+            <view
+              className="status-banner status-banner--error chat-composer-error"
+              bindtap={() => setAttachmentError(null)}
+            >
+              <text className="status-banner-text status-banner-text--error">
+                {attachmentError}
+              </text>
+            </view>
+          )}
           {!!sendError && (
             <view className="status-banner status-banner--error chat-composer-error">
               <text className="status-banner-text status-banner-text--error">{sendError}</text>
@@ -2486,6 +3106,44 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           )}
 
           <view className="chat-composer-row">
+            <view
+              className={
+                uploadingAttachment
+                  ? 'chat-header-orb chat-composer-icon-btn chat-composer-attach-btn chat-header-orb--disabled'
+                  : 'chat-header-orb chat-composer-icon-btn chat-composer-attach-btn'
+              }
+              accessibility-element={true}
+              accessibility-label={t('chat.attachFile')}
+              accessibility-traits="button"
+              bindtap={() => {
+                void handlePickAndUploadAttachment();
+              }}
+            >
+              <NavIcon name="paperclip" size={19} color={primaryIconColor} />
+            </view>
+
+            <view
+              className={
+                emojiPickerOpen && !reactionPickerMessageId
+                  ? 'chat-header-orb chat-composer-icon-btn chat-composer-emoji-btn chat-header-icon-btn--active'
+                  : 'chat-header-orb chat-composer-icon-btn chat-composer-emoji-btn'
+              }
+              accessibility-element={true}
+              accessibility-label={t('chat.emojiPicker')}
+              accessibility-traits="button"
+              bindtap={handleToggleComposerEmojiPicker}
+            >
+              <NavIcon
+                name="smile"
+                size={19}
+                color={
+                  emojiPickerOpen && !reactionPickerMessageId
+                    ? selectedPillIconColor
+                    : primaryIconColor
+                }
+              />
+            </view>
+
             <view className="chat-composer-input-wrap">
               <LynxInput
                 id="chat-message-input"
@@ -2984,6 +3642,70 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                     </view>
                   )}
 
+                  {/* Shared Files & Media in Thread */}
+                  <view className="chat-info-section">
+                    <text className="chat-panel-label">
+                      {`${t('chat.sharedFilesTitle')} (${sharedAttachmentsInThread.length})`}
+                    </text>
+
+                    {sharedAttachmentsInThread.length === 0 ? (
+                      <view className="chat-shared-empty-card">
+                        <text className="muted-text">{t('chat.sharedFilesEmpty')}</text>
+                      </view>
+                    ) : (
+                      <view className="chat-shared-sheet-list">
+                        {sharedAttachmentsInThread.map((att) => {
+                          const sheetImgKey = `sheet-att-${att.id}`;
+                          const inlineThumb =
+                            att.kind === 'image'
+                              ? resolveChatAttachmentUrl(att.downloadUrl, auth.token, {
+                                  inline: true,
+                                })
+                              : '';
+                          return (
+                            <view
+                              key={att.id}
+                              className="chat-shared-sheet-row"
+                              accessibility-element
+                              accessibility-label={`${t('chat.downloadFile')} ${att.fileName}`}
+                              bindtap={() => {
+                                void handleDownloadAttachment(att);
+                              }}
+                            >
+                              {att.kind === 'image' && inlineThumb && !failedImages[sheetImgKey] ? (
+                                <image
+                                  className="chat-shared-sheet-thumb"
+                                  src={inlineThumb}
+                                  mode="aspectFill"
+                                  binderror={() => handleImageError(sheetImgKey)}
+                                />
+                              ) : (
+                                <view className="chat-shared-sheet-thumb chat-shared-sheet-thumb--fallback">
+                                  <NavIcon
+                                    name={att.kind === 'image' ? 'image' : 'file'}
+                                    size={18}
+                                    color={primaryIconColor}
+                                  />
+                                </view>
+                              )}
+
+                              <view className="chat-shared-sheet-meta">
+                                <text className="chat-shared-sheet-title" text-maxline="1">
+                                  {att.fileName}
+                                </text>
+                                <text className="chat-shared-sheet-author" text-maxline="1">
+                                  {`${getFileExtensionLabel(att.fileName, att.mimeType)} · ${formatFileSize(att.sizeBytes)}`}
+                                </text>
+                              </view>
+
+                              <NavIcon name="download" size={17} color={mutedIconColor} />
+                            </view>
+                          );
+                        })}
+                      </view>
+                    )}
+                  </view>
+
                   {/* Shared Posts in Thread */}
                   <view className="chat-info-section">
                     <text className="chat-panel-label">
@@ -3049,6 +3771,125 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                   <text className="chat-secondary-btn-text">{t('header.close')}</text>
                 </view>
               </view>
+            </view>
+          </view>
+        )}
+
+        {emojiPickerOpen && (
+          <view className="chat-sheet-overlay chat-emoji-sheet-overlay">
+            <view className="chat-sheet-backdrop" bindtap={closeEmojiPicker} />
+            <view
+              className="chat-sheet-card chat-emoji-sheet-card"
+              catchtap={() => {}}
+            >
+              <view
+                className="chat-sheet-grabber-area"
+                bindtouchstart={emojiSwipe.onTouchStart}
+                bindtouchmove={emojiSwipe.onTouchMove}
+                bindtouchend={emojiSwipe.onTouchEnd}
+              >
+                <view className="chat-sheet-grabber" />
+              </view>
+
+              <view className="chat-sheet-header">
+                <text className="chat-sheet-title" text-maxline="1">
+                  {t('chat.emojiPickerTitle')}
+                </text>
+                <view
+                  className="chat-sheet-close-btn"
+                  accessibility-element
+                  accessibility-label={t('header.close')}
+                  bindtap={closeEmojiPicker}
+                >
+                  <NavIcon name="close" size={18} color={primaryIconColor} />
+                </view>
+              </view>
+
+              <scroll-view className="chat-emoji-cats-scroll" scroll-orientation="horizontal">
+                <view className="chat-emoji-cats-row">
+                  <view
+                    className={
+                      emojiCategory === 'recent'
+                        ? 'chat-filter-pill chat-filter-pill--active'
+                        : 'chat-filter-pill'
+                    }
+                    accessibility-element={true}
+                    accessibility-label={t('chat.emojiCategoryRecent')}
+                    accessibility-traits={emojiCategory === 'recent' ? 'selected' : 'button'}
+                    bindtap={() => setEmojiCategory('recent')}
+                  >
+                    <text
+                      className={
+                        emojiCategory === 'recent'
+                          ? 'chat-filter-text chat-filter-text--active'
+                          : 'chat-filter-text'
+                      }
+                    >
+                      {t('chat.emojiCategoryRecent')}
+                    </text>
+                  </view>
+
+                  {EMOJI_CATEGORIES.map((category) => {
+                    const active = emojiCategory === category.id;
+                    return (
+                      <view
+                        key={category.id}
+                        className={
+                          active
+                            ? 'chat-filter-pill chat-filter-pill--active'
+                            : 'chat-filter-pill'
+                        }
+                        accessibility-element={true}
+                        accessibility-label={t(category.labelKey)}
+                        accessibility-traits={active ? 'selected' : 'button'}
+                        bindtap={() => setEmojiCategory(category.id)}
+                      >
+                        <text
+                          className={
+                            active
+                              ? 'chat-filter-text chat-filter-text--active'
+                              : 'chat-filter-text'
+                          }
+                        >
+                          {`${category.icon} ${t(category.labelKey)}`}
+                        </text>
+                      </view>
+                    );
+                  })}
+                </view>
+              </scroll-view>
+
+              <scroll-view className="chat-sheet-scroll" scroll-orientation="vertical">
+                {(() => {
+                  const activeEmojis =
+                    emojiCategory === 'recent'
+                      ? recentEmojis
+                      : (EMOJI_CATEGORIES.find((c) => c.id === emojiCategory)?.emojis ?? []);
+                  if (activeEmojis.length === 0) {
+                    return (
+                      <view className="chat-emoji-empty">
+                        <text className="muted-text">{t('chat.emojiRecentEmpty')}</text>
+                      </view>
+                    );
+                  }
+                  return (
+                    <view className="chat-emoji-grid">
+                      {activeEmojis.map((emoji) => (
+                        <view
+                          key={`emoji-${emojiCategory}-${emoji}`}
+                          className="chat-emoji-cell"
+                          accessibility-element={true}
+                          accessibility-label={emoji}
+                          accessibility-traits="button"
+                          bindtap={() => handleSelectEmoji(emoji)}
+                        >
+                          <text className="chat-emoji-char">{emoji}</text>
+                        </view>
+                      ))}
+                    </view>
+                  );
+                })()}
+              </scroll-view>
             </view>
           </view>
         )}

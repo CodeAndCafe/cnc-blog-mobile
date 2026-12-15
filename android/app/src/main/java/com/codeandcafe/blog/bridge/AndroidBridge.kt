@@ -52,6 +52,8 @@ class AndroidBridge(
     private val onSetSpeakerphone: (Boolean) -> Boolean = { false },
     private val onSetKeepScreenOn: (Boolean) -> Boolean = { false },
     private val onOpenCallInMainApp: (String) -> Boolean = { false },
+    private val onPickAndUploadFile: (String) -> Boolean = { false },
+    private val onDownloadFile: (String) -> Boolean = { false },
 ) {
 
     @JavascriptInterface
@@ -298,9 +300,28 @@ class AndroidBridge(
         return onOpenCallInMainApp(trimmed)
     }
 
+    @JavascriptInterface
+    fun pickAndUploadFile(requestJson: String?): Boolean {
+        val trimmed = requestJson?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > MAX_FILE_PAYLOAD_LENGTH) {
+            return false
+        }
+        return onPickAndUploadFile(trimmed)
+    }
+
+    @JavascriptInterface
+    fun downloadFile(requestJson: String?): Boolean {
+        val trimmed = requestJson?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > MAX_FILE_PAYLOAD_LENGTH) {
+            return false
+        }
+        return onDownloadFile(trimmed)
+    }
+
     companion object {
         private const val MAX_BUBBLE_PAYLOAD_LENGTH = 16_384
         private const val MAX_CALL_PAYLOAD_LENGTH = 16_384
+        private const val MAX_FILE_PAYLOAD_LENGTH = 32_768
         private const val MAX_CONVERSATION_ID_LENGTH = 256
     }
 }

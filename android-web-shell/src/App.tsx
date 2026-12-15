@@ -13,6 +13,14 @@ import {
   type ChatCallDto,
 } from './call/callBridgeTypes';
 import { LiveKitCallOverlay } from './call/LiveKitCallOverlay';
+import {
+  deliverFileUploadResult,
+  downloadFileInBrowser,
+  parseFileDownloadRequest,
+  parseFilePickAndUploadRequest,
+  pickAndUploadFileInBrowser,
+  requestNativeFilePickAndUpload,
+} from './file/fileBridgeHelper';
 
 type ThemeMode = 'dark' | 'light';
 type ThemePreference = 'system' | 'dark' | 'light';
@@ -54,6 +62,8 @@ interface ExtendedAndroidBridge extends NativeAndroidBridge {
   setSpeakerphone?: (enabled: boolean) => boolean;
   setKeepScreenOn?: (enabled: boolean) => boolean;
   openCallInMainApp?: (payloadJson: string) => boolean;
+  pickAndUploadFile?: (requestJson: string) => boolean;
+  downloadFile?: (requestJson: string) => boolean;
 }
 
 type BubblePreferenceMode = 'all' | 'selected' | 'none';
@@ -78,6 +88,7 @@ declare global {
     __cncBubbleStatusChanged?: (statusJson: string) => void;
     __cncCallPermissionsResult?: (statusJson: string) => void;
     __cncCallAction?: (payloadJson: string) => void;
+    __cncFileUploadResult?: (payloadJson: string) => void;
   }
 }
 
@@ -977,6 +988,34 @@ export function App() {
           return { opened: false };
         }
 
+        case 'file.pickAndUpload': {
+          const req = parseFilePickAndUploadRequest(data);
+          if (!req) {
+            return {
+              requestId: typeof data?.requestId === 'string' ? data.requestId : '',
+              cancelled: false,
+              ok: false,
+              error: 'invalid_url',
+            };
+          }
+          if (bridge && typeof bridge.pickAndUploadFile === 'function') {
+            return requestNativeFilePickAndUpload(bridge, req);
+          }
+          return pickAndUploadFileInBrowser(req);
+        }
+
+        case 'file.download': {
+          const req = parseFileDownloadRequest(data);
+          if (!req) {
+            return { ok: false, error: 'invalid_url' };
+          }
+          if (bridge && typeof bridge.downloadFile === 'function') {
+            const ok = Boolean(bridge.downloadFile(JSON.stringify(req)));
+            return { ok, ...(ok ? {} : { error: 'download_failed' }) };
+          }
+          return downloadFileInBrowser(req);
+        }
+
         default:
           return undefined;
       }
@@ -1013,6 +1052,9 @@ export function App() {
     };
     window.__cncCallPermissionsResult = (statusJson: string) => {
       deliverCallPermissionsResult(statusJson);
+    };
+    window.__cncFileUploadResult = (payloadJson: string) => {
+      deliverFileUploadResult(payloadJson);
     };
     window.__cncCallAction = (payloadJson: string) => {
       const parsed = parseCallDeepLinkPayload(payloadJson);
@@ -1242,6 +1284,7 @@ export function App() {
     return () => {
       delete window.__cncAndroidBack;
       delete window.__cncCallPermissionsResult;
+      delete window.__cncFileUploadResult;
       delete window.__cncCallAction;
       delete window.__cncSsoSession;
       delete window.__cncOpenConversation;

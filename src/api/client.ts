@@ -2,8 +2,13 @@ import type {
   CallParticipantState,
   CallStatus,
   CallType,
+  ChatAttachmentKind,
   ChatStreamPayload,
   CommentStreamPayload,
+  FileDownloadRequest,
+  FileDownloadResult,
+  FilePickAndUploadRequest,
+  FilePickAndUploadResult,
   ForwardPostPayload,
   ForwardPostResponse,
   IAboutResponse,
@@ -13,6 +18,7 @@ import type {
   ICallMutationResponse,
   ICallParticipant,
   ICallTokenResponse,
+  IChatAttachment,
   IChatCall,
   IChatConversation,
   IChatConversationResponse,
@@ -20,6 +26,8 @@ import type {
   IChatMessage,
   IChatMessagesResponse,
   IChatParticipant,
+  IChatReactionSummary,
+  IChatReactionToggleResponse,
   IChatReadResponse,
   IChatUserDirectory,
   IChatUsersResponse,
@@ -1903,15 +1911,138 @@ function normalizeSharedPost(
   };
 }
 
+function normalizeChatAttachmentKind(raw: unknown): ChatAttachmentKind {
+  if (raw === 'image' || raw === 'video' || raw === 'audio' || raw === 'file') {
+    return raw;
+  }
+  return 'file';
+}
+
+export function normalizeChatAttachment(
+  raw: Partial<IChatAttachment> | null | undefined,
+): IChatAttachment | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  const downloadUrl = typeof raw.downloadUrl === 'string' ? raw.downloadUrl.trim() : '';
+  if (!id && !downloadUrl) {
+    return null;
+  }
+  return {
+    id,
+    fileName: typeof raw.fileName === 'string' && raw.fileName.trim() ? raw.fileName.trim() : 'file',
+    mimeType:
+      typeof raw.mimeType === 'string' && raw.mimeType.trim()
+        ? raw.mimeType.trim()
+        : 'application/octet-stream',
+    sizeBytes:
+      typeof raw.sizeBytes === 'number' && Number.isFinite(raw.sizeBytes) && raw.sizeBytes >= 0
+        ? Math.floor(raw.sizeBytes)
+        : 0,
+    kind: normalizeChatAttachmentKind(raw.kind),
+    downloadUrl: downloadUrl || (id ? `${API_ENDPOINTS.CHAT}/attachments/${id}/download` : ''),
+  };
+}
+
+export function normalizeChatReaction(
+  raw: Partial<IChatReactionSummary> | null | undefined,
+): IChatReactionSummary | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const emoji = typeof raw.emoji === 'string' ? raw.emoji.trim() : '';
+  if (!emoji) {
+    return null;
+  }
+  const userIds = Array.isArray(raw.userIds)
+    ? raw.userIds.filter((uid): uid is string => typeof uid === 'string' && uid.trim().length > 0)
+    : [];
+  const count =
+    typeof raw.count === 'number' && Number.isFinite(raw.count) && raw.count >= 0
+      ? Math.floor(raw.count)
+      : userIds.length;
+  if (count <= 0) {
+    return null;
+  }
+  return {
+    emoji,
+    count,
+    userIds,
+    reactedByMe: Boolean(raw.reactedByMe),
+  };
+}
+
+export function normalizeChatReactions(raw: unknown): IChatReactionSummary[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const results: IChatReactionSummary[] = [];
+  for (const item of raw) {
+    const normalized = normalizeChatReaction(item as Partial<IChatReactionSummary>);
+    if (normalized) {
+      results.push(normalized);
+    }
+  }
+  return results;
+}
+
+export function resolveChatAttachmentUrl(
+  downloadUrl?: string | null,
+  token?: string | null,
+  options?: { inline?: boolean },
+): string {
+  if (typeof downloadUrl !== 'string') {
+    return '';
+  }
+  const cleaned = downloadUrl.replace(CONTROL_CHAR_REGEX, '').trim();
+  if (!cleaned || isDangerousMediaScheme(cleaned)) {
+    return '';
+  }
+
+  let baseUrl = '';
+  if (SAFE_HTTP_URL_REGEX.test(cleaned)) {
+    baseUrl = cleaned;
+  } else if (cleaned.startsWith('/')) {
+    const apiBase = getApiBaseUrl();
+    baseUrl = apiBase ? `${apiBase}${cleaned}` : cleaned;
+  } else {
+    return '';
+  }
+
+  const effectiveToken = token !== undefined ? token : currentAuthToken;
+  const queryParts: string[] = [];
+  if (options?.inline) {
+    queryParts.push('inline=1');
+  }
+  if (typeof effectiveToken === 'string' && effectiveToken.trim().length > 0) {
+    queryParts.push(`token=${encodeURIComponent(effectiveToken.trim())}`);
+  }
+  if (queryParts.length === 0) {
+    return baseUrl;
+  }
+  const separator = baseUrl.includes('?') ? '&' : '?';
+  return `${baseUrl}${separator}${queryParts.join('&')}`;
+}
+
 export function normalizeChatMessage(
   raw: Partial<IChatMessage> | null | undefined,
 ): IChatMessage {
+  const attachments = Array.isArray(raw?.attachments)
+    ? raw.attachments
+        .map((att) => normalizeChatAttachment(att))
+        .filter((att): att is IChatAttachment => att !== null)
+    : [];
+  const reactions = normalizeChatReactions(raw?.reactions);
+
   return {
     id: typeof raw?.id === 'string' ? raw.id : '',
     conversationId: typeof raw?.conversationId === 'string' ? raw.conversationId : '',
     sender: normalizeChatUser(raw?.sender),
     content: typeof raw?.content === 'string' ? raw.content : '',
     sharedPost: normalizeSharedPost(raw?.sharedPost),
+    ...(attachments.length > 0 ? { attachments } : {}),
+    ...(reactions.length > 0 ? { reactions } : {}),
     createdAt: typeof raw?.createdAt === 'string' ? raw.createdAt : '',
   };
 }
@@ -2140,6 +2271,207 @@ export async function markChatConversationRead(
         ? Math.max(0, raw.totalUnread)
         : 0,
   };
+}
+
+export async function toggleChatMessageReaction(
+  messageId: string,
+  emoji: string,
+  token?: string,
+): Promise<IChatReactionToggleResponse> {
+  const cleanEmoji = typeof emoji === 'string' ? emoji.trim() : '';
+  const raw = await apiRequest<Partial<IChatReactionToggleResponse>>(
+    `${API_ENDPOINTS.CHAT}/messages/${encodeURIComponent(messageId)}/reactions`,
+    {
+      method: 'POST',
+      body: { emoji: cleanEmoji },
+      token,
+    },
+  );
+  return {
+    conversationId: typeof raw?.conversationId === 'string' ? raw.conversationId : '',
+    messageId: typeof raw?.messageId === 'string' ? raw.messageId : messageId,
+    emoji: typeof raw?.emoji === 'string' ? raw.emoji : cleanEmoji,
+    reacted: Boolean(raw?.reacted),
+    reactions: normalizeChatReactions(raw?.reactions),
+  };
+}
+
+let fileBridgeRequestSeq = 0;
+const FILE_BRIDGE_UPLOAD_TIMEOUT_MS = 300_000;
+const FILE_BRIDGE_DOWNLOAD_TIMEOUT_MS = 30_000;
+
+function unwrapBridgePayload(raw: unknown): Record<string, unknown> | null {
+  let candidate = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof candidate === 'string' && candidate.trim().length > 0) {
+    try {
+      candidate = JSON.parse(candidate);
+    } catch {
+      return null;
+    }
+  }
+  return candidate && typeof candidate === 'object' ? (candidate as Record<string, unknown>) : null;
+}
+
+export function pickAndUploadFile(
+  req: Omit<FilePickAndUploadRequest, 'requestId'> & { requestId?: string },
+): Promise<FilePickAndUploadResult> {
+  const requestId =
+    typeof req.requestId === 'string' && req.requestId.trim().length > 0
+      ? req.requestId.trim()
+      : `fup-${Date.now()}-${++fileBridgeRequestSeq}`;
+  const effectiveToken = req.token !== undefined ? req.token : (currentAuthToken ?? undefined);
+  const fullRequest: FilePickAndUploadRequest = {
+    requestId,
+    uploadUrl: req.uploadUrl,
+    ...(effectiveToken ? { token: effectiveToken } : {}),
+    fieldName: req.fieldName || 'file',
+    accept: req.accept || '*/*',
+    maxSizeBytes: req.maxSizeBytes,
+    ...(req.extraFields ? { extraFields: req.extraFields } : {}),
+  };
+
+  const bridge = getNativeModulesRuntime()?.bridge;
+  if (bridge && typeof bridge.call === 'function') {
+    return new Promise<FilePickAndUploadResult>((resolve) => {
+      let settled = false;
+      const finish = (result: FilePickAndUploadResult) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        resolve(result);
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          requestId,
+          cancelled: false,
+          ok: false,
+          error: 'timeout',
+        });
+      }, FILE_BRIDGE_UPLOAD_TIMEOUT_MS);
+
+      try {
+        bridge.call?.(
+          'file.pickAndUpload',
+          fullRequest as unknown as Record<string, unknown>,
+          (raw: unknown) => {
+            const rec = unwrapBridgePayload(raw);
+            if (!rec) {
+              finish({
+                requestId,
+                cancelled: false,
+                ok: false,
+                error: 'invalid_result',
+              });
+              return;
+            }
+            const cancelled = Boolean(rec.cancelled);
+            const ok = !cancelled && Boolean(rec.ok);
+            finish({
+              requestId:
+                typeof rec.requestId === 'string' && rec.requestId.trim().length > 0
+                  ? rec.requestId.trim()
+                  : requestId,
+              cancelled,
+              ok,
+              ...(typeof rec.status === 'number' && Number.isFinite(rec.status)
+                ? { status: rec.status }
+                : {}),
+              ...(typeof rec.error === 'string' && rec.error.trim().length > 0
+                ? { error: rec.error.trim() }
+                : {}),
+              ...(typeof rec.fileName === 'string' && rec.fileName.trim().length > 0
+                ? { fileName: rec.fileName.trim() }
+                : {}),
+              ...(typeof rec.mimeType === 'string' && rec.mimeType.trim().length > 0
+                ? { mimeType: rec.mimeType.trim() }
+                : {}),
+              ...(typeof rec.sizeBytes === 'number' && Number.isFinite(rec.sizeBytes)
+                ? { sizeBytes: rec.sizeBytes }
+                : {}),
+              ...(rec.body !== undefined ? { body: rec.body } : {}),
+            });
+          },
+        );
+      } catch {
+        finish({
+          requestId,
+          cancelled: false,
+          ok: false,
+          error: 'bridge_error',
+        });
+      }
+    });
+  }
+
+  return Promise.resolve({
+    requestId,
+    cancelled: false,
+    ok: false,
+    error: 'bridge_unavailable',
+  });
+}
+
+export function downloadFile(req: FileDownloadRequest): Promise<FileDownloadResult> {
+  const cleanedUrl = typeof req.url === 'string' ? req.url.replace(CONTROL_CHAR_REGEX, '').trim() : '';
+  if (!cleanedUrl || isDangerousMediaScheme(cleanedUrl)) {
+    return Promise.resolve({ ok: false, error: 'invalid_url' });
+  }
+  const absoluteUrl = cleanedUrl.startsWith('/')
+    ? `${getEffectiveApiBaseUrl()}${cleanedUrl}`
+    : cleanedUrl;
+  const effectiveToken = req.token !== undefined ? req.token : (currentAuthToken ?? undefined);
+  const payload: FileDownloadRequest = {
+    url: absoluteUrl,
+    filename: req.filename || 'download',
+    ...(req.mimeType ? { mimeType: req.mimeType } : {}),
+    ...(effectiveToken ? { token: effectiveToken } : {}),
+  };
+
+  const bridge = getNativeModulesRuntime()?.bridge;
+  if (bridge && typeof bridge.call === 'function') {
+    return new Promise<FileDownloadResult>((resolve) => {
+      let settled = false;
+      const finish = (result: FileDownloadResult) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        resolve(result);
+      };
+
+      const timer = setTimeout(() => {
+        finish({ ok: false, error: 'timeout' });
+      }, FILE_BRIDGE_DOWNLOAD_TIMEOUT_MS);
+
+      try {
+        bridge.call?.(
+          'file.download',
+          payload as unknown as Record<string, unknown>,
+          (raw: unknown) => {
+            const rec = unwrapBridgePayload(raw);
+            if (!rec) {
+              finish({ ok: false, error: 'invalid_result' });
+              return;
+            }
+            const ok = Boolean(rec.ok);
+            const error =
+              typeof rec.error === 'string' && rec.error.trim().length > 0
+                ? rec.error.trim()
+                : undefined;
+            finish({ ok, ...(error ? { error } : {}) });
+          },
+        );
+      } catch {
+        finish({ ok: false, error: 'bridge_error' });
+      }
+    });
+  }
+
+  return Promise.resolve({ ok: false, error: 'bridge_unavailable' });
 }
 
 export function getChatStreamUrl(token: string): string {
@@ -2553,6 +2885,10 @@ export function subscribeChatStream(
         return;
       }
       const normalizedCall = parsed.call ? normalizeChatCall(parsed.call) : null;
+      const normalizedReactions =
+        parsed.reactions !== undefined && parsed.reactions !== null
+          ? normalizeChatReactions(parsed.reactions)
+          : null;
       onEvent({
         kind: parsed.kind,
         totalUnread:
@@ -2570,6 +2906,11 @@ export function subscribeChatStream(
             : normalizedCall?.conversationId || null,
         readerUserId: typeof parsed.readerUserId === 'string' ? parsed.readerUserId : null,
         lastReadAt: typeof parsed.lastReadAt === 'string' ? parsed.lastReadAt : null,
+        ...(typeof parsed.messageId === 'string' ? { messageId: parsed.messageId } : {}),
+        ...(typeof parsed.actorUserId === 'string' ? { actorUserId: parsed.actorUserId } : {}),
+        ...(typeof parsed.emoji === 'string' ? { emoji: parsed.emoji } : {}),
+        ...(typeof parsed.reacted === 'boolean' ? { reacted: parsed.reacted } : {}),
+        ...(normalizedReactions !== null ? { reactions: normalizedReactions } : {}),
       });
     } catch {
       // ignore malformed SSE payloads

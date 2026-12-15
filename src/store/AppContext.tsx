@@ -45,6 +45,7 @@ import type {
   ChatStreamPayload,
   IChatConversation,
   IChatMessage,
+  IChatReactionSummary,
   INotificationItem,
   IPostItem,
   IUserProfile,
@@ -138,6 +139,11 @@ export interface AppContextValue {
   refreshChatConversations: () => Promise<void>;
   upsertChatConversation: (conversation: IChatConversation) => void;
   appendChatMessage: (conversationId: string, message: IChatMessage) => void;
+  updateChatMessageReactions: (
+    conversationId: string,
+    messageId: string,
+    reactions: IChatReactionSummary[],
+  ) => void;
   setConversationMessages: (conversationId: string, messages: IChatMessage[]) => void;
   forwardModalPost: IPostItem | null;
   forwardModalHint: string | null;
@@ -2067,6 +2073,56 @@ export function AppProvider({
     }));
   }, []);
 
+  const updateChatMessageReactions = useCallback(
+    (conversationId: string, messageId: string, reactions: IChatReactionSummary[]) => {
+      if (!messageId) {
+        return;
+      }
+      setChatMessagesByConversation((prev) => {
+        const patchList = (list: IChatMessage[] | undefined): IChatMessage[] | null => {
+          if (!list || list.length === 0) {
+            return null;
+          }
+          let changed = false;
+          const next = list.map((msg) => {
+            if (msg.id !== messageId) {
+              return msg;
+            }
+            changed = true;
+            if (reactions.length === 0) {
+              const copy: IChatMessage = { ...msg };
+              delete copy.reactions;
+              return copy;
+            }
+            return { ...msg, reactions };
+          });
+          return changed ? next : null;
+        };
+
+        if (conversationId) {
+          const patched = patchList(prev[conversationId]);
+          if (!patched) {
+            return prev;
+          }
+          return {
+            ...prev,
+            [conversationId]: patched,
+          };
+        }
+
+        let updated: Record<string, IChatMessage[]> | null = null;
+        for (const [convKey, list] of Object.entries(prev)) {
+          const patched = patchList(list);
+          if (patched) {
+            updated = { ...(updated ?? prev), [convKey]: patched };
+          }
+        }
+        return updated ?? prev;
+      });
+    },
+    [],
+  );
+
   const setConversationMessages = useCallback(
     (conversationId: string, messages: IChatMessage[]) => {
       if (!conversationId) {
@@ -2416,6 +2472,14 @@ export function AppProvider({
       if (cancelled) {
         return;
       }
+      if (payload.kind === 'message_reaction_updated') {
+        const targetMsgId = typeof payload.messageId === 'string' ? payload.messageId : '';
+        if (targetMsgId) {
+          const nextReactions = Array.isArray(payload.reactions) ? payload.reactions : [];
+          updateChatMessageReactions(payload.conversationId ?? '', targetMsgId, nextReactions);
+        }
+        return;
+      }
       if (chatListErrorRef.current !== null) {
         chatListErrorRef.current = null;
         setChatListError(null);
@@ -2562,7 +2626,7 @@ export function AppProvider({
       cancelled = true;
       unsubscribe();
     };
-  }, [token, loadChatConversations]);
+  }, [token, loadChatConversations, updateChatMessageReactions]);
 
   const auth = useMemo<AuthState>(
     () => ({
@@ -2653,6 +2717,7 @@ export function AppProvider({
       refreshChatConversations,
       upsertChatConversation,
       appendChatMessage,
+      updateChatMessageReactions,
       setConversationMessages,
       forwardModalPost,
       forwardModalHint,
@@ -2731,6 +2796,7 @@ export function AppProvider({
       refreshChatConversations,
       upsertChatConversation,
       appendChatMessage,
+      updateChatMessageReactions,
       setConversationMessages,
       forwardModalPost,
       forwardModalHint,
