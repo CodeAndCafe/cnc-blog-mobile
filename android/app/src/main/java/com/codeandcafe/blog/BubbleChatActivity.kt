@@ -150,9 +150,13 @@ class BubbleChatActivity : AppCompatActivity() {
         setIntent(intent)
         val nextConversationId = ChatBubbleManager.extractConversationId(intent)
         if (!nextConversationId.isNullOrBlank()) {
+            val prevId = currentConversationId
             currentConversationId = nextConversationId
             if (isActivityResumed) {
-                ChatBubbleSseService.setActiveBubbleConversation(nextConversationId)
+                if (!prevId.isNullOrBlank() && prevId != nextConversationId) {
+                    ChatBubbleSseService.removeActiveBubbleConversation(prevId)
+                }
+                ChatBubbleSseService.addActiveBubbleConversation(nextConversationId)
             }
             webViewHost.dispatchOpenConversation(nextConversationId)
         }
@@ -166,7 +170,9 @@ class BubbleChatActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isActivityResumed = true
-        ChatBubbleSseService.setActiveBubbleConversation(currentConversationId)
+        currentConversationId?.takeIf { it.isNotBlank() }?.let { convId ->
+            ChatBubbleSseService.addActiveBubbleConversation(convId)
+        }
         MainActivity.notifyBubbleOpened(currentConversationId)
         webViewHost.onResume()
         webViewHost.dispatchBubbleStatusChanged(bubbleManager.getBubbleStatus().toJsonString())
@@ -174,14 +180,19 @@ class BubbleChatActivity : AppCompatActivity() {
 
     override fun onPause() {
         isActivityResumed = false
-        ChatBubbleSseService.setActiveBubbleConversation(null)
+        currentConversationId?.takeIf { it.isNotBlank() }?.let { convId ->
+            ChatBubbleSseService.removeActiveBubbleConversation(convId)
+        }
         webViewHost.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
         unregisterInstance(this)
-        ChatBubbleSseService.setActiveBubbleConversation(null)
+        currentConversationId?.takeIf { it.isNotBlank() }?.let { convId ->
+            ChatBubbleSseService.removeActiveBubbleConversation(convId)
+        }
+        MainActivity.notifyActiveBubblesChanged()
         clearPendingFilePickers()
         webViewHost.onDestroy()
         super.onDestroy()
@@ -346,6 +357,17 @@ class BubbleChatActivity : AppCompatActivity() {
         private fun unregisterInstance(activity: BubbleChatActivity) {
             synchronized(instancesLock) {
                 activeInstances.removeAll { it.get() == null || it.get() === activity }
+            }
+        }
+
+        fun getExpandedConversationIds(): Set<String> {
+            return synchronized(instancesLock) {
+                activeInstances.removeAll { it.get() == null }
+                activeInstances
+                    .mapNotNull { it.get() }
+                    .filter { it.isActivityResumed && !it.isFinishing && !it.isDestroyed }
+                    .mapNotNull { it.currentConversationId?.trim()?.takeIf { id -> id.isNotEmpty() } }
+                    .toSet()
             }
         }
 

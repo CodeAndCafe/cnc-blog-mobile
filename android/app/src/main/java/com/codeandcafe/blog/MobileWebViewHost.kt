@@ -101,7 +101,13 @@ class MobileWebViewHost(
     private var pendingCloseChatThread: Boolean = false
 
     @Volatile
+    private var pendingCloseChatThreadConversationId: String? = null
+
+    @Volatile
     private var pendingBubbleStatusJson: String? = null
+
+    @Volatile
+    private var pendingActiveBubblesJson: String? = null
 
     @Volatile
     private var pendingCallActionJson: String? = null
@@ -253,6 +259,7 @@ class MobileWebViewHost(
             isBubble = isBubble,
             getInitialConversationId = getInitialConversationId,
             readBubbleStatus = { bubbleManager.getBubbleStatus() },
+            readActiveBubbleIds = { bubbleManager.getActiveBubbleIdsReconciled() },
             onCanGoBackChanged = { canGoBack ->
                 activity.runOnUiThread {
                     onCanGoBackChanged(canGoBack)
@@ -306,6 +313,9 @@ class MobileWebViewHost(
                 // so setAutoExpandBubble(true) expands immediately.
                 bubbleManager.showBubbleFromJson(payloadJson, getIsForeground())
             },
+            onSyncBubbleMetadata = { payloadJson ->
+                bubbleManager.syncBubbleMetadataFromJson(payloadJson)
+            },
             onDismissChatBubble = { conversationId ->
                 val cleanId = conversationId.trim()
                 if (cleanId == ChatBubbleManager.DISMISS_ALL_TARGET) {
@@ -320,13 +330,14 @@ class MobileWebViewHost(
                 }
             },
             onOpenConversationInMainApp = { conversationId ->
-                if (conversationId.isBlank() || activity.isFinishing || activity.isDestroyed) {
+                val cleanId = conversationId.trim()
+                if (cleanId.isEmpty() || activity.isFinishing || activity.isDestroyed) {
                     false
                 } else {
                     activity.runOnUiThread {
-                        bubbleManager.dismissAllBubbles()
-                        BubbleChatActivity.finishAllActive()
-                        bubbleManager.openConversationInMainApp(activity, conversationId)
+                        bubbleManager.dismissBubble(cleanId)
+                        BubbleChatActivity.finishForConversation(cleanId)
+                        bubbleManager.openConversationInMainApp(activity, cleanId)
                         if (isBubble && !activity.isFinishing && !activity.isDestroyed) {
                             activity.finish()
                         }
@@ -446,15 +457,22 @@ class MobileWebViewHost(
                 pendingConversationId?.let { convId ->
                     pendingConversationId = null
                     pendingCloseChatThread = false
+                    pendingCloseChatThreadConversationId = null
                     evaluateOpenConversation(convId)
                 }
                 if (pendingCloseChatThread) {
+                    val targetConvId = pendingCloseChatThreadConversationId
                     pendingCloseChatThread = false
-                    evaluateCloseChatThread()
+                    pendingCloseChatThreadConversationId = null
+                    evaluateCloseChatThread(targetConvId)
                 }
                 pendingBubbleStatusJson?.let { statusJson ->
                     pendingBubbleStatusJson = null
                     evaluateBubbleStatusChanged(statusJson)
+                }
+                pendingActiveBubblesJson?.let { idsJson ->
+                    pendingActiveBubblesJson = null
+                    evaluateActiveBubblesChanged(idsJson)
                 }
                 pendingCallPermissionsResultJson?.let { permsJson ->
                     pendingCallPermissionsResultJson = null
@@ -606,14 +624,15 @@ class MobileWebViewHost(
     fun dispatchCloseChatThread(conversationId: String? = null) {
         if (isBubble) return
         activity.runOnUiThread {
-            val cleanId = conversationId?.trim()
-            if (!cleanId.isNullOrEmpty() && pendingConversationId == cleanId) {
+            val cleanId = conversationId?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanId != null && pendingConversationId == cleanId) {
                 pendingConversationId = null
             }
             if (!pageFinished || webView == null) {
                 pendingCloseChatThread = true
+                pendingCloseChatThreadConversationId = cleanId
             } else {
-                evaluateCloseChatThread()
+                evaluateCloseChatThread(cleanId)
             }
         }
     }
@@ -625,6 +644,17 @@ class MobileWebViewHost(
                 pendingBubbleStatusJson = statusJson
             } else {
                 evaluateBubbleStatusChanged(statusJson)
+            }
+        }
+    }
+
+    fun dispatchActiveBubblesChanged(idsJson: String) {
+        if (isBubble || idsJson.isBlank()) return
+        activity.runOnUiThread {
+            if (!pageFinished || webView == null) {
+                pendingActiveBubblesJson = idsJson
+            } else {
+                evaluateActiveBubblesChanged(idsJson)
             }
         }
     }
@@ -698,9 +728,10 @@ class MobileWebViewHost(
         )
     }
 
-    private fun evaluateCloseChatThread() {
+    private fun evaluateCloseChatThread(conversationId: String? = null) {
+        val arg = if (!conversationId.isNullOrBlank()) JSONObject.quote(conversationId) else ""
         webView?.evaluateJavascript(
-            "window.__cncCloseChatThread && window.__cncCloseChatThread()",
+            "window.__cncCloseChatThread && window.__cncCloseChatThread($arg)",
             null,
         )
     }
@@ -709,6 +740,14 @@ class MobileWebViewHost(
         val quotedJson = JSONObject.quote(statusJson)
         webView?.evaluateJavascript(
             "window.__cncBubbleStatusChanged && window.__cncBubbleStatusChanged($quotedJson)",
+            null,
+        )
+    }
+
+    private fun evaluateActiveBubblesChanged(idsJson: String) {
+        val quotedJson = JSONObject.quote(idsJson)
+        webView?.evaluateJavascript(
+            "window.__cncActiveBubblesChanged && window.__cncActiveBubblesChanged($quotedJson)",
             null,
         )
     }

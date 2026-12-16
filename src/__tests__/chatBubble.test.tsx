@@ -8,7 +8,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { setApiBaseUrl, setAuthToken } from '../api/client';
 import { useApp } from '../store/AppContext';
-import { useChatBubble } from '../store/ChatBubbleContext';
+import {
+  parseActiveBubbleIdsPayload,
+  sortConversationsForBubblePicker,
+  useChatBubble,
+} from '../store/ChatBubbleContext';
 import {
   DEFAULT_CHAT_BUBBLE_PREFERENCES,
   DEFAULT_NATIVE_CHAT_BUBBLE_STATUS,
@@ -220,6 +224,7 @@ describe('1. Android 11+ Native Bubbles Static Contracts, Zero Overlay Guardrail
   it('defines exact 7-field NativeChatBubbleStatus and default preferences without overlay fields', () => {
     expect(DEFAULT_CHAT_BUBBLE_PREFERENCES).toEqual({
       systemBubbleEnabled: true,
+      selectedConversationIds: [],
     });
     expect(DEFAULT_NATIVE_CHAT_BUBBLE_STATUS).toEqual({
       bubblesSupported: false,
@@ -338,11 +343,16 @@ describe('1. Android 11+ Native Bubbles Static Contracts, Zero Overlay Guardrail
     const expectedChatBubbleKeys = [
       'title',
       'openBubbleAction',
+      'closeBubbleAction',
       'openInMainApp',
       'closeWindow',
       'settingsTitle',
       'settingsSubtitle',
       'settingsToggleSystem',
+      'settingsManageChatsTitle',
+      'settingsManageChatsSub',
+      'settingsManageChatsSelectedSub',
+      'settingsPickSelectedBtn',
       'systemStatusActive',
       'systemStatusReady',
       'systemStatusNeedsSetup',
@@ -360,8 +370,27 @@ describe('1. Android 11+ Native Bubbles Static Contracts, Zero Overlay Guardrail
       'openBubbleSettingsBtn',
       'androidOnlyNotice',
       'openBubbleSuccess',
+      'openBubbleReplacedOldest',
+      'closeBubbleSuccess',
       'openBubbleNeedsNotification',
       'openBubbleNeedsSetting',
+      'managerTitle',
+      'managerOpenAction',
+      'managerMaxHint',
+      'managerActiveSummary',
+      'managerNoActiveHint',
+      'managerCloseAll',
+      'managerClosedAllFeedback',
+      'managerSearchPlaceholder',
+      'managerFilterAll',
+      'managerFilterDirect',
+      'managerFilterGroup',
+      'managerSelectedHint',
+      'managerEmptyList',
+      'managerOpenBtn',
+      'managerStatusOpen',
+      'managerAutoPopOnAction',
+      'managerAutoPopOffAction',
     ];
 
     const viJson = JSON.parse(readProjectFile('src', 'locales', 'vi.json')) as Record<
@@ -546,13 +575,15 @@ describe('1. Android 11+ Native Bubbles Static Contracts, Zero Overlay Guardrail
     expect(webViewHostKt).toContain('dispatchCloseChatThread');
     expect(webViewHostKt).toContain('dismissAllBubbles');
 
-    // Exact 8 AndroidBridge bubble methods aligned across AndroidBridge.kt, android-web-shell, and web-preview
+    // AndroidBridge bubble methods aligned across AndroidBridge.kt, android-web-shell, and web-preview
     for (const methodName of [
       'getBubbleStatus',
+      'getActiveBubbleIds',
       'requestNotificationPermission',
       'openBubbleSettings',
       'setSystemBubbleEnabled',
       'showChatBubble',
+      'syncBubbleMetadata',
       'dismissChatBubble',
       'openConversationInMainApp',
       'closeBubble',
@@ -565,10 +596,12 @@ describe('1. Android 11+ Native Bubbles Static Contracts, Zero Overlay Guardrail
 
     for (const lynxBridgeMethod of [
       'chat.getBubbleStatus',
+      'chat.getActiveBubbleIds',
       'chat.requestNotificationPermission',
       'chat.openBubbleSettings',
       'chat.setSystemBubbleEnabled',
       'chat.showBubble',
+      'chat.syncBubbleMetadata',
       'chat.dismissBubble',
       'chat.openInMainApp',
       'chat.closeBubble',
@@ -1082,7 +1115,8 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
         (c) =>
           c.name === 'storage.set' &&
           c.data.key === 'chatBubblePrefs' &&
-          c.data.value === JSON.stringify({ systemBubbleEnabled: false }),
+          c.data.value ===
+            JSON.stringify({ systemBubbleEnabled: false, selectedConversationIds: [] }),
       ),
     ).toBe(true);
     expect(
@@ -1141,9 +1175,11 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
     await waitFor(() => {
       expect(container.querySelector('.chat-thread-more-btn')).not.toBeNull();
       expect(container.querySelector('.chat-thread-minimize-btn')).toBeNull();
-      // Opening a chat thread in main app dismisses any active Android OS Bubble
+      // Opening a chat thread in main app dismisses ONLY that conversation's bubble (preserving other active bubbles)
       expect(
-        bridgeCalls.some((c) => c.name === 'chat.dismissBubble' && c.data.conversationId === '*'),
+        bridgeCalls.some(
+          (c) => c.name === 'chat.dismissBubble' && c.data.conversationId === CONV_DIRECT_ID,
+        ),
       ).toBe(true);
     });
 
@@ -1229,13 +1265,15 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
     });
     expect(bridgeCalls.some((c) => c.name === 'chat.dismissBubble')).toBe(false);
 
-    // 5. Re-open chat thread in main app -> dismisses active bubble again; native closeChatThread closes the thread
+    // 5. Re-open chat thread in main app -> dismisses ONLY that conversation's bubble; native closeChatThread closes the thread
     bridgeCalls = [];
     fireEvent.tap(getByText('Minh Nguyễn'));
     await waitFor(() => {
       expect(container.querySelector('.chat-thread-shell')).not.toBeNull();
       expect(
-        bridgeCalls.some((c) => c.name === 'chat.dismissBubble' && c.data.conversationId === '*'),
+        bridgeCalls.some(
+          (c) => c.name === 'chat.dismissBubble' && c.data.conversationId === CONV_DIRECT_ID,
+        ),
       ).toBe(true);
     });
 
@@ -1419,6 +1457,7 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
       expect(storageWrites.length).toBeGreaterThan(0);
       expect(JSON.parse(String(storageWrites[storageWrites.length - 1].data.value))).toEqual({
         systemBubbleEnabled: false,
+        selectedConversationIds: [],
       });
     });
 
@@ -1657,6 +1696,236 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
     await waitFor(() => {
       expect(container.querySelectorAll('.profile-bubble-perm-row').length).toBe(0);
       expect(queryByText('Bước 1: Quyền thông báo')).toBeNull();
+    });
+  });
+
+  it('sorts Bubble Picker conversations (active -> selected -> unread -> recent), enforces 3-bubble cap + eviction, supports selected-mode star toggle & per-conversation closeChatThread', async () => {
+    const convA = makeDirectConversation({
+      id: 'conv-a',
+      title: 'An Phạm',
+      peerUser: { id: 'u-a', username: 'anpham', fullName: 'An Phạm', avatarUrl: 'https://cdn.example.com/a.jpg' },
+      unreadCount: 0,
+      lastMessageAt: '2026-04-20T10:00:00.000Z',
+    });
+    const convB = makeDirectConversation({
+      id: 'conv-b',
+      title: 'Bình Trần',
+      peerUser: { id: 'u-b', username: 'binhtran', fullName: 'Bình Trần', avatarUrl: 'https://cdn.example.com/b.jpg' },
+      unreadCount: 3,
+      lastMessageAt: '2026-04-20T09:00:00.000Z',
+    });
+    const convC: IChatConversation = {
+      id: 'conv-c',
+      kind: 'group',
+      title: 'Nhóm Frontend',
+      avatarUrl: 'https://cdn.example.com/group-fe.png',
+      peerUser: null,
+      members: [
+        { id: SELF_USER_ID, username: 'hieulm', fullName: 'Hiếu', avatarUrl: '', role: 'admin' },
+        { id: 'u-a', username: 'anpham', fullName: 'An Phạm', avatarUrl: '', role: 'member', nickname: 'Anh An' },
+      ],
+      memberCount: 2,
+      unreadCount: 0,
+      lastMessagePreview: 'Cập nhật UI mới',
+      lastMessageSenderId: 'u-a',
+      lastMessageAt: '2026-04-20T11:00:00.000Z',
+      createdAt: '2026-04-19T10:00:00.000Z',
+      updatedAt: '2026-04-20T11:00:00.000Z',
+    };
+    const convD = makeDirectConversation({
+      id: 'conv-d',
+      title: 'Dũng Lê',
+      peerUser: { id: 'u-d', username: 'dungle', fullName: 'Dũng Lê', avatarUrl: '' },
+      unreadCount: 0,
+      lastMessageAt: '2026-04-20T12:00:00.000Z',
+    });
+
+    // Verify parseActiveBubbleIdsPayload supports direct arrays, empty arrays, JSON strings & wrapped bridge payloads
+    expect(parseActiveBubbleIdsPayload([])).toEqual([]);
+    expect(parseActiveBubbleIdsPayload(['conv-1'])).toEqual(['conv-1']);
+    expect(parseActiveBubbleIdsPayload(['conv-1', 'conv-2'])).toEqual(['conv-1', 'conv-2']);
+    expect(parseActiveBubbleIdsPayload(['c1', 'c2', 'c3', 'c4'])).toEqual(['c2', 'c3', 'c4']);
+    expect(parseActiveBubbleIdsPayload('["conv-a","conv-b"]')).toEqual(['conv-a', 'conv-b']);
+    expect(parseActiveBubbleIdsPayload(['["conv-a"]'])).toEqual(['conv-a']);
+    expect(parseActiveBubbleIdsPayload([{ activeBubbleIds: ['conv-a', 'conv-c'] }])).toEqual([
+      'conv-a',
+      'conv-c',
+    ]);
+
+    // Verify deterministic Bubble Picker sort order: active -> selected -> unread -> recent
+    const sorted = sortConversationsForBubblePicker(
+      [convD, convA, convB, convC],
+      ['conv-a'],
+      ['conv-c'],
+    );
+    expect(sorted.map((c) => c.id)).toEqual(['conv-a', 'conv-c', 'conv-b', 'conv-d']);
+
+    conversationsState = [convD, convC, convA, convB];
+
+    const readySelectedStatus: NativeChatBubbleStatus = {
+      bubblesSupported: true,
+      notificationsEnabled: true,
+      bubblesAllowed: true,
+      bubblePreference: 'selected',
+      globalBubblesEnabled: true,
+      permissionGranted: true,
+      serviceRunning: true,
+    };
+    let activeIds: string[] = [];
+
+    installBridge((name, data) => {
+      if (name === 'chat.getBubbleStatus') return { ...readySelectedStatus };
+      if (name === 'chat.getActiveBubbleIds') return { activeBubbleIds: [...activeIds] };
+      if (name === 'chat.showBubble') {
+        const cid = String(data.conversationId || '');
+        activeIds = [...activeIds.filter((id) => id !== cid), cid].slice(-3);
+        return { shown: true };
+      }
+      if (name === 'chat.dismissBubble') {
+        const cid = String(data.conversationId || '');
+        activeIds = cid === '*' ? [] : activeIds.filter((id) => id !== cid);
+        return { dismissed: true };
+      }
+      if (name === 'chat.syncBubbleMetadata') return { ok: true };
+      if (name === 'chat.setSystemBubbleEnabled') {
+        return { enabled: Boolean(data.enabled), status: { ...readySelectedStatus } };
+      }
+      return { ok: true };
+    });
+
+    getLynxObj().__globalProps = {
+      apiBaseUrl: 'http://localhost:3001',
+      token: 'jwt-bubble-picker',
+      userId: SELF_USER_ID,
+      locale: 'vi',
+      ...readySelectedStatus,
+      systemBubbleEnabled: true,
+    };
+
+    const { container, getByText } = render(<App />);
+
+    await waitFor(() => {
+      expect(getByText('Tin nhắn')).toBeTruthy();
+    });
+    fireEvent.tap(getByText('Tin nhắn'));
+
+    await waitFor(() => {
+      expect(container.querySelector('.chat-toolbar-bubble-btn')).not.toBeNull();
+      expect(container.querySelector('.chat-toolbar-bubble-count')?.textContent).toBe('0/3');
+    });
+
+    // Open Bubble Manager from Chat list toolbar pill
+    fireEvent.tap(container.querySelector('.chat-toolbar-bubble-btn')!);
+    await waitFor(() => {
+      expect(getByText('Quản lý bong bóng chat')).toBeTruthy();
+      expect(getByText('Đang mở 0/3 bong bóng')).toBeTruthy();
+    });
+
+    // Toggle star for selected auto-pop mode
+    const starBtns = container.querySelectorAll('.bubble-manager-star-btn');
+    expect(starBtns.length).toBe(4);
+    fireEvent.tap(starBtns[0]!);
+    await waitFor(() => {
+      const writes = bridgeCalls.filter(
+        (c) => c.name === 'storage.set' && c.data.key === 'chatBubblePrefs',
+      );
+      expect(writes.length).toBeGreaterThan(0);
+      const parsed = JSON.parse(String(writes[writes.length - 1].data.value));
+      expect(parsed.selectedConversationIds.length).toBe(1);
+    });
+
+    // Open group bubble -> verify custom group avatarUrl passed in chat.showBubble!
+    const openGroupBubbleBtn = Array.from(
+      container.querySelectorAll('.bubble-manager-toggle-btn'),
+    ).find((el) => el.getAttribute('accessibility-label')?.includes('Nhóm Frontend'));
+    expect(openGroupBubbleBtn).toBeTruthy();
+    fireEvent.tap(openGroupBubbleBtn!);
+    await waitFor(() => {
+      expect(
+        bridgeCalls.some(
+          (c) =>
+            c.name === 'chat.showBubble' &&
+            c.data.conversationId === 'conv-c' &&
+            c.data.avatarUrl === 'https://cdn.example.com/group-fe.png',
+        ),
+      ).toBe(true);
+      expect(getByText('Đang mở 1/3 bong bóng')).toBeTruthy();
+    });
+
+    // Open 2 more bubbles sequentially to reach 3/3
+    const openAnBtn = Array.from(container.querySelectorAll('.bubble-manager-toggle-btn')).find(
+      (el) => el.getAttribute('accessibility-label')?.includes('An Phạm'),
+    );
+    expect(openAnBtn).toBeTruthy();
+    fireEvent.tap(openAnBtn!);
+    await waitFor(() => {
+      expect(getByText('Đang mở 2/3 bong bóng')).toBeTruthy();
+    });
+
+    const openBinhBtn = Array.from(container.querySelectorAll('.bubble-manager-toggle-btn')).find(
+      (el) => el.getAttribute('accessibility-label')?.includes('Bình Trần'),
+    );
+    expect(openBinhBtn).toBeTruthy();
+    fireEvent.tap(openBinhBtn!);
+    await waitFor(() => {
+      expect(getByText('Đang mở 3/3 bong bóng')).toBeTruthy();
+      expect(container.querySelectorAll('.bubble-manager-active-chip').length).toBe(3);
+    });
+
+    // Open 4th bubble -> evicts oldest and shows replaced-oldest feedback while staying at 3/3
+    const fourthBtn = Array.from(container.querySelectorAll('.bubble-manager-toggle-btn')).find(
+      (el) => el.getAttribute('accessibility-label')?.includes('Dũng Lê'),
+    );
+    expect(fourthBtn).toBeTruthy();
+    fireEvent.tap(fourthBtn!);
+    await waitFor(() => {
+      expect(
+        getByText('Đã mở bong bóng chat và thay thế bong bóng cũ nhất (tối đa 3).'),
+      ).toBeTruthy();
+      expect(getByText('Đang mở 3/3 bong bóng')).toBeTruthy();
+    });
+
+    // Filter to Groups only inside Bubble Manager sheet
+    const groupFilterPill = Array.from(
+      container.querySelectorAll('.bubble-manager-filter-pill'),
+    ).find((el) => el.textContent?.includes('Nhóm (1)'));
+    expect(groupFilterPill).toBeTruthy();
+    fireEvent.tap(groupFilterPill!);
+    await waitFor(() => {
+      expect(container.querySelectorAll('.bubble-manager-row').length).toBe(1);
+    });
+
+    // Dismiss one active chip individually -> drops to 2/3
+    const firstChipClose = container.querySelector('.bubble-manager-chip-remove');
+    expect(firstChipClose).not.toBeNull();
+    fireEvent.tap(firstChipClose!);
+    await waitFor(() => {
+      expect(getByText('Đang mở 2/3 bong bóng')).toBeTruthy();
+    });
+
+    // Close Bubble Manager sheet
+    fireEvent.tap(container.querySelector('.bubble-manager-card .chat-sheet-close-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.bubble-manager-overlay')).toBeNull();
+    });
+
+    // Open conversation An Phạm in MainApp -> per-conversation closeChatThread for OTHER id preserves thread!
+    fireEvent.tap(getByText('An Phạm'));
+    await waitFor(() => {
+      expect(container.querySelector('.chat-thread-shell')).not.toBeNull();
+    });
+
+    act(() => {
+      emitter.emit('closeChatThread', [{ conversationId: 'conv-d' }]);
+    });
+    expect(container.querySelector('.chat-thread-shell')).not.toBeNull();
+
+    // closeChatThread for the SAME open conversation closes it cleanly
+    act(() => {
+      emitter.emit('closeChatThread', [{ conversationId: 'conv-a' }]);
+    });
+    await waitFor(() => {
+      expect(container.querySelector('.chat-thread-shell')).toBeNull();
     });
   });
 });

@@ -4,6 +4,7 @@ import './styles/app.scss';
 
 import { getLynxRuntime } from './api/client';
 import { BottomTabBar } from './components/BottomTabBar';
+import { ChatBubbleManagerSheet } from './components/ChatBubbleManagerSheet';
 import { ExternalShareSheet } from './components/ExternalShareSheet';
 import { ForwardPostSheet } from './components/ForwardPostSheet';
 import { HeaderBar } from './components/HeaderBar';
@@ -305,6 +306,7 @@ function AppShell() {
       <ForwardPostSheet />
       <ExternalShareSheet />
       <IncomingCallSheet />
+      <ChatBubbleManagerSheet />
       <NotificationToast />
     </view>
   );

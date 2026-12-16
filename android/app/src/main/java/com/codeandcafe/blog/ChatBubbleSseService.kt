@@ -394,27 +394,57 @@ class ChatBubbleSseService : Service() {
                     myUserId = myUserId,
                     conversationId = parsed.conversationId,
                     activeBubbleConversationId = activeBubbleConversationId.get(),
-                )
+                ) &&
+                !isConversationActiveInBubble(parsed.conversationId)
             ) {
                 bubbleManager.dismissBubble(parsed.conversationId)
             }
             return
         }
 
-        if (!bubbleManager.isBubblesSupported() ||
-            !shouldPostBackgroundBubble(
+        if (parsed.kind == "conversation_updated") {
+            if (bubbleManager.isBubblesSupported() &&
+                ChatBubbleManager.isBubbleActive(parsed.conversationId)
+            ) {
+                bubbleManager.syncBubbleMetadata(
+                    ChatBubbleManager.BubblePayload(
+                        conversationId = parsed.conversationId,
+                        title = parsed.title,
+                        senderName = parsed.senderName,
+                        messageText = parsed.messageText,
+                        avatarUrl = parsed.avatarUrl,
+                        isGroup = parsed.isGroup,
+                        autoExpand = false,
+                        unreadCount = parsed.unreadCount,
+                        timestampMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+            return
+        }
+
+        val bubbleStatus = if (bubbleManager.isBubblesSupported()) {
+            bubbleManager.getBubbleStatus()
+        } else {
+            return
+        }
+
+        if (!shouldPostBackgroundBubble(
                 kind = parsed.kind,
                 senderId = parsed.senderId,
                 myUserId = myUserId,
                 isMainAppForeground = isMainAppForeground.get(),
                 systemBubbleEnabled = vault.isSystemBubbleEnabled(),
+                bubblePreference = bubbleStatus.bubblePreference,
+                conversationId = parsed.conversationId,
+                selectedConversationIds = vault.getSelectedBubbleConversationIds(),
             )
         ) {
             return
         }
 
         // Skip re-posting a notification if the user is actively viewing this conversation in a bubble.
-        if (activeBubbleConversationId.get() == parsed.conversationId) {
+        if (isConversationActiveInBubble(parsed.conversationId)) {
             return
         }
 
@@ -494,6 +524,8 @@ class ChatBubbleSseService : Service() {
         val isMainAppForeground = AtomicBoolean(false)
         val isRunning = AtomicBoolean(false)
         val activeBubbleConversationId = AtomicReference<String?>(null)
+        private val activeBubbleIdsLock = Any()
+        private val activeBubbleConversationIds = LinkedHashSet<String>()
 
         fun startServiceIfEligible(context: Context): Boolean {
             val appCtx = context.applicationContext
@@ -541,7 +573,38 @@ class ChatBubbleSseService : Service() {
         }
 
         fun setActiveBubbleConversation(conversationId: String?) {
-            activeBubbleConversationId.set(conversationId?.trim()?.takeIf { it.isNotEmpty() })
+            val clean = conversationId?.trim()?.takeIf { it.isNotEmpty() }
+            synchronized(activeBubbleIdsLock) {
+                activeBubbleConversationIds.clear()
+                if (clean != null) {
+                    activeBubbleConversationIds.add(clean)
+                }
+                activeBubbleConversationId.set(clean)
+            }
+        }
+
+        fun addActiveBubbleConversation(conversationId: String?) {
+            val clean = conversationId?.trim()?.takeIf { it.isNotEmpty() } ?: return
+            synchronized(activeBubbleIdsLock) {
+                activeBubbleConversationIds.remove(clean)
+                activeBubbleConversationIds.add(clean)
+                activeBubbleConversationId.set(clean)
+            }
+        }
+
+        fun removeActiveBubbleConversation(conversationId: String?) {
+            val clean = conversationId?.trim()?.takeIf { it.isNotEmpty() } ?: return
+            synchronized(activeBubbleIdsLock) {
+                activeBubbleConversationIds.remove(clean)
+                activeBubbleConversationId.set(activeBubbleConversationIds.lastOrNull())
+            }
+        }
+
+        fun isConversationActiveInBubble(conversationId: String?): Boolean {
+            val clean = conversationId?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+            return synchronized(activeBubbleIdsLock) {
+                clean in activeBubbleConversationIds || activeBubbleConversationId.get() == clean
+            }
         }
 
         fun stopAndClear(context: Context) {
@@ -582,11 +645,21 @@ class ChatBubbleSseService : Service() {
             myUserId: String,
             isMainAppForeground: Boolean,
             systemBubbleEnabled: Boolean = true,
+            bubblePreference: String = ChatBubbleManager.BUBBLE_PREF_ALL,
+            conversationId: String = "",
+            selectedConversationIds: Set<String> = emptySet(),
         ): Boolean {
             if (!systemBubbleEnabled) return false
             if (isMainAppForeground) return false
             if (kind != "message_created") return false
             if (myUserId.isNotBlank() && senderId.isNotBlank() && senderId == myUserId) {
+                return false
+            }
+            if (bubblePreference == ChatBubbleManager.BUBBLE_PREF_SELECTED &&
+                selectedConversationIds.isNotEmpty() &&
+                conversationId.isNotBlank() &&
+                conversationId !in selectedConversationIds
+            ) {
                 return false
             }
             return true
@@ -669,74 +742,114 @@ class ChatBubbleSseService : Service() {
             )
         }
 
+        @Suppress("unused")
         private fun JSONObject.optNonNullString(key: String): String {
             return if (isNull(key)) "" else optString(key, "").trim()
         }
 
-        internal fun parseChatSseEventJson(dataJson: String): IncomingChatSseEvent? {
-            if (dataJson.isBlank()) return null
-            return try {
-                val obj = JSONObject(dataJson)
-                val kind = obj.optNonNullString("kind")
-                if (kind.isEmpty()) return null
-
-                val conversationObj = obj.optJSONObject("conversation")
-                val messageObj = obj.optJSONObject("message")
-                val senderObj = messageObj?.optJSONObject("sender")
-                val peerObj = conversationObj?.optJSONObject("peerUser")
-
-                val conversationId = messageObj?.optNonNullString("conversationId").orEmpty()
-                    .ifEmpty { conversationObj?.optNonNullString("id").orEmpty() }
-                    .ifEmpty { obj.optNonNullString("conversationId") }
-                if (conversationId.isEmpty()) return null
-
-                val senderId = senderObj?.optNonNullString("id").orEmpty()
-                    .ifEmpty { messageObj?.optNonNullString("senderId").orEmpty() }
-                    .ifEmpty { conversationObj?.optNonNullString("lastMessageSenderId").orEmpty() }
-
-                val senderName = senderObj?.optNonNullString("fullName").orEmpty()
-                    .ifEmpty { senderObj?.optNonNullString("username").orEmpty() }
-                    .ifEmpty { messageObj?.optNonNullString("senderName").orEmpty() }
-
-                val peerName = peerObj?.optNonNullString("fullName").orEmpty()
-                    .ifEmpty { peerObj?.optNonNullString("username").orEmpty() }
-
-                val avatarUrl = senderObj?.optNonNullString("avatarUrl").orEmpty()
-                    .ifEmpty { peerObj?.optNonNullString("avatarUrl").orEmpty() }
-                    .takeIf { it.isNotEmpty() }
-
-                val isGroup = conversationObj?.optNonNullString("kind")
-                    ?.equals("group", ignoreCase = true) == true
-
-                val title = conversationObj?.optNonNullString("title").orEmpty()
-                    .ifEmpty { if (isGroup) "" else peerName }
-                    .ifEmpty { senderName }
-
-                val sharedPostTitle = messageObj?.optJSONObject("sharedPost")
-                    ?.optNonNullString("title").orEmpty()
-
-                val messageText = messageObj?.optNonNullString("content").orEmpty()
-                    .ifEmpty { sharedPostTitle }
-                    .ifEmpty { conversationObj?.optNonNullString("lastMessagePreview").orEmpty() }
-
-                val unreadCount = conversationObj?.optInt("unreadCount", 1)?.coerceAtLeast(1) ?: 1
-                val readerUserId = obj.optNonNullString("readerUserId")
-
-                IncomingChatSseEvent(
-                    kind = kind,
-                    conversationId = conversationId,
-                    title = title,
-                    senderId = senderId,
-                    senderName = senderName,
-                    avatarUrl = avatarUrl,
-                    messageText = messageText,
-                    isGroup = isGroup,
-                    unreadCount = unreadCount,
-                    readerUserId = readerUserId,
-                )
-            } catch (_: Throwable) {
-                null
+        internal fun resolveBubbleAvatarUrl(rawUrl: String?, apiBaseUrl: String = BuildConfig.API_BASE_URL): String? {
+            val trimmed = rawUrl?.trim().orEmpty()
+            if (trimmed.isEmpty()) return null
+            if (trimmed.startsWith("https://", ignoreCase = true)) {
+                return trimmed
             }
+            if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+                val base = apiBaseUrl.trim().trimEnd('/')
+                if (base.startsWith("https://", ignoreCase = true)) {
+                    return "$base$trimmed"
+                }
+            }
+            return null
+        }
+
+        internal fun parseChatSseEventJson(
+            dataJson: String,
+            apiBaseUrl: String = BuildConfig.API_BASE_URL,
+        ): IncomingChatSseEvent? {
+            val obj = MiniJson.parseObject(dataJson) ?: return null
+            val kind = obj.optTrimmedString("kind")
+            if (kind.isEmpty()) return null
+
+            val conversationObj = obj.optObject("conversation")
+            val messageObj = obj.optObject("message")
+            val senderObj = messageObj.optObject("sender")
+            val peerObj = conversationObj.optObject("peerUser")
+
+            val conversationId = messageObj.optTrimmedString("conversationId")
+                .ifEmpty { conversationObj.optTrimmedString("id") }
+                .ifEmpty { obj.optTrimmedString("conversationId") }
+            if (conversationId.isEmpty()) return null
+
+            val isGroup = conversationObj.optTrimmedString("kind")
+                .equals("group", ignoreCase = true)
+
+            val senderId = senderObj.optTrimmedString("id")
+                .ifEmpty { messageObj.optTrimmedString("senderId") }
+                .ifEmpty { conversationObj.optTrimmedString("lastMessageSenderId") }
+
+            var memberNickname = ""
+            if (isGroup && senderId.isNotEmpty()) {
+                val membersList = conversationObj?.get("members") as? List<*>
+                if (membersList != null) {
+                    for (entry in membersList) {
+                        val memberObj = entry as? Map<*, *> ?: continue
+                        if (memberObj.optTrimmedString("id") == senderId) {
+                            memberNickname = memberObj.optTrimmedString("nickname")
+                            break
+                        }
+                    }
+                }
+            }
+
+            val senderNickname = if (isGroup) {
+                memberNickname.ifEmpty { senderObj.optTrimmedString("nickname") }
+            } else {
+                ""
+            }
+
+            val senderName = senderNickname
+                .ifEmpty { senderObj.optTrimmedString("fullName") }
+                .ifEmpty { senderObj.optTrimmedString("username") }
+                .ifEmpty { messageObj.optTrimmedString("senderName") }
+
+            val peerName = peerObj.optTrimmedString("fullName")
+                .ifEmpty { peerObj.optTrimmedString("username") }
+
+            val rawAvatar = if (isGroup) {
+                conversationObj.optTrimmedString("avatarUrl")
+            } else {
+                peerObj.optTrimmedString("avatarUrl")
+                    .ifEmpty { senderObj.optTrimmedString("avatarUrl") }
+            }
+            val avatarUrl = resolveBubbleAvatarUrl(rawAvatar, apiBaseUrl)
+
+            val title = conversationObj.optTrimmedString("title")
+                .ifEmpty { if (isGroup) "" else peerName }
+                .ifEmpty { senderName }
+
+            val sharedPostTitle = messageObj.optObject("sharedPost")
+                .optTrimmedString("title")
+
+            val messageText = messageObj.optTrimmedString("content")
+                .ifEmpty { sharedPostTitle }
+                .ifEmpty { conversationObj.optTrimmedString("lastMessagePreview") }
+
+            val unreadCount = ((conversationObj?.get("unreadCount") as? Number)?.toInt() ?: 1)
+                .coerceAtLeast(1)
+            val readerUserId = obj.optTrimmedString("readerUserId")
+
+            return IncomingChatSseEvent(
+                kind = kind,
+                conversationId = conversationId,
+                title = title,
+                senderId = senderId,
+                senderName = senderName,
+                avatarUrl = avatarUrl,
+                messageText = messageText,
+                isGroup = isGroup,
+                unreadCount = unreadCount,
+                readerUserId = readerUserId,
+            )
         }
     }
 }

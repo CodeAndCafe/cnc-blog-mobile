@@ -13,6 +13,7 @@ import { getLynxRuntime, getNativeModulesRuntime, resolveMediaUrl } from '../api
 import {
   DEFAULT_CHAT_BUBBLE_PREFERENCES,
   DEFAULT_NATIVE_CHAT_BUBBLE_STATUS,
+  MAX_ACTIVE_BUBBLES,
   type BubblePreferenceMode,
   type ChatBubbleContextValue,
   type ChatBubblePreferences,
@@ -78,6 +79,74 @@ function getGlobalEventEmitter(): GlobalEventEmitterLike | null {
   return null;
 }
 
+function normalizeConversationIdList(raw: unknown): string[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const trimmed = item.trim();
+      if (trimmed && !seen.has(trimmed)) {
+        seen.add(trimmed);
+        result.push(trimmed);
+      }
+    }
+  }
+  return result;
+}
+
+export function sortConversationsForBubblePicker(
+  conversations: IChatConversation[],
+  activeBubbleIds: string[],
+  selectedConversationIds: string[],
+): IChatConversation[] {
+  const activeRank = new Map<string, number>();
+  activeBubbleIds.forEach((id, idx) => {
+    activeRank.set(id, idx);
+  });
+  const selectedSet = new Set(selectedConversationIds);
+
+  const getTimestampMs = (conv: IChatConversation): number => {
+    const raw = conv.lastMessageAt || conv.updatedAt || conv.createdAt || '';
+    const parsed = raw ? Date.parse(raw) : 0;
+    return Number.isFinite(parsed) ? parsed : 0;
+  };
+
+  return [...conversations].sort((a, b) => {
+    const aActive = activeRank.has(a.id);
+    const bActive = activeRank.has(b.id);
+    if (aActive !== bActive) {
+      return aActive ? -1 : 1;
+    }
+    if (aActive && bActive) {
+      return (activeRank.get(b.id) ?? 0) - (activeRank.get(a.id) ?? 0);
+    }
+
+    const aSelected = selectedSet.has(a.id);
+    const bSelected = selectedSet.has(b.id);
+    if (aSelected !== bSelected) {
+      return aSelected ? -1 : 1;
+    }
+
+    const aUnread = a.unreadCount > 0;
+    const bUnread = b.unreadCount > 0;
+    if (aUnread !== bUnread) {
+      return aUnread ? -1 : 1;
+    }
+    if (aUnread && bUnread && a.unreadCount !== b.unreadCount) {
+      return b.unreadCount - a.unreadCount;
+    }
+
+    const timeDiff = getTimestampMs(b) - getTimestampMs(a);
+    if (timeDiff !== 0) {
+      return timeDiff;
+    }
+    return a.id.localeCompare(b.id);
+  });
+}
+
 function parsePersistedPreferencesJson(rawJson: string): ChatBubblePreferences | null {
   try {
     const parsed = JSON.parse(rawJson) as Record<string, unknown> | null;
@@ -85,16 +154,83 @@ function parsePersistedPreferencesJson(rawJson: string): ChatBubblePreferences |
       return null;
     }
     if (typeof parsed.systemBubbleEnabled === 'boolean') {
-      return { systemBubbleEnabled: parsed.systemBubbleEnabled };
+      return {
+        systemBubbleEnabled: parsed.systemBubbleEnabled,
+        selectedConversationIds: normalizeConversationIdList(parsed.selectedConversationIds),
+      };
     }
     const nested = parsed.preferences as Record<string, unknown> | undefined;
     if (nested && typeof nested === 'object' && typeof nested.systemBubbleEnabled === 'boolean') {
-      return { systemBubbleEnabled: nested.systemBubbleEnabled };
+      return {
+        systemBubbleEnabled: nested.systemBubbleEnabled,
+        selectedConversationIds: normalizeConversationIdList(
+          nested.selectedConversationIds ?? parsed.selectedConversationIds,
+        ),
+      };
     }
     return null;
   } catch {
     return null;
   }
+}
+
+function readInitialActiveBubbleIds(): string[] {
+  try {
+    const raw = getLynxRuntime()?.__globalProps as Record<string, unknown> | undefined;
+    if (!raw || typeof raw !== 'object') {
+      return [];
+    }
+    return parseActiveBubbleIdsPayload(raw.activeBubbleIds) ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export function parseActiveBubbleIdsPayload(raw: unknown): string[] | null {
+  let candidate: unknown = raw;
+  if (Array.isArray(raw)) {
+    if (raw.length === 1) {
+      const single = raw[0];
+      const isWrappedObject = single !== null && typeof single === 'object';
+      const isWrappedJsonString =
+        typeof single === 'string' &&
+        (single.trim().startsWith('[') || single.trim().startsWith('{'));
+      if (isWrappedObject || isWrappedJsonString) {
+        candidate = single;
+      } else {
+        return normalizeConversationIdList(raw).slice(-MAX_ACTIVE_BUBBLES);
+      }
+    } else {
+      return normalizeConversationIdList(raw).slice(-MAX_ACTIVE_BUBBLES);
+    }
+  }
+  if (typeof candidate === 'string') {
+    const trimmed = candidate.trim();
+    if (!trimmed) {
+      return null;
+    }
+    try {
+      candidate = JSON.parse(trimmed);
+    } catch {
+      return null;
+    }
+  }
+  if (Array.isArray(candidate)) {
+    return normalizeConversationIdList(candidate).slice(-MAX_ACTIVE_BUBBLES);
+  }
+  if (candidate && typeof candidate === 'object') {
+    const rec = candidate as Record<string, unknown>;
+    if (Array.isArray(rec.activeBubbleIds)) {
+      return normalizeConversationIdList(rec.activeBubbleIds).slice(-MAX_ACTIVE_BUBBLES);
+    }
+    if (Array.isArray(rec.ids)) {
+      return normalizeConversationIdList(rec.ids).slice(-MAX_ACTIVE_BUBBLES);
+    }
+    if (typeof rec.activeBubbleIds === 'string') {
+      return parseActiveBubbleIdsPayload(rec.activeBubbleIds);
+    }
+  }
+  return null;
 }
 
 function readPersistedPreferences(): ChatBubblePreferences {
@@ -129,16 +265,25 @@ function readPersistedPreferences(): ChatBubblePreferences {
   }
 
   if (typeof rawGlobalProps?.systemBubbleEnabled === 'boolean') {
-    return { systemBubbleEnabled: rawGlobalProps.systemBubbleEnabled };
+    return {
+      systemBubbleEnabled: rawGlobalProps.systemBubbleEnabled,
+      selectedConversationIds: [],
+    };
   }
 
-  return { ...DEFAULT_CHAT_BUBBLE_PREFERENCES };
+  return {
+    systemBubbleEnabled: DEFAULT_CHAT_BUBBLE_PREFERENCES.systemBubbleEnabled,
+    selectedConversationIds: [...DEFAULT_CHAT_BUBBLE_PREFERENCES.selectedConversationIds],
+  };
 }
 
 function persistPreferences(preferences: ChatBubblePreferences): void {
   let serialized = '';
   try {
-    serialized = JSON.stringify({ systemBubbleEnabled: preferences.systemBubbleEnabled });
+    serialized = JSON.stringify({
+      systemBubbleEnabled: preferences.systemBubbleEnabled,
+      selectedConversationIds: normalizeConversationIdList(preferences.selectedConversationIds),
+    });
   } catch {
     return;
   }
@@ -379,7 +524,9 @@ function resolveConversationMeta(
   const title = isGroup
     ? conv.title || fallbackTitle
     : conv.title || conv.peerUser?.fullName || conv.peerUser?.username || fallbackTitle;
-  const avatarUrl = isGroup ? '' : resolveMediaUrl(conv.peerUser?.avatarUrl || '');
+  const avatarUrl = isGroup
+    ? resolveMediaUrl(conv.avatarUrl || '')
+    : resolveMediaUrl(conv.peerUser?.avatarUrl || '');
   const previewText = conv.lastMessagePreview || '';
   const unreadCount =
     typeof conv.unreadCount === 'number' && Number.isFinite(conv.unreadCount) && conv.unreadCount > 0
@@ -393,7 +540,16 @@ function resolveSenderName(
   message: IChatMessage | null | undefined,
   fallbackTitle: string,
 ): string {
-  const fromMsg = message?.sender?.fullName?.trim() || message?.sender?.username?.trim();
+  const isGroup = conv?.kind === 'group';
+  if (isGroup && message?.sender?.id && conv) {
+    const matchedMember = conv.members.find((m) => m.id === message.sender.id);
+    const memberNick = matchedMember?.nickname?.trim();
+    if (memberNick) {
+      return memberNick;
+    }
+  }
+  const msgNick = isGroup ? message?.sender?.nickname?.trim() : '';
+  const fromMsg = msgNick || message?.sender?.fullName?.trim() || message?.sender?.username?.trim();
   if (fromMsg) {
     return fromMsg;
   }
@@ -410,6 +566,7 @@ function resolveSenderName(
       const senderMember = conv.members.find((m) => m.id === conv.lastMessageSenderId);
       if (senderMember) {
         return (
+          senderMember.nickname?.trim() ||
           senderMember.fullName?.trim() ||
           senderMember.username?.trim() ||
           conv.title ||
@@ -437,11 +594,18 @@ export function ChatBubbleProvider({ children }: ChatBubbleProviderProps) {
   const [nativeBubbleStatus, setNativeBubbleStatus] = useState<NativeChatBubbleStatus>(() =>
     readInitialNativeBubbleStatus(),
   );
+  const [activeBubbleIds, setActiveBubbleIds] = useState<string[]>(() =>
+    readInitialActiveBubbleIds(),
+  );
+  const [bubbleManagerOpen, setBubbleManagerOpen] = useState<boolean>(false);
 
   const preferencesRef = useRef<ChatBubblePreferences>(preferences);
   preferencesRef.current = preferences;
   const nativeStatusRef = useRef<NativeChatBubbleStatus>(nativeBubbleStatus);
   nativeStatusRef.current = nativeBubbleStatus;
+  const activeBubbleIdsRef = useRef<string[]>(activeBubbleIds);
+  activeBubbleIdsRef.current = activeBubbleIds;
+  const lastSyncedBubbleMetaRef = useRef<Map<string, string>>(new Map());
   const chatConversationsRef = useRef<IChatConversation[]>(chatConversations);
   chatConversationsRef.current = chatConversations;
   const chatMessagesRef = useRef<Record<string, IChatMessage[]>>(chatMessagesByConversation);
@@ -449,6 +613,27 @@ export function ChatBubbleProvider({ children }: ChatBubbleProviderProps) {
   const authRef = useRef(auth);
   authRef.current = auth;
   const lastSyncedSessionKeyRef = useRef<string | null>(null);
+
+  const openBubbleManager = useCallback(() => {
+    setBubbleManagerOpen(true);
+  }, []);
+
+  const closeBubbleManager = useCallback(() => {
+    setBubbleManagerOpen(false);
+  }, []);
+
+  const refreshActiveBubbleIds = useCallback(async (): Promise<string[]> => {
+    const fallback = activeBubbleIdsRef.current;
+    const nextIds = await callBridgeAsync<string[]>(
+      'chat.getActiveBubbleIds',
+      {},
+      (raw) => parseActiveBubbleIdsPayload(raw) ?? fallback,
+      fallback,
+    );
+    activeBubbleIdsRef.current = nextIds;
+    setActiveBubbleIds(nextIds);
+    return nextIds;
+  }, []);
 
   const refreshNativeBubbleStatus = useCallback(async (): Promise<NativeChatBubbleStatus> => {
     const fallback = nativeStatusRef.current;
@@ -464,7 +649,10 @@ export function ChatBubbleProvider({ children }: ChatBubbleProviderProps) {
   }, []);
 
   const setSystemBubbleEnabled = useCallback(async (enabled: boolean): Promise<boolean> => {
-    const nextPrefs: ChatBubblePreferences = { systemBubbleEnabled: Boolean(enabled) };
+    const nextPrefs: ChatBubblePreferences = {
+      systemBubbleEnabled: Boolean(enabled),
+      selectedConversationIds: [...preferencesRef.current.selectedConversationIds],
+    };
     preferencesRef.current = nextPrefs;
     setPreferencesState(nextPrefs);
     persistPreferences(nextPrefs);
@@ -473,6 +661,8 @@ export function ChatBubbleProvider({ children }: ChatBubbleProviderProps) {
       lastSyncedSessionKeyRef.current = `${authRef.current.userId ?? ''}:${authRef.current.token ?? 'session'}`;
     } else {
       lastSyncedSessionKeyRef.current = null;
+      activeBubbleIdsRef.current = [];
+      setActiveBubbleIds([]);
     }
 
     return callBridgeAsync<boolean>(
@@ -500,6 +690,25 @@ export function ChatBubbleProvider({ children }: ChatBubbleProviderProps) {
     );
   }, []);
 
+  const toggleSelectedBubbleConversation = useCallback((conversationId: string) => {
+    const cleanId = typeof conversationId === 'string' ? conversationId.trim() : '';
+    if (!cleanId) {
+      return;
+    }
+    const current = preferencesRef.current;
+    const exists = current.selectedConversationIds.includes(cleanId);
+    const nextSelected = exists
+      ? current.selectedConversationIds.filter((id) => id !== cleanId)
+      : [...current.selectedConversationIds, cleanId];
+    const nextPrefs: ChatBubblePreferences = {
+      systemBubbleEnabled: current.systemBubbleEnabled,
+      selectedConversationIds: nextSelected,
+    };
+    preferencesRef.current = nextPrefs;
+    setPreferencesState(nextPrefs);
+    persistPreferences(nextPrefs);
+  }, []);
+
   const requestNativeNotificationPermission = useCallback(async (): Promise<boolean> => {
     return callBridgeAsync<boolean>(
       'chat.requestNotificationPermission',
@@ -523,13 +732,31 @@ export function ChatBubbleProvider({ children }: ChatBubbleProviderProps) {
     if (!cleanId) {
       return false;
     }
-    return callBridgeAsync<boolean>(
+    const dismissed = await callBridgeAsync<boolean>(
       'chat.dismissBubble',
       { conversationId: cleanId },
       (raw) => extractBridgeBoolean(raw, false),
       false,
     );
+    if (dismissed) {
+      const nextIds =
+        cleanId === '*'
+          ? []
+          : activeBubbleIdsRef.current.filter((id) => id !== cleanId);
+      activeBubbleIdsRef.current = nextIds;
+      setActiveBubbleIds(nextIds);
+      if (cleanId === '*') {
+        lastSyncedBubbleMetaRef.current.clear();
+      } else {
+        lastSyncedBubbleMetaRef.current.delete(cleanId);
+      }
+    }
+    return dismissed;
   }, []);
+
+  const dismissAllSystemBubbles = useCallback(async (): Promise<boolean> => {
+    return dismissSystemBubble('*');
+  }, [dismissSystemBubble]);
 
   const openConversationInMainApp = useCallback(async (conversationId: string): Promise<boolean> => {
     const cleanId = typeof conversationId === 'string' ? conversationId.trim() : '';
@@ -611,6 +838,14 @@ export function ChatBubbleProvider({ children }: ChatBubbleProviderProps) {
       );
 
       if (shown) {
+        const filtered = activeBubbleIdsRef.current.filter((id) => id !== cleanId);
+        const nextIds = [...filtered, cleanId].slice(-MAX_ACTIVE_BUBBLES);
+        activeBubbleIdsRef.current = nextIds;
+        setActiveBubbleIds(nextIds);
+        lastSyncedBubbleMetaRef.current.set(
+          cleanId,
+          `${meta.title}|${meta.avatarUrl}|${meta.isGroup ? '1' : '0'}`,
+        );
         return 'opened';
       }
       return status.bubblesSupported ? 'needs_bubble_setting' : 'unsupported';
@@ -618,10 +853,11 @@ export function ChatBubbleProvider({ children }: ChatBubbleProviderProps) {
     [openNativeBubbleSettings, refreshNativeBubbleStatus, requestNativeNotificationPermission, t],
   );
 
-  // Query live native status on mount & listen for GlobalEventEmitter 'bubbleStatusChanged'
+  // Query live native status & active bubble IDs on mount, and listen for GlobalEventEmitter updates
   useEffect(() => {
     if (getNativeBridge()) {
       void refreshNativeBubbleStatus();
+      void refreshActiveBubbleIds();
     }
 
     const emitter = getGlobalEventEmitter();
@@ -635,15 +871,84 @@ export function ChatBubbleProvider({ children }: ChatBubbleProviderProps) {
         setNativeBubbleStatus(parsed);
       }
     };
+    const handleActiveBubblesChanged = (...args: unknown[]) => {
+      const parsedIds = parseActiveBubbleIdsPayload(args[0]);
+      if (parsedIds) {
+        activeBubbleIdsRef.current = parsedIds;
+        setActiveBubbleIds(parsedIds);
+      }
+    };
     emitter.addListener('bubbleStatusChanged', handleBubbleStatusChanged);
+    emitter.addListener('activeBubblesChanged', handleActiveBubblesChanged);
     return () => {
       try {
         emitter.removeListener?.('bubbleStatusChanged', handleBubbleStatusChanged);
+        emitter.removeListener?.('activeBubblesChanged', handleActiveBubblesChanged);
       } catch {
         // Ignore cleanup errors
       }
     };
-  }, [refreshNativeBubbleStatus]);
+  }, [refreshActiveBubbleIds, refreshNativeBubbleStatus]);
+
+  // Live metadata & avatar sync for active Android bubbles whenever conversations update (SSE / avatar upload)
+  useEffect(() => {
+    if (isBubbleMode || !auth.isLoggedIn || activeBubbleIds.length === 0) {
+      return;
+    }
+    const bridge = getNativeBridge();
+    if (!bridge || typeof bridge.call !== 'function') {
+      return;
+    }
+    const activeSet = new Set(activeBubbleIds);
+    for (const key of Array.from(lastSyncedBubbleMetaRef.current.keys())) {
+      if (!activeSet.has(key)) {
+        lastSyncedBubbleMetaRef.current.delete(key);
+      }
+    }
+
+    for (const convId of activeBubbleIds) {
+      const conv = chatConversations.find((item) => item.id === convId);
+      if (!conv) {
+        continue;
+      }
+      const meta = resolveConversationMeta(conv, t('chat.title'));
+      const fingerprint = `${meta.title}|${meta.avatarUrl}|${meta.isGroup ? '1' : '0'}`;
+      const prevFingerprint = lastSyncedBubbleMetaRef.current.get(convId);
+      if (prevFingerprint === fingerprint) {
+        continue;
+      }
+      lastSyncedBubbleMetaRef.current.set(convId, fingerprint);
+      const messages = chatMessagesRef.current[convId] ?? [];
+      const latestMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+      const senderName = resolveSenderName(conv, latestMessage, meta.title);
+      try {
+        bridge.call(
+          'chat.syncBubbleMetadata',
+          {
+            conversationId: convId,
+            title: meta.title,
+            senderName,
+            avatarUrl: meta.avatarUrl,
+            isGroup: meta.isGroup,
+            unreadCount: meta.unreadCount,
+          },
+          () => {},
+        );
+      } catch {
+        // Non-fatal if metadata sync fails
+      }
+    }
+  }, [activeBubbleIds, auth.isLoggedIn, chatConversations, isBubbleMode, t]);
+
+  // Clear local active bubble tracking & close manager sheet when logging out
+  useEffect(() => {
+    if (!auth.isLoggedIn) {
+      setBubbleManagerOpen(false);
+      activeBubbleIdsRef.current = [];
+      setActiveBubbleIds([]);
+      lastSyncedBubbleMetaRef.current.clear();
+    }
+  }, [auth.isLoggedIn]);
 
   // Sync background Android Native Bubbles SSE service when user logs in and bubbles are enabled
   useEffect(() => {
@@ -691,24 +996,39 @@ export function ChatBubbleProvider({ children }: ChatBubbleProviderProps) {
     () => ({
       preferences,
       setSystemBubbleEnabled,
+      toggleSelectedBubbleConversation,
+      maxActiveBubbles: MAX_ACTIVE_BUBBLES,
+      activeBubbleIds,
+      refreshActiveBubbleIds,
+      bubbleManagerOpen,
+      openBubbleManager,
+      closeBubbleManager,
       nativeBubbleStatus,
       refreshNativeBubbleStatus,
       requestNativeNotificationPermission,
       openNativeBubbleSettings,
       openNativeBubble,
       dismissSystemBubble,
+      dismissAllSystemBubbles,
       openConversationInMainApp,
       closeSystemBubbleWindow,
     }),
     [
       preferences,
       setSystemBubbleEnabled,
+      toggleSelectedBubbleConversation,
+      activeBubbleIds,
+      refreshActiveBubbleIds,
+      bubbleManagerOpen,
+      openBubbleManager,
+      closeBubbleManager,
       nativeBubbleStatus,
       refreshNativeBubbleStatus,
       requestNativeNotificationPermission,
       openNativeBubbleSettings,
       openNativeBubble,
       dismissSystemBubble,
+      dismissAllSystemBubbles,
       openConversationInMainApp,
       closeSystemBubbleWindow,
     ],

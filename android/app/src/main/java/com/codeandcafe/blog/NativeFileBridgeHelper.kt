@@ -445,6 +445,23 @@ object NativeFileBridgeHelper {
         return EXTENSION_TO_MIME[ext]
     }
 
+    internal fun resolveUploadMimeType(rawMime: String?, safeFileName: String): String {
+        val normalizedBase = sanitizeHeaderValue(rawMime.orEmpty())
+            .substringBefore(';')
+            .trim()
+            .lowercase(Locale.ROOT)
+        val mapped = when (normalizedBase) {
+            "image/jpg" -> "image/jpeg"
+            else -> normalizedBase
+        }
+        val effective = if (mapped.isEmpty() || mapped == "application/octet-stream") {
+            guessMimeTypeFromFileName(safeFileName) ?: "application/octet-stream"
+        } else {
+            mapped
+        }
+        return sanitizeHeaderValue(effective).ifEmpty { "application/octet-stream" }
+    }
+
     /**
      * Enqueues a trusted HTTPS file download via Android [DownloadManager].
      * Uses public `Downloads` on API 29+ (scoped storage, zero permissions) and app-scoped
@@ -554,9 +571,7 @@ object NativeFileBridgeHelper {
             metadata.displayName,
             fallback = defaultFileNameForMime(rawMime),
         )
-        val effectiveMime = sanitizeHeaderValue(
-            rawMime ?: guessMimeTypeFromFileName(safeFileName) ?: "application/octet-stream",
-        ).ifEmpty { "application/octet-stream" }
+        val effectiveMime = resolveUploadMimeType(rawMime, safeFileName)
 
         val reportedSize = metadata.sizeBytes
         if (reportedSize != null) {

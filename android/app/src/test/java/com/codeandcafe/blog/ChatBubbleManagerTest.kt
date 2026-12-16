@@ -14,6 +14,8 @@ class ChatBubbleManagerTest {
     @Before
     fun setUp() {
         ChatBubbleManager.clearAllMessageHistory()
+        ChatBubbleManager.clearActiveBubbles()
+        ChatBubbleSseService.setActiveBubbleConversation(null)
     }
 
     @Test
@@ -500,5 +502,194 @@ class ChatBubbleManagerTest {
         assertNull(ChatBubbleSseService.parseChatSseEventJson("   "))
         assertNull(ChatBubbleManager.parsePayloadJson(""))
         assertNull(ChatBubbleManager.parsePayloadJson("   "))
+    }
+
+    @Test
+    fun multiChatBubbles_capsAtThreeEvictsOldestNonExpandedAndParsesBubbleUri() {
+        assertEquals(3, ChatBubbleManager.MAX_ACTIVE_BUBBLES)
+
+        fun record(id: String, title: String, ts: Long) = ChatBubbleManager.ActiveBubbleRecord(
+            conversationId = id,
+            title = title,
+            senderName = title,
+            messageText = "Hi",
+            avatarUrl = null,
+            isGroup = false,
+            unreadCount = 1,
+            timestampMs = ts,
+            postedAtMs = ts,
+        )
+
+        // Open 3 distinct bubbles -> zero eviction
+        assertNull(ChatBubbleManager.trackActiveBubble(record("c1", "One", 1000L)))
+        assertNull(ChatBubbleManager.trackActiveBubble(record("c2", "Two", 2000L)))
+        assertNull(ChatBubbleManager.trackActiveBubble(record("c3", "Three", 3000L)))
+        assertEquals(listOf("c1", "c2", "c3"), ChatBubbleManager.getActiveBubbleIds())
+
+        // Opening a 4th while c1 is expanded evicts c2 (oldest non-expanded), keeping c1 alive!
+        val evictedWithExpanded = ChatBubbleManager.trackActiveBubble(
+            record = record("c4", "Four", 4000L),
+            expandedConversationIds = setOf("c1"),
+        )
+        assertEquals("c2", evictedWithExpanded)
+        assertEquals(listOf("c1", "c3", "c4"), ChatBubbleManager.getActiveBubbleIds())
+
+        // Re-opening an already-active bubble updates recency without eviction
+        assertNull(ChatBubbleManager.trackActiveBubble(record("c1", "One", 5000L)))
+        assertEquals(listOf("c3", "c4", "c1"), ChatBubbleManager.getActiveBubbleIds())
+
+        // Per-conversation removal preserves remaining active bubbles
+        assertTrue(ChatBubbleManager.removeActiveBubble("c4"))
+        assertEquals(listOf("c3", "c1"), ChatBubbleManager.getActiveBubbleIds())
+
+        // Distinct BubbleChatActivity URI round-trip (`cncblog://bubble/<id>`)
+        val uriStr = ChatBubbleManager.buildBubbleActivityUriString("group_42-abc")
+        assertEquals("cncblog://bubble/group_42-abc", uriStr)
+        assertEquals("group_42-abc", ChatBubbleManager.extractConversationIdFromUriString(uriStr))
+        assertEquals(
+            "dm-99",
+            ChatBubbleManager.extractConversationIdFromUriString(
+                "https://codeandcafe.com/_mobile/chat?conversationId=dm-99",
+            ),
+        )
+    }
+
+    @Test
+    fun bubbleAvatarLoader_enforcesHttpsSsrfSafetyAndRasterMimeValidation() {
+        // Valid public HTTPS raster URLs
+        assertEquals(
+            "https://api.codeandcafe.com/uploads/group-1.webp",
+            BubbleAvatarLoader.validateAvatarUrl("https://api.codeandcafe.com/uploads/group-1.webp"),
+        )
+        assertEquals(
+            "https://cdn.example.com/avatar.png?v=2",
+            BubbleAvatarLoader.validateAvatarUrl("https://cdn.example.com/avatar.png?v=2"),
+        )
+
+        // Non-HTTPS, userInfo, SVG, localhost, private/link-local/CGNAT/IPv6 loopback/ULA rejected
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("http://api.codeandcafe.com/a.png"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("file:///etc/passwd"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("javascript:alert(1)"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://user:pass@cdn.example.com/a.png"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://cdn.example.com/icon.svg"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://cdn.example.com/icon.svgz"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://localhost/avatar.png"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://127.0.0.1/avatar.png"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://10.0.0.5/avatar.png"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://172.16.4.2/avatar.png"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://192.168.1.10/avatar.png"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://169.254.169.254/latest/meta-data"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://100.64.0.1/avatar.png"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://[::1]/avatar.png"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://[fc00::1]/avatar.png"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://[fe80::1]/avatar.png"))
+        assertNull(BubbleAvatarLoader.validateAvatarUrl("https://metadata.google.internal/compute"))
+
+        // Raster Content-Type allowlist
+        assertTrue(BubbleAvatarLoader.isAllowedRasterContentType("image/jpeg"))
+        assertTrue(BubbleAvatarLoader.isAllowedRasterContentType("image/png; charset=utf-8"))
+        assertTrue(BubbleAvatarLoader.isAllowedRasterContentType("image/webp"))
+        assertTrue(BubbleAvatarLoader.isAllowedRasterContentType("image/gif"))
+        assertFalse(BubbleAvatarLoader.isAllowedRasterContentType("image/svg+xml"))
+        assertFalse(BubbleAvatarLoader.isAllowedRasterContentType("text/html"))
+        assertFalse(BubbleAvatarLoader.isAllowedRasterContentType(null))
+
+        // Sample size computation (power-of-two downsampling keeping decoded dimensions >= reqSize)
+        assertEquals(1, BubbleAvatarLoader.computeSampleSize(192, 192, 192))
+        assertEquals(2, BubbleAvatarLoader.computeSampleSize(400, 400, 192))
+        assertEquals(4, BubbleAvatarLoader.computeSampleSize(800, 800, 192))
+        assertEquals(8, BubbleAvatarLoader.computeSampleSize(1600, 1600, 192))
+
+        // Native upload MIME normalization for OEM Android document pickers
+        assertEquals("image/jpeg", NativeFileBridgeHelper.resolveUploadMimeType("image/jpg", "avatar.jpg"))
+        assertEquals(
+            "image/jpeg",
+            NativeFileBridgeHelper.resolveUploadMimeType("IMAGE/JPG; charset=binary", "photo.jpeg"),
+        )
+        assertEquals(
+            "image/webp",
+            NativeFileBridgeHelper.resolveUploadMimeType("application/octet-stream", "group.webp"),
+        )
+        assertEquals("image/png", NativeFileBridgeHelper.resolveUploadMimeType(null, "logo.png"))
+        assertEquals(
+            "application/octet-stream",
+            NativeFileBridgeHelper.resolveUploadMimeType("application/octet-stream", "archive.unknown"),
+        )
+    }
+
+    @Test
+    fun sseServiceAndVault_resolveGroupAvatarNicknamesAndSelectedModeFiltering() {
+        val groupEventJson = """
+            {
+              "kind": "message_created",
+              "conversation": {
+                "id": "grp-9",
+                "kind": "group",
+                "title": "Design Guild",
+                "avatarUrl": "/uploads/groups/grp-9.png",
+                "unreadCount": 2,
+                "members": [
+                  { "id": "u-2", "username": "minh", "fullName": "Minh Nguyen", "nickname": "Minh Lead" }
+                ]
+              },
+              "message": {
+                "conversationId": "grp-9",
+                "content": "Updated mockups",
+                "sender": {
+                  "id": "u-2",
+                  "username": "minh",
+                  "fullName": "Minh Nguyen",
+                  "avatarUrl": "https://cdn.example.com/minh.jpg"
+                }
+              }
+            }
+        """.trimIndent()
+        val parsed = ChatBubbleSseService.parseChatSseEventJson(
+            groupEventJson,
+            apiBaseUrl = "https://api.codeandcafe.com",
+        )
+        assertEquals("grp-9", parsed?.conversationId)
+        assertEquals("https://api.codeandcafe.com/uploads/groups/grp-9.png", parsed?.avatarUrl)
+        assertEquals("Minh Lead", parsed?.senderName)
+        assertEquals(true, parsed?.isGroup)
+
+        // Selected mode honors selectedConversationIds when non-empty
+        assertTrue(
+            ChatBubbleSseService.shouldPostBackgroundBubble(
+                kind = "message_created",
+                senderId = "u-2",
+                myUserId = "u-1",
+                isMainAppForeground = false,
+                systemBubbleEnabled = true,
+                bubblePreference = ChatBubbleManager.BUBBLE_PREF_SELECTED,
+                conversationId = "grp-9",
+                selectedConversationIds = setOf("grp-9"),
+            ),
+        )
+        assertFalse(
+            ChatBubbleSseService.shouldPostBackgroundBubble(
+                kind = "message_created",
+                senderId = "u-2",
+                myUserId = "u-1",
+                isMainAppForeground = false,
+                systemBubbleEnabled = true,
+                bubblePreference = ChatBubbleManager.BUBBLE_PREF_SELECTED,
+                conversationId = "grp-other",
+                selectedConversationIds = setOf("grp-9"),
+            ),
+        )
+
+        // SecurePrefsVault preserves selectedConversationIds across systemBubbleEnabled toggles
+        val prefsJson = """{"systemBubbleEnabled":true,"selectedConversationIds":["c1","grp-9"]}"""
+        assertEquals(
+            setOf("c1", "grp-9"),
+            SecurePrefsVault.extractSelectedBubbleConversationIds(prefsJson),
+        )
+        val mergedOff = SecurePrefsVault.mergeSystemBubbleEnabledIntoPrefsJson(prefsJson, false)
+        assertEquals(false, SecurePrefsVault.extractSystemBubbleEnabled(mergedOff))
+        assertEquals(
+            setOf("c1", "grp-9"),
+            SecurePrefsVault.extractSelectedBubbleConversationIds(mergedOff),
+        )
     }
 }

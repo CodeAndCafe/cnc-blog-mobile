@@ -52,7 +52,9 @@ export type NavIconName =
   | 'image'
   | 'play'
   | 'more-horizontal'
-  | 'sticker';
+  | 'sticker'
+  | 'camera'
+  | 'star';
 
 export interface NavIconProps {
   name: NavIconName;
@@ -294,6 +296,15 @@ function getSvgInnerMarkup(name: NavIconName, color: string, filled: boolean): s
 
     case 'sticker':
       return `<path d="M15.5 3.5H7.25A3.75 3.75 0 0 0 3.5 7.25v9.5a3.75 3.75 0 0 0 3.75 3.75h5.25L20.5 12.5V7.25A3.75 3.75 0 0 0 16.75 3.5Z" ${strokeAttrs}/><path d="M12.5 20.5v-5.25a2.75 2.75 0 0 1 2.75-2.75H20.5" ${strokeAttrs}/><circle cx="9.25" cy="9.75" r="1" fill="${color}"/><circle cx="14.25" cy="9.75" r="1" fill="${color}"/><path d="M9.25 13.75c.75.75 1.85 1 2.75.85" ${strokeAttrs}/>`;
+
+    case 'camera':
+      return `<path d="M4.25 7.75h2.5l1.4-2h7.7l1.4 2h2.5a1.75 1.75 0 0 1 1.75 1.75v8.75A1.75 1.75 0 0 1 19.75 20H4.25A1.75 1.75 0 0 1 2.5 18.25V9.5A1.75 1.75 0 0 1 4.25 7.75Z" ${strokeAttrs}/><circle cx="12" cy="13.5" r="3.25" ${strokeAttrs}/>`;
+
+    case 'star':
+      if (filled) {
+        return `<path d="M12 3.25l2.65 5.35 5.9.86-4.27 4.16 1.01 5.88L12 16.72 6.71 19.5l1.01-5.88-4.27-4.16 5.9-.86L12 3.25Z" ${filledAttrs}/>`;
+      }
+      return `<path d="M12 3.25l2.65 5.35 5.9.86-4.27 4.16 1.01 5.88L12 16.72 6.71 19.5l1.01-5.88-4.27-4.16 5.9-.86L12 3.25Z" ${strokeAttrs}/>`;
   }
 }
 

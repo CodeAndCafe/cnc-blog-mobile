@@ -301,6 +301,29 @@
   box-shadow: none;
 }
 
+.forward-target-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  overflow: hidden;
+  background-color: var(--surface-control-tonal);
+}
+
+.forward-target-avatar--group {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  background-image: var(--avatar-fallback-bg);
+}
+
+.forward-target-avatar-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
 .forward-target-info {
   display: flex;
   flex-direction: column;

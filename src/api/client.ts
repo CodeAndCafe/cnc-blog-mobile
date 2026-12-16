@@ -1886,11 +1886,13 @@ export function subscribeNotifications(
 function normalizeChatUser(
   raw: Partial<IChatUserDirectory> | null | undefined,
 ): IChatUserDirectory {
+  const nickname = typeof raw?.nickname === 'string' ? raw.nickname.trim() : '';
   return {
     id: typeof raw?.id === 'string' ? raw.id : '',
     username: typeof raw?.username === 'string' ? raw.username : 'unknown',
     fullName: typeof raw?.fullName === 'string' ? raw.fullName : '',
     avatarUrl: resolveMediaUrl(raw?.avatarUrl),
+    ...(nickname ? { nickname } : raw?.nickname === null ? { nickname: null } : {}),
   };
 }
 
@@ -2231,11 +2233,17 @@ export function normalizeChatConversation(
   const peerUser = raw?.peerUser ? normalizeChatUser(raw.peerUser) : null;
   const fallbackTitle =
     kind === 'direct' ? peerUser?.fullName || peerUser?.username || '' : '';
+  const resolvedAvatarUrl = resolveMediaUrl(raw?.avatarUrl);
 
   return {
     id: typeof raw?.id === 'string' ? raw.id : '',
     kind,
     title: typeof raw?.title === 'string' && raw.title.trim() ? raw.title : fallbackTitle,
+    ...(resolvedAvatarUrl
+      ? { avatarUrl: resolvedAvatarUrl }
+      : raw?.avatarUrl === null
+        ? { avatarUrl: null }
+        : {}),
     peerUser,
     members,
     memberCount:
@@ -2324,6 +2332,118 @@ export async function createGroupChat(
     {
       method: 'POST',
       body: { title, memberIds },
+      token,
+    },
+  );
+  return {
+    conversation: normalizeChatConversation(raw?.conversation),
+  };
+}
+
+export const MAX_GROUP_AVATAR_BYTES = 5 * 1024 * 1024;
+export const MAX_MEMBER_NICKNAME_LENGTH = 64;
+export const ALLOWED_GROUP_AVATAR_ACCEPT = 'image/jpeg,image/png,image/webp,image/gif';
+
+export interface GroupAvatarUploadResult {
+  cancelled: boolean;
+  ok: boolean;
+  conversation?: IChatConversation;
+  status?: number;
+  error?: string;
+}
+
+export async function pickAndUploadGroupAvatar(
+  conversationId: string,
+  token?: string,
+): Promise<GroupAvatarUploadResult> {
+  const cleanId = typeof conversationId === 'string' ? conversationId.trim() : '';
+  if (!cleanId) {
+    return { cancelled: false, ok: false, error: 'invalid_conversation' };
+  }
+  const apiBase = getEffectiveApiBaseUrl();
+  const uploadUrl = `${apiBase}${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(cleanId)}/avatar`;
+  const result = await pickAndUploadFile({
+    uploadUrl,
+    token,
+    fieldName: 'file',
+    accept: ALLOWED_GROUP_AVATAR_ACCEPT,
+    maxSizeBytes: MAX_GROUP_AVATAR_BYTES,
+  });
+
+  if (result.cancelled) {
+    return { cancelled: true, ok: false };
+  }
+  if (!result.ok) {
+    const bodyObj =
+      result.body && typeof result.body === 'object'
+        ? (result.body as Record<string, unknown>)
+        : null;
+    const serverMessage =
+      (typeof bodyObj?.message === 'string' && bodyObj.message.trim()) ||
+      (typeof bodyObj?.error === 'string' && bodyObj.error.trim()) ||
+      '';
+    return {
+      cancelled: false,
+      ok: false,
+      status: result.status,
+      error: result.error || serverMessage || 'upload_failed',
+    };
+  }
+  const bodyObj =
+    result.body && typeof result.body === 'object'
+      ? (result.body as Record<string, unknown>)
+      : null;
+  const rawConv =
+    bodyObj?.conversation && typeof bodyObj.conversation === 'object'
+      ? (bodyObj.conversation as Partial<IChatConversation>)
+      : null;
+  if (!rawConv) {
+    return {
+      cancelled: false,
+      ok: false,
+      status: result.status,
+      error: 'invalid_response',
+    };
+  }
+  return {
+    cancelled: false,
+    ok: true,
+    status: result.status,
+    conversation: normalizeChatConversation(rawConv),
+  };
+}
+
+export async function removeGroupAvatar(
+  conversationId: string,
+  token?: string,
+): Promise<IChatConversationResponse> {
+  const raw = await apiRequest<Partial<IChatConversationResponse>>(
+    `${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(conversationId)}/avatar`,
+    {
+      method: 'DELETE',
+      token,
+    },
+  );
+  return {
+    conversation: normalizeChatConversation(raw?.conversation),
+  };
+}
+
+export async function updateGroupMemberNickname(
+  conversationId: string,
+  memberId: string,
+  nickname: string | null,
+  token?: string,
+): Promise<IChatConversationResponse> {
+  const cleaned =
+    typeof nickname === 'string'
+      ? nickname.replace(CONTROL_CHAR_REGEX, '').trim().slice(0, MAX_MEMBER_NICKNAME_LENGTH)
+      : '';
+  const raw = await apiRequest<Partial<IChatConversationResponse>>(
+    `${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(conversationId)}/members/${encodeURIComponent(memberId)}/nickname`,
+    {
+      method: 'PATCH',
+      body: { nickname: cleaned.length > 0 ? cleaned : null },
       token,
     },
   );
@@ -3072,7 +3192,10 @@ export function subscribeChatStream(
         if (!conv.id) {
           continue;
         }
-        const fingerprint = `${conv.lastMessageAt}|${conv.updatedAt}|${conv.unreadCount}|${conv.lastMessagePreview}|${conv.memberCount}`;
+        const memberNickFingerprint = conv.members
+          .map((m) => `${m.id}:${m.nickname ?? ''}`)
+          .join(',');
+        const fingerprint = `${conv.lastMessageAt}|${conv.updatedAt}|${conv.unreadCount}|${conv.lastMessagePreview}|${conv.memberCount}|${conv.title}|${conv.avatarUrl ?? ''}|${memberNickFingerprint}`;
         const prev = knownConversations.get(conv.id);
         if (prev !== fingerprint) {
           knownConversations.set(conv.id, fingerprint);

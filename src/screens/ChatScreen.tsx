@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from '@lynx-js/reac
 import {
   API_ENDPOINTS,
   ApiError,
+  MAX_MEMBER_NICKNAME_LENGTH,
   addGroupMembers,
   createGroupChat,
   downloadFile,
@@ -419,7 +420,7 @@ function resolveConversationDisplay(
     const title = conv.title || t('chat.groupChatDefault');
     return {
       title,
-      avatarUrl: '',
+      avatarUrl: resolveMediaUrl(conv.avatarUrl) || '',
       initials: getAuthorInitials(title, 'GR'),
       subtitle: '',
     };
@@ -432,6 +433,27 @@ function resolveConversationDisplay(
     initials: getAuthorInitials(peer?.fullName || title, peer?.username || 'U'),
     subtitle: peer?.username ? `@${peer.username}` : '',
   };
+}
+
+function resolveGroupMemberDisplayName(
+  conv: IChatConversation | null | undefined,
+  sender: IChatUserDirectory | null | undefined,
+): string {
+  if (!sender) {
+    return '';
+  }
+  if (conv?.kind === 'group' && sender.id) {
+    const matched = conv.members.find((m) => m.id === sender.id);
+    const memberNick = typeof matched?.nickname === 'string' ? matched.nickname.trim() : '';
+    if (memberNick) {
+      return memberNick;
+    }
+  }
+  const senderNick = typeof sender.nickname === 'string' ? sender.nickname.trim() : '';
+  if (senderNick) {
+    return senderNick;
+  }
+  return sender.fullName || sender.username;
 }
 
 function scrollMessagesToBottomImmediate(smooth = false, minScrollHeight = 0): void {
@@ -493,6 +515,9 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     updateChatMessageReactions,
     setConversationMessages,
     markChatRead,
+    uploadGroupAvatar,
+    removeGroupAvatar,
+    updateGroupMemberNickname,
   } = useApp();
   const chatBubble = useOptionalChatBubble();
   const callCtx = useOptionalCall();
@@ -583,6 +608,13 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const [addMembersError, setAddMembersError] = useState<string | null>(null);
   const [memberFeedback, setMemberFeedback] = useState<string | null>(null);
   const [bubbleFeedback, setBubbleFeedback] = useState<string | null>(null);
+  const [groupAvatarUploading, setGroupAvatarUploading] = useState<boolean>(false);
+  const [groupAvatarRemoving, setGroupAvatarRemoving] = useState<boolean>(false);
+  const [groupAvatarError, setGroupAvatarError] = useState<string | null>(null);
+  const [editingNicknameMemberId, setEditingNicknameMemberId] = useState<string | null>(null);
+  const [nicknameDraft, setNicknameDraft] = useState<string>('');
+  const [nicknameSaving, setNicknameSaving] = useState<boolean>(false);
+  const [nicknameError, setNicknameError] = useState<string | null>(null);
 
   const lastMarkedReadKeyRef = useRef<string>('');
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1023,6 +1055,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setAddMemberSearch('');
     setSelectedAddUsers([]);
     setAddMembersError(null);
+    setGroupAvatarError(null);
+    setEditingNicknameMemberId(null);
+    setNicknameDraft('');
+    setNicknameError(null);
     setBubbleFeedback(null);
     if (bubbleFeedbackTimerRef.current !== null) {
       clearTimeout(bubbleFeedbackTimerRef.current);
@@ -1071,7 +1107,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     };
   }, [auth.isLoggedIn, selectedConversationId, setActiveChatConversationId]);
 
-  // Rule: Opening a chat thread in the main app dismisses any active Android OS Bubble.
+  // Rule: Opening a chat thread X in the main app dismisses ONLY bubble X (preserving other active bubbles).
   const lastDismissedBubbleConvRef = useRef<string | null>(null);
   useEffect(() => {
     if (isBubbleMode || !auth.isLoggedIn || !selectedConversationId) {
@@ -1085,10 +1121,11 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       return;
     }
     lastDismissedBubbleConvRef.current = selectedConversationId;
-    void chatBubble.dismissSystemBubble('*');
+    void chatBubble.dismissSystemBubble(selectedConversationId);
   }, [auth.isLoggedIn, chatBubble, isBubbleMode, selectedConversationId]);
 
-  // Rule: When Android OS Bubble opens (BubbleChatActivity.onResume), close any open chat thread in MainActivity.
+  // Rule: When Android OS Bubble X opens (BubbleChatActivity.onResume), close thread X in MainActivity
+  // only if MainActivity is currently viewing conversation X (or no specific ID was provided).
   useEffect(() => {
     if (isBubbleMode) {
       return;
@@ -1112,7 +1149,20 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     if (!emitter || typeof emitter.addListener !== 'function') {
       return;
     }
-    const handleCloseChatThread = () => {
+    const handleCloseChatThread = (...args: unknown[]) => {
+      const first = Array.isArray(args[0]) ? args[0][0] : args[0];
+      let targetConvId = '';
+      if (typeof first === 'string') {
+        targetConvId = first.trim();
+      } else if (first && typeof first === 'object') {
+        const rec = first as { conversationId?: unknown };
+        if (typeof rec.conversationId === 'string') {
+          targetConvId = rec.conversationId.trim();
+        }
+      }
+      if (targetConvId && selectedConversationIdRef.current !== targetConvId) {
+        return;
+      }
       closeChatInfoSheet();
       setSelectedConversationId(null);
       clearChatRouteConversation();
@@ -1165,6 +1215,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         setAddMembersError(null);
         return true;
       }
+      if (editingNicknameMemberId) {
+        setEditingNicknameMemberId(null);
+        setNicknameDraft('');
+        setNicknameError(null);
+        return true;
+      }
       if (chatInfoOpen) {
         closeChatInfoSheet();
         return true;
@@ -1183,6 +1239,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     newGroupOpen,
     chatInfoOpen,
     addMembersOpen,
+    editingNicknameMemberId,
     emojiPickerOpen,
     reactionPickerMessageId,
     quickReactMessageId,
@@ -1841,9 +1898,11 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
   const memberNameMap = useMemo(() => {
     const map = new Map<string, string>();
+    const isGroupConv = activeConversation?.kind === 'group';
     for (const member of activeConversation?.members ?? []) {
       if (member.id) {
-        map.set(member.id, member.fullName || member.username);
+        const nick = isGroupConv && typeof member.nickname === 'string' ? member.nickname.trim() : '';
+        map.set(member.id, nick || member.fullName || member.username);
       }
     }
     if (activeConversation?.peerUser?.id) {
@@ -1852,11 +1911,11 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         activeConversation.peerUser.fullName || activeConversation.peerUser.username,
       );
     }
-    if (auth.userId && auth.user) {
+    if (auth.userId && auth.user && !map.has(auth.userId)) {
       map.set(auth.userId, auth.user.fullName || auth.user.username);
     }
     return map;
-  }, [activeConversation?.members, activeConversation?.peerUser, auth.user, auth.userId]);
+  }, [activeConversation?.kind, activeConversation?.members, activeConversation?.peerUser, auth.user, auth.userId]);
 
   // Auto-scroll thread to newest message on initial open, own sent message,
   // or incoming peer SSE message ONLY when the user is already at the bottom.
@@ -1928,7 +1987,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         conv.title,
         conv.peerUser?.fullName ?? '',
         conv.peerUser?.username ?? '',
-        ...conv.members.map((m) => `${m.fullName} ${m.username}`),
+        ...conv.members.map((m) => `${m.nickname ?? ''} ${m.fullName} ${m.username}`),
         conv.lastMessagePreview,
       ]
         .join(' ')
@@ -2620,13 +2679,20 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       if (!chatBubble || !conversationId) {
         return;
       }
+      const alreadyActive = chatBubble.activeBubbleIds.includes(conversationId);
+      const willReplaceOldest =
+        !alreadyActive && chatBubble.activeBubbleIds.length >= chatBubble.maxActiveBubbles;
       const result = await chatBubble.openNativeBubble(conversationId);
       if (result === 'opened') {
         if (!isBubbleMode) {
           closeChatInfoSheet();
           setSelectedConversationId(null);
         }
-        showBubbleFeedback(t('chatBubble.openBubbleSuccess'));
+        showBubbleFeedback(
+          willReplaceOldest
+            ? t('chatBubble.openBubbleReplacedOldest')
+            : t('chatBubble.openBubbleSuccess'),
+        );
       } else if (result === 'needs_notification_permission') {
         showBubbleFeedback(t('chatBubble.openBubbleNeedsNotification'));
       } else if (result === 'needs_bubble_setting') {
@@ -2634,6 +2700,116 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       }
     },
     [chatBubble, closeChatInfoSheet, isBubbleMode, showBubbleFeedback, t],
+  );
+
+  const handleCloseNativeBubble = useCallback(
+    async (conversationId: string) => {
+      if (!chatBubble || !conversationId) {
+        return;
+      }
+      const closed = await chatBubble.dismissSystemBubble(conversationId);
+      if (closed) {
+        showBubbleFeedback(t('chatBubble.closeBubbleSuccess'));
+      }
+    },
+    [chatBubble, showBubbleFeedback, t],
+  );
+
+  const handleUploadGroupAvatar = useCallback(async () => {
+    const targetId = selectedConversationIdRef.current;
+    if (!targetId || groupAvatarUploading || groupAvatarRemoving) {
+      return;
+    }
+    setGroupAvatarUploading(true);
+    setGroupAvatarError(null);
+    try {
+      const res = await uploadGroupAvatar(targetId);
+      if (res.cancelled) {
+        return;
+      }
+      if (!res.ok) {
+        const mappedError =
+          res.error === 'file_too_large'
+            ? t('chat.groupAvatarTooLarge')
+            : res.error === 'bridge_unavailable'
+              ? t('chat.attachmentUnsupported')
+              : res.error && res.error !== 'upload_failed' && res.error !== 'invalid_response'
+                ? res.error
+                : t('chat.groupAvatarError');
+        setGroupAvatarError(mappedError);
+        return;
+      }
+      showMemberFeedback(t('chat.groupAvatarUpdated'));
+    } catch (err: unknown) {
+      setGroupAvatarError(
+        err instanceof Error && err.message ? err.message : t('chat.groupAvatarError'),
+      );
+    } finally {
+      setGroupAvatarUploading(false);
+    }
+  }, [groupAvatarRemoving, groupAvatarUploading, showMemberFeedback, t, uploadGroupAvatar]);
+
+  const handleRemoveGroupAvatar = useCallback(async () => {
+    const targetId = selectedConversationIdRef.current;
+    if (!targetId || groupAvatarUploading || groupAvatarRemoving) {
+      return;
+    }
+    setGroupAvatarRemoving(true);
+    setGroupAvatarError(null);
+    try {
+      await removeGroupAvatar(targetId);
+      showMemberFeedback(t('chat.groupAvatarRemoved'));
+    } catch (err: unknown) {
+      setGroupAvatarError(
+        err instanceof Error && err.message ? err.message : t('chat.groupAvatarError'),
+      );
+    } finally {
+      setGroupAvatarRemoving(false);
+    }
+  }, [groupAvatarRemoving, groupAvatarUploading, removeGroupAvatar, showMemberFeedback, t]);
+
+  const handleStartEditNickname = useCallback((member: IChatParticipant) => {
+    setNicknameError(null);
+    if (editingNicknameMemberId === member.id) {
+      setEditingNicknameMemberId(null);
+      setNicknameDraft('');
+      return;
+    }
+    setEditingNicknameMemberId(member.id);
+    setNicknameDraft(typeof member.nickname === 'string' ? member.nickname.trim() : '');
+  }, [editingNicknameMemberId]);
+
+  const handleSaveMemberNickname = useCallback(
+    async (memberId: string, clear = false) => {
+      const targetId = selectedConversationIdRef.current;
+      if (!targetId || !memberId || nicknameSaving) {
+        return;
+      }
+      const nextNick = clear ? null : nicknameDraft.trim();
+      if (!clear && nextNick && nextNick.length > MAX_MEMBER_NICKNAME_LENGTH) {
+        setNicknameError(t('chat.nicknameTooLong', { max: MAX_MEMBER_NICKNAME_LENGTH }));
+        return;
+      }
+      setNicknameSaving(true);
+      setNicknameError(null);
+      try {
+        await updateGroupMemberNickname(targetId, memberId, nextNick && nextNick.length > 0 ? nextNick : null);
+        setEditingNicknameMemberId(null);
+        setNicknameDraft('');
+        showMemberFeedback(
+          nextNick && nextNick.length > 0
+            ? t('chat.nicknameSaved')
+            : t('chat.nicknameCleared'),
+        );
+      } catch (err: unknown) {
+        setNicknameError(
+          err instanceof Error && err.message ? err.message : t('chat.nicknameSaveError'),
+        );
+      } finally {
+        setNicknameSaving(false);
+      }
+    },
+    [nicknameDraft, nicknameSaving, showMemberFeedback, t, updateGroupMemberNickname],
   );
 
   // Auth gate when logged out
@@ -2675,7 +2851,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       ? t('chat.membersCount', { count: effectiveGroupMemberCount })
       : convDisplay.subtitle;
     const resolvedHeaderAvatar = resolveMediaUrl(convDisplay.avatarUrl);
-    const headerAvatarKey = `thread-header-${selectedConversationId}`;
+    const headerAvatarKey = `thread-header-${selectedConversationId}-${resolvedHeaderAvatar}`;
+    const isCurrentConvBubbleActive = Boolean(
+      targetConvId && chatBubble?.activeBubbleIds.includes(targetConvId),
+    );
     const conversationActiveCall = targetConvId
       ? (callCtx?.activeCallsByConversation[targetConvId] ?? null)
       : null;
@@ -2984,7 +3163,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                   index < activeMessages.length - 1 ? activeMessages[index + 1] : undefined;
                 const isFirstInGroup = !areMessagesInSameBurst(prevMsg, msg);
                 const isLastInGroup = !areMessagesInSameBurst(msg, nextMsg);
-                const senderName = msg.sender.fullName || msg.sender.username;
+                const senderName = resolveGroupMemberDisplayName(activeConversation, msg.sender);
                 const senderInitials = getAuthorInitials(msg.sender.fullName, msg.sender.username);
                 const senderAvatar = resolveMediaUrl(msg.sender.avatarUrl);
                 const senderAvatarKey = `msg-avatar-${msg.id}`;
@@ -3599,18 +3778,33 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 <view
                   className="chat-header-more-item chat-thread-bubble-btn"
                   accessibility-element={true}
-                  accessibility-label={t('chatBubble.openBubbleAction')}
+                  accessibility-label={
+                    isCurrentConvBubbleActive
+                      ? t('chatBubble.closeBubbleAction')
+                      : t('chatBubble.openBubbleAction')
+                  }
                   accessibility-traits="button"
                   bindtap={() => {
                     setMoreMenuOpen(false);
                     if (targetConvId) {
-                      void handleOpenNativeBubble(targetConvId);
+                      if (isCurrentConvBubbleActive) {
+                        void handleCloseNativeBubble(targetConvId);
+                      } else {
+                        void handleOpenNativeBubble(targetConvId);
+                      }
                     }
                   }}
                 >
-                  <NavIcon name="bubble" size={18} color="var(--accent-ink)" />
+                  <NavIcon
+                    name="bubble"
+                    size={18}
+                    color={isCurrentConvBubbleActive ? 'var(--danger-ink)' : 'var(--accent-ink)'}
+                    filled={isCurrentConvBubbleActive}
+                  />
                   <text className="chat-header-more-item-text" text-maxline="1">
-                    {t('chatBubble.openBubbleAction')}
+                    {isCurrentConvBubbleActive
+                      ? t('chatBubble.closeBubbleAction')
+                      : t('chatBubble.openBubbleAction')}
                   </text>
                 </view>
               )}
@@ -3666,6 +3860,62 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                       >
                         <text className="chat-avatar-text chat-avatar-text--lg">
                           {convDisplay.initials}
+                        </text>
+                      </view>
+                    )}
+
+                    {isGroup && (
+                      <view className="chat-group-avatar-actions">
+                        <view
+                          className={
+                            groupAvatarUploading || groupAvatarRemoving
+                              ? 'chat-group-avatar-btn chat-group-avatar-btn--disabled'
+                              : 'chat-group-avatar-btn'
+                          }
+                          accessibility-element={true}
+                          accessibility-label={t('chat.changeGroupAvatar')}
+                          accessibility-traits="button"
+                          bindtap={() => {
+                            void handleUploadGroupAvatar();
+                          }}
+                        >
+                          <NavIcon name="camera" size={15} color="var(--accent-ink)" />
+                          <text className="chat-group-avatar-btn-text" text-maxline="1">
+                            {groupAvatarUploading
+                              ? t('chat.uploadingGroupAvatar')
+                              : t('chat.changeGroupAvatar')}
+                          </text>
+                        </view>
+
+                        {Boolean(resolvedHeaderAvatar) && (
+                          <view
+                            className={
+                              groupAvatarUploading || groupAvatarRemoving
+                                ? 'chat-group-avatar-btn chat-group-avatar-btn--danger chat-group-avatar-btn--disabled'
+                                : 'chat-group-avatar-btn chat-group-avatar-btn--danger'
+                            }
+                            accessibility-element={true}
+                            accessibility-label={t('chat.removeGroupAvatar')}
+                            accessibility-traits="button"
+                            bindtap={() => {
+                              void handleRemoveGroupAvatar();
+                            }}
+                          >
+                            <NavIcon name="trash" size={15} color="var(--danger-ink)" />
+                            <text className="chat-group-avatar-btn-text chat-group-avatar-btn-text--danger" text-maxline="1">
+                              {groupAvatarRemoving
+                                ? t('chat.removingGroupAvatar')
+                                : t('chat.removeGroupAvatar')}
+                            </text>
+                          </view>
+                        )}
+                      </view>
+                    )}
+
+                    {isGroup && !!groupAvatarError && (
+                      <view className="status-banner status-banner--error chat-bubble-feedback-banner">
+                        <text className="status-banner-text status-banner-text--error">
+                          {groupAvatarError}
                         </text>
                       </view>
                     )}
@@ -3738,17 +3988,34 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                         <view
                           className="chat-info-action-btn chat-info-action-btn--accent"
                           accessibility-element={true}
-                          accessibility-label={t('chatBubble.openBubbleAction')}
+                          accessibility-label={
+                            isCurrentConvBubbleActive
+                              ? t('chatBubble.closeBubbleAction')
+                              : t('chatBubble.openBubbleAction')
+                          }
                           accessibility-traits="button"
                           bindtap={() => {
                             if (targetConvId) {
-                              void handleOpenNativeBubble(targetConvId);
+                              if (isCurrentConvBubbleActive) {
+                                void handleCloseNativeBubble(targetConvId);
+                              } else {
+                                void handleOpenNativeBubble(targetConvId);
+                              }
                             }
                           }}
                         >
-                          <NavIcon name="bubble" size={16} color="var(--accent-ink)" />
+                          <NavIcon
+                            name="bubble"
+                            size={16}
+                            color={
+                              isCurrentConvBubbleActive ? 'var(--danger-ink)' : 'var(--accent-ink)'
+                            }
+                            filled={isCurrentConvBubbleActive}
+                          />
                           <text className="chat-info-action-text" text-maxline="1">
-                            {t('chatBubble.openBubbleAction')}
+                            {isCurrentConvBubbleActive
+                              ? t('chatBubble.closeBubbleAction')
+                              : t('chatBubble.openBubbleAction')}
                           </text>
                         </view>
                       )}
@@ -3999,68 +4266,194 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                             );
                             const isAdmin = member.role === 'admin' || member.role === 'owner';
                             const isSelf = Boolean(auth.userId && member.id === auth.userId);
+                            const memberNick =
+                              typeof member.nickname === 'string' ? member.nickname.trim() : '';
+                            const memberRealName = member.fullName?.trim() || '';
+                            const memberPrimaryName =
+                              memberNick || memberRealName || member.username;
+                            const memberSubLabel = memberNick
+                              ? memberRealName
+                                ? `${memberRealName} · @${member.username}`
+                                : `@${member.username}`
+                              : `@${member.username}`;
+                            const isEditingNick = editingNicknameMemberId === member.id;
 
                             return (
-                              <view key={member.id} className="chat-member-roster-row">
-                                {memberAvatar && !failedImages[memberImgKey] ? (
-                                  <image
-                                    className="chat-avatar chat-avatar--sm"
-                                    src={memberAvatar}
-                                    mode="aspectFill"
-                                    binderror={() => handleImageError(memberImgKey)}
-                                  />
-                                ) : (
-                                  <view className="chat-avatar chat-avatar--sm chat-avatar--fallback">
-                                    <text className="chat-avatar-text">{memberInitials}</text>
-                                  </view>
-                                )}
+                              <view key={member.id} className="chat-member-roster-item">
+                                <view className="chat-member-roster-row">
+                                  {memberAvatar && !failedImages[memberImgKey] ? (
+                                    <image
+                                      className="chat-avatar chat-avatar--sm"
+                                      src={memberAvatar}
+                                      mode="aspectFill"
+                                      binderror={() => handleImageError(memberImgKey)}
+                                    />
+                                  ) : (
+                                    <view className="chat-avatar chat-avatar--sm chat-avatar--fallback">
+                                      <text className="chat-avatar-text">{memberInitials}</text>
+                                    </view>
+                                  )}
 
-                                <view className="chat-member-roster-meta">
-                                  <view className="chat-member-name-row">
-                                    <text className="chat-member-roster-name" text-maxline="1">
-                                      {member.fullName || member.username}
+                                  <view className="chat-member-roster-meta">
+                                    <view className="chat-member-name-row">
+                                      <text className="chat-member-roster-name" text-maxline="1">
+                                        {memberPrimaryName}
+                                      </text>
+                                      {isAdmin && (
+                                        <view className="chat-member-admin-badge">
+                                          <text className="chat-member-admin-badge-text">
+                                            {t('chat.adminBadge')}
+                                          </text>
+                                        </view>
+                                      )}
+                                    </view>
+                                    <text className="chat-member-roster-handle" text-maxline="1">
+                                      {memberSubLabel}
                                     </text>
-                                    {isAdmin && (
-                                      <view className="chat-member-admin-badge">
-                                        <text className="chat-member-admin-badge-text">
-                                          {t('chat.adminBadge')}
-                                        </text>
+                                  </view>
+
+                                  <view className="chat-member-row-actions">
+                                    <view
+                                      className={
+                                        isEditingNick
+                                          ? 'chat-member-action-icon chat-member-action-icon--active'
+                                          : 'chat-member-action-icon'
+                                      }
+                                      accessibility-element={true}
+                                      accessibility-label={t('chat.editNickname')}
+                                      accessibility-traits="button"
+                                      bindtap={() => handleStartEditNickname(member)}
+                                    >
+                                      <NavIcon
+                                        name="edit"
+                                        size={16}
+                                        color={isEditingNick ? 'var(--accent-ink)' : primaryIconColor}
+                                      />
+                                    </view>
+                                    {!isSelf && (
+                                      <view
+                                        className="chat-member-action-icon"
+                                        accessibility-element
+                                        accessibility-label={`${t('chat.direct')} ${memberPrimaryName}`}
+                                        catchtap={() => {
+                                          void handleStartDirectChat(member);
+                                        }}
+                                      >
+                                        <NavIcon name="chat" size={17} color={primaryIconColor} />
+                                      </view>
+                                    )}
+                                    {!!member.username && (
+                                      <view
+                                        className="chat-member-action-icon"
+                                        accessibility-element
+                                        accessibility-label={`${t('chat.viewCv')} @${member.username}`}
+                                        catchtap={() => handleOpenMemberCv(member.username)}
+                                      >
+                                        <NavIcon
+                                          name="external-link"
+                                          size={17}
+                                          color={mutedIconColor}
+                                        />
                                       </view>
                                     )}
                                   </view>
-                                  <text className="chat-member-roster-handle" text-maxline="1">
-                                    {`@${member.username}`}
-                                  </text>
                                 </view>
 
-                                <view className="chat-member-row-actions">
-                                  {!isSelf && (
-                                    <view
-                                      className="chat-member-action-icon"
-                                      accessibility-element
-                                      accessibility-label={`${t('chat.direct')} ${member.fullName || member.username}`}
-                                      catchtap={() => {
-                                        void handleStartDirectChat(member);
+                                {isEditingNick && (
+                                  <view className="chat-nickname-editor">
+                                    <view className="chat-nickname-editor-top">
+                                      <text className="chat-nickname-editor-label" text-maxline="1">
+                                        {t('chat.nicknameLabel')}
+                                      </text>
+                                      <text className="chat-nickname-editor-count">
+                                        {`${nicknameDraft.trim().length}/${MAX_MEMBER_NICKNAME_LENGTH}`}
+                                      </text>
+                                    </view>
+
+                                    <LynxInput
+                                      id={`chat-nickname-input-${member.id}`}
+                                      value={nicknameDraft}
+                                      onChange={(val) => {
+                                        setNicknameDraft(val);
+                                        if (nicknameError) {
+                                          setNicknameError(null);
+                                        }
                                       }}
-                                    >
-                                      <NavIcon name="chat" size={17} color={primaryIconColor} />
+                                      placeholder={t('chat.nicknamePlaceholder')}
+                                      maxLength={MAX_MEMBER_NICKNAME_LENGTH}
+                                      clearable
+                                      onConfirm={() => {
+                                        void handleSaveMemberNickname(member.id);
+                                      }}
+                                    />
+
+                                    {!!nicknameError && (
+                                      <view className="status-banner status-banner--error">
+                                        <text className="status-banner-text status-banner-text--error">
+                                          {nicknameError}
+                                        </text>
+                                      </view>
+                                    )}
+
+                                    <view className="chat-nickname-editor-actions">
+                                      <view
+                                        className="chat-secondary-btn chat-nickname-action-btn"
+                                        accessibility-element={true}
+                                        accessibility-label={t('common.cancel')}
+                                        accessibility-traits="button"
+                                        bindtap={() => {
+                                          setEditingNicknameMemberId(null);
+                                          setNicknameDraft('');
+                                          setNicknameError(null);
+                                        }}
+                                      >
+                                        <text className="chat-secondary-btn-text">
+                                          {t('common.cancel')}
+                                        </text>
+                                      </view>
+
+                                      {Boolean(memberNick) && (
+                                        <view
+                                          className={
+                                            nicknameSaving
+                                              ? 'chat-secondary-btn chat-nickname-action-btn chat-nickname-clear-btn chat-info-action-btn--disabled'
+                                              : 'chat-secondary-btn chat-nickname-action-btn chat-nickname-clear-btn'
+                                          }
+                                          accessibility-element={true}
+                                          accessibility-label={t('chat.clearNickname')}
+                                          accessibility-traits="button"
+                                          bindtap={() => {
+                                            void handleSaveMemberNickname(member.id, true);
+                                          }}
+                                        >
+                                          <text className="chat-secondary-btn-text chat-nickname-clear-text">
+                                            {t('chat.clearNickname')}
+                                          </text>
+                                        </view>
+                                      )}
+
+                                      <view
+                                        className={
+                                          nicknameSaving
+                                            ? 'btn-primary chat-compact-primary chat-nickname-action-btn btn-primary--disabled'
+                                            : 'btn-primary chat-compact-primary chat-nickname-action-btn'
+                                        }
+                                        accessibility-element={true}
+                                        accessibility-label={t('chat.saveNickname')}
+                                        accessibility-traits="button"
+                                        bindtap={() => {
+                                          void handleSaveMemberNickname(member.id, false);
+                                        }}
+                                      >
+                                        <text className="btn-primary-text">
+                                          {nicknameSaving
+                                            ? t('chat.savingNickname')
+                                            : t('chat.saveNickname')}
+                                        </text>
+                                      </view>
                                     </view>
-                                  )}
-                                  {!!member.username && (
-                                    <view
-                                      className="chat-member-action-icon"
-                                      accessibility-element
-                                      accessibility-label={`${t('chat.viewCv')} @${member.username}`}
-                                      catchtap={() => handleOpenMemberCv(member.username)}
-                                    >
-                                      <NavIcon
-                                        name="external-link"
-                                        size={17}
-                                        color={mutedIconColor}
-                                      />
-                                    </view>
-                                  )}
-                                </view>
+                                  </view>
+                                )}
                               </view>
                             );
                           })}
@@ -4596,6 +4989,41 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           />
         </view>
 
+        {!isBubbleMode && chatBubble && chatBubble.nativeBubbleStatus.bubblesSupported && (
+          <view
+            className={
+              chatBubble.activeBubbleIds.length > 0
+                ? 'chat-toolbar-icon-btn chat-toolbar-bubble-btn chat-toolbar-bubble-btn--active'
+                : 'chat-toolbar-icon-btn chat-toolbar-bubble-btn'
+            }
+            accessibility-element={true}
+            accessibility-label={t('chatBubble.managerOpenAction', {
+              active: chatBubble.activeBubbleIds.length,
+              max: chatBubble.maxActiveBubbles,
+            })}
+            accessibility-traits="button"
+            bindtap={() => {
+              chatBubble.openBubbleManager();
+            }}
+          >
+            <NavIcon
+              name="bubble"
+              size={17}
+              color={chatBubble.activeBubbleIds.length > 0 ? 'var(--accent-ink)' : primaryIconColor}
+              filled={chatBubble.activeBubbleIds.length > 0}
+            />
+            <text
+              className={
+                chatBubble.activeBubbleIds.length > 0
+                  ? 'chat-toolbar-bubble-count chat-toolbar-bubble-count--active'
+                  : 'chat-toolbar-bubble-count'
+              }
+            >
+              {`${chatBubble.activeBubbleIds.length}/${chatBubble.maxActiveBubbles}`}
+            </text>
+          </view>
+        )}
+
         <view
           className={
             chatLoading
@@ -4824,7 +5252,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 const timeLabel = formatRelativeTime(conv.lastMessageAt || conv.updatedAt, t);
                 const unreadText = conv.unreadCount > 99 ? '99+' : String(conv.unreadCount);
                 const convAvatar = resolveMediaUrl(display.avatarUrl);
-                const convImgKey = `conv-${conv.id}`;
+                const convImgKey = `conv-${conv.id}-${convAvatar}`;
 
                 return (
                   <view

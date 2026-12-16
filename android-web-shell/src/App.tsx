@@ -56,10 +56,12 @@ interface ExtendedAndroidBridge extends NativeAndroidBridge {
   shareText?: (title: string, text: string, url: string) => boolean;
   copyToClipboard?: (text: string) => boolean;
   getBubbleStatus?: () => string;
+  getActiveBubbleIds?: () => string;
   requestNotificationPermission?: () => boolean;
   openBubbleSettings?: () => boolean;
   setSystemBubbleEnabled?: (enabled: boolean) => boolean;
   showChatBubble?: (payloadJson: string) => boolean;
+  syncBubbleMetadata?: (payloadJson: string) => boolean;
   dismissChatBubble?: (conversationId: string) => boolean;
   openConversationInMainApp?: (conversationId: string) => boolean;
   closeBubble?: () => boolean;
@@ -92,8 +94,9 @@ declare global {
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;
     __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
     __cncOpenConversation?: (conversationId: string) => void;
-    __cncCloseChatThread?: () => void;
+    __cncCloseChatThread?: (conversationId?: string) => void;
     __cncBubbleStatusChanged?: (statusJson: string) => void;
+    __cncActiveBubblesChanged?: (idsJson: string) => void;
     __cncCallPermissionsResult?: (statusJson: string) => void;
     __cncCallAction?: (payloadJson: string) => void;
     __cncAppResumed?: () => void;
@@ -126,6 +129,7 @@ type AndroidGlobalProps = {
   bubblesEnabled: boolean;
   systemBubbleEnabled: boolean;
   serviceRunning: boolean;
+  activeBubbleIds?: string;
   reduceTransparency: boolean;
   reduceMotion: boolean;
   moreContrast: boolean;
@@ -483,6 +487,24 @@ function readInitialGlobalProps(): AndroidGlobalProps {
       ? raw.serviceRunning
       : (liveStatus?.serviceRunning ?? false);
 
+  let activeBubbleIds: string[] = [];
+  if (Array.isArray(raw.activeBubbleIds)) {
+    activeBubbleIds = raw.activeBubbleIds.filter(
+      (id): id is string => typeof id === 'string' && id.trim().length > 0,
+    );
+  } else if (bridge && typeof bridge.getActiveBubbleIds === 'function') {
+    try {
+      const parsedIds = JSON.parse(bridge.getActiveBubbleIds());
+      if (Array.isArray(parsedIds)) {
+        activeBubbleIds = parsedIds.filter(
+          (id): id is string => typeof id === 'string' && id.trim().length > 0,
+        );
+      }
+    } catch {
+      activeBubbleIds = [];
+    }
+  }
+
   return {
     apiBaseUrl,
     ...(token ? { token } : {}),
@@ -508,6 +530,7 @@ function readInitialGlobalProps(): AndroidGlobalProps {
     bubblesEnabled,
     systemBubbleEnabled,
     serviceRunning,
+    activeBubbleIds: JSON.stringify(activeBubbleIds),
     ...detectA11yFlags(),
   };
 }
@@ -630,7 +653,9 @@ export function App() {
   const lastAppResumedEmitRef = useRef<number>(0);
   const pendingOpenConversationRef = useRef<string | null>(null);
   const pendingCloseChatThreadRef = useRef<boolean>(false);
+  const pendingCloseChatThreadConvIdRef = useRef<string | null>(null);
   const pendingBubbleStatusRef = useRef<NativeChatBubbleStatus | null>(null);
+  const pendingActiveBubblesRef = useRef<string[] | null>(null);
   const pendingCallActionRef = useRef<CallDeepLinkPayload | null>(null);
   const lynxCanGoBackRef = useRef<boolean>(false);
   const [callSession, setCallSession] = useState<CallJoinSessionPayload | null>(null);
@@ -838,6 +863,53 @@ export function App() {
             }
           }
           return { ...DEFAULT_BUBBLE_STATUS };
+        }
+
+        case 'chat.getActiveBubbleIds': {
+          if (bridge && typeof bridge.getActiveBubbleIds === 'function') {
+            try {
+              const parsed = JSON.parse(bridge.getActiveBubbleIds());
+              if (Array.isArray(parsed)) {
+                return {
+                  activeBubbleIds: parsed.filter(
+                    (id): id is string => typeof id === 'string' && id.trim().length > 0,
+                  ),
+                };
+              }
+            } catch {
+              return { activeBubbleIds: [] };
+            }
+          }
+          return { activeBubbleIds: [] };
+        }
+
+        case 'chat.syncBubbleMetadata': {
+          const conversationId =
+            typeof data?.conversationId === 'string' ? data.conversationId.trim() : '';
+          if (!conversationId) {
+            return { ok: false };
+          }
+          if (bridge && typeof bridge.syncBubbleMetadata === 'function') {
+            try {
+              const payloadJson = JSON.stringify({
+                conversationId,
+                title: typeof data?.title === 'string' ? data.title : '',
+                senderName: typeof data?.senderName === 'string' ? data.senderName : '',
+                ...(typeof data?.avatarUrl === 'string' && data.avatarUrl.trim().length > 0
+                  ? { avatarUrl: data.avatarUrl.trim() }
+                  : {}),
+                isGroup: Boolean(data?.isGroup),
+                ...(typeof data?.unreadCount === 'number' && Number.isFinite(data.unreadCount)
+                  ? { unreadCount: Math.max(0, Math.round(data.unreadCount)) }
+                  : {}),
+              });
+              const ok = Boolean(bridge.syncBubbleMetadata(payloadJson));
+              return { ok };
+            } catch {
+              return { ok: false };
+            }
+          }
+          return { ok: false };
         }
 
         case 'chat.requestNotificationPermission': {
@@ -1165,18 +1237,53 @@ export function App() {
       const cleanId = typeof conversationId === 'string' ? conversationId.trim() : '';
       if (!cleanId) return;
       pendingCloseChatThreadRef.current = false;
+      pendingCloseChatThreadConvIdRef.current = null;
       if (lynxReadyRef.current && lynxViewRef.current) {
         lynxViewRef.current.sendGlobalEvent('openConversation', [{ conversationId: cleanId }]);
       } else {
         pendingOpenConversationRef.current = cleanId;
       }
     };
-    window.__cncCloseChatThread = () => {
-      pendingOpenConversationRef.current = null;
+    window.__cncCloseChatThread = (conversationId?: string) => {
+      const cleanId = typeof conversationId === 'string' ? conversationId.trim() : '';
+      if (!cleanId || pendingOpenConversationRef.current === cleanId) {
+        pendingOpenConversationRef.current = null;
+      }
       if (lynxReadyRef.current && lynxViewRef.current) {
-        lynxViewRef.current.sendGlobalEvent('closeChatThread', []);
+        lynxViewRef.current.sendGlobalEvent(
+          'closeChatThread',
+          cleanId ? [{ conversationId: cleanId }] : [],
+        );
       } else {
         pendingCloseChatThreadRef.current = true;
+        pendingCloseChatThreadConvIdRef.current = cleanId || null;
+      }
+    };
+    window.__cncActiveBubblesChanged = (idsJson: string) => {
+      let activeBubbleIds: string[] = [];
+      try {
+        const parsed = JSON.parse(idsJson);
+        if (Array.isArray(parsed)) {
+          activeBubbleIds = parsed.filter(
+            (id): id is string => typeof id === 'string' && id.trim().length > 0,
+          );
+        }
+      } catch {
+        return;
+      }
+      const serializedIds = JSON.stringify(activeBubbleIds);
+      if (lynxViewRef.current) {
+        lynxViewRef.current.globalProps = {
+          ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+          activeBubbleIds: serializedIds,
+        };
+      }
+      if (lynxReadyRef.current && lynxViewRef.current) {
+        lynxViewRef.current.sendGlobalEvent('activeBubblesChanged', [
+          { activeBubbleIds: serializedIds },
+        ]);
+      } else {
+        pendingActiveBubblesRef.current = activeBubbleIds;
       }
     };
     window.__cncBubbleStatusChanged = (statusJson: string) => {
@@ -1366,6 +1473,13 @@ export function App() {
           // Ignore transient bridge errors during activity focus transitions.
         }
       }
+      if (bridge && typeof bridge.getActiveBubbleIds === 'function') {
+        try {
+          window.__cncActiveBubblesChanged?.(bridge.getActiveBubbleIds());
+        } catch {
+          // Ignore transient bridge errors during activity focus transitions.
+        }
+      }
     };
     const emitAppResumed = () => {
       const now = Date.now();
@@ -1409,6 +1523,7 @@ export function App() {
       delete window.__cncOpenConversation;
       delete window.__cncCloseChatThread;
       delete window.__cncBubbleStatusChanged;
+      delete window.__cncActiveBubblesChanged;
       delete window.__cncSystemThemeChanged;
       delete window.__cncSafeAreaInsets;
       delete window.__cncImeInsets;
@@ -1461,17 +1576,30 @@ export function App() {
         const queuedConversationId = pendingOpenConversationRef.current;
         pendingOpenConversationRef.current = null;
         pendingCloseChatThreadRef.current = false;
+        pendingCloseChatThreadConvIdRef.current = null;
         lynxViewRef.current?.sendGlobalEvent('openConversation', [
           { conversationId: queuedConversationId },
         ]);
       } else if (pendingCloseChatThreadRef.current) {
+        const targetConvId = pendingCloseChatThreadConvIdRef.current;
         pendingCloseChatThreadRef.current = false;
-        lynxViewRef.current?.sendGlobalEvent('closeChatThread', []);
+        pendingCloseChatThreadConvIdRef.current = null;
+        lynxViewRef.current?.sendGlobalEvent(
+          'closeChatThread',
+          targetConvId ? [{ conversationId: targetConvId }] : [],
+        );
       }
       if (pendingBubbleStatusRef.current) {
         const queuedStatus = pendingBubbleStatusRef.current;
         pendingBubbleStatusRef.current = null;
         lynxViewRef.current?.sendGlobalEvent('bubbleStatusChanged', [queuedStatus]);
+      }
+      if (pendingActiveBubblesRef.current) {
+        const queuedIds = pendingActiveBubblesRef.current;
+        pendingActiveBubblesRef.current = null;
+        lynxViewRef.current?.sendGlobalEvent('activeBubblesChanged', [
+          { activeBubbleIds: JSON.stringify(queuedIds) },
+        ]);
       }
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);

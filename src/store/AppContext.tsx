@@ -27,11 +27,14 @@ import {
   markAllNotificationsRead,
   markChatConversationRead,
   markNotificationRead,
+  pickAndUploadGroupAvatar as apiPickAndUploadGroupAvatar,
+  removeGroupAvatar as apiRemoveGroupAvatar,
   setApiBaseUrl,
   setAuthToken,
   setOnUnauthorized,
   subscribeChatStream,
   subscribeNotifications,
+  updateGroupMemberNickname as apiUpdateGroupMemberNickname,
   type ChatStreamSubscription,
 } from '../api/client';
 import { getNextLocale, translate } from '../i18n';
@@ -169,6 +172,15 @@ export interface AppContextValue {
   subscribeCallResync: (listener: () => void) => () => void;
   openExternalUrl: (url: string) => boolean;
   openDirectChatByUsername: (username: string) => Promise<void>;
+  uploadGroupAvatar: (
+    conversationId: string,
+  ) => Promise<{ cancelled: boolean; ok: boolean; conversation?: IChatConversation; error?: string }>;
+  removeGroupAvatar: (conversationId: string) => Promise<IChatConversation>;
+  updateGroupMemberNickname: (
+    conversationId: string,
+    memberId: string,
+    nickname: string | null,
+  ) => Promise<IChatConversation>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -310,6 +322,11 @@ function readGlobalProps(): LynxGlobalProps {
     }
     if (typeof obj.chatBubblePrefs === 'string' && obj.chatBubblePrefs.trim().length > 0) {
       result.chatBubblePrefs = obj.chatBubblePrefs.trim();
+    }
+    if (Array.isArray(obj.activeBubbleIds)) {
+      result.activeBubbleIds = obj.activeBubbleIds.filter(
+        (id): id is string => typeof id === 'string' && id.trim().length > 0,
+      );
     }
     try {
       const search = typeof window !== 'undefined' ? window.location?.search : '';
@@ -2243,12 +2260,133 @@ export function AppProvider({
     await loadChatConversations(token);
   }, [token, loadChatConversations]);
 
-  const upsertChatConversation = useCallback((conversation: IChatConversation) => {
-    if (!conversation.id) {
+  const syncConversationNicknamesToMessages = useCallback((conversation: IChatConversation) => {
+    if (!conversation.id || conversation.kind !== 'group') {
       return;
     }
-    setChatConversations((prev) => mergeConversationList(prev, conversation));
+    const nicknameByMemberId = new Map<string, string | null>();
+    for (const member of conversation.members) {
+      if (member.id) {
+        const cleanNick = typeof member.nickname === 'string' ? member.nickname.trim() : '';
+        nicknameByMemberId.set(member.id, cleanNick.length > 0 ? cleanNick : null);
+      }
+    }
+    if (nicknameByMemberId.size === 0) {
+      return;
+    }
+    setChatMessagesByConversation((prev) => {
+      const existing = prev[conversation.id];
+      if (!existing || existing.length === 0) {
+        return prev;
+      }
+      let changed = false;
+      const next = existing.map((msg) => {
+        if (!msg.sender?.id || !nicknameByMemberId.has(msg.sender.id)) {
+          return msg;
+        }
+        const nextNick = nicknameByMemberId.get(msg.sender.id) ?? null;
+        const prevNick =
+          typeof msg.sender.nickname === 'string' && msg.sender.nickname.trim().length > 0
+            ? msg.sender.nickname.trim()
+            : null;
+        if (nextNick === prevNick) {
+          return msg;
+        }
+        changed = true;
+        return {
+          ...msg,
+          sender: {
+            ...msg.sender,
+            nickname: nextNick,
+          },
+        };
+      });
+      if (!changed) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [conversation.id]: next,
+      };
+    });
   }, []);
+
+  const upsertChatConversation = useCallback(
+    (conversation: IChatConversation) => {
+      if (!conversation.id) {
+        return;
+      }
+      setChatConversations((prev) => mergeConversationList(prev, conversation));
+      syncConversationNicknamesToMessages(conversation);
+    },
+    [syncConversationNicknamesToMessages],
+  );
+
+  const uploadGroupAvatar = useCallback(
+    async (
+      conversationId: string,
+    ): Promise<{
+      cancelled: boolean;
+      ok: boolean;
+      conversation?: IChatConversation;
+      error?: string;
+    }> => {
+      const activeToken = tokenRef.current;
+      if (!activeToken || !conversationId) {
+        return { cancelled: false, ok: false, error: 'unauthorized' };
+      }
+      const res = await apiPickAndUploadGroupAvatar(conversationId, activeToken);
+      if (res.ok && res.conversation && res.conversation.id) {
+        upsertChatConversation(res.conversation);
+      }
+      return {
+        cancelled: res.cancelled,
+        ok: res.ok,
+        ...(res.conversation ? { conversation: res.conversation } : {}),
+        ...(res.error ? { error: res.error } : {}),
+      };
+    },
+    [upsertChatConversation],
+  );
+
+  const removeGroupAvatar = useCallback(
+    async (conversationId: string): Promise<IChatConversation> => {
+      const activeToken = tokenRef.current;
+      if (!activeToken || !conversationId) {
+        throw new Error('Unauthorized');
+      }
+      const res = await apiRemoveGroupAvatar(conversationId, activeToken);
+      if (res.conversation.id) {
+        upsertChatConversation(res.conversation);
+      }
+      return res.conversation;
+    },
+    [upsertChatConversation],
+  );
+
+  const updateGroupMemberNickname = useCallback(
+    async (
+      conversationId: string,
+      memberId: string,
+      nickname: string | null,
+    ): Promise<IChatConversation> => {
+      const activeToken = tokenRef.current;
+      if (!activeToken || !conversationId || !memberId) {
+        throw new Error('Unauthorized');
+      }
+      const res = await apiUpdateGroupMemberNickname(
+        conversationId,
+        memberId,
+        nickname,
+        activeToken,
+      );
+      if (res.conversation.id) {
+        upsertChatConversation(res.conversation);
+      }
+      return res.conversation;
+    },
+    [upsertChatConversation],
+  );
 
   const appendChatMessage = useCallback((conversationId: string, message: IChatMessage) => {
     if (!conversationId || !message.id) {
@@ -2729,6 +2867,7 @@ export function AppProvider({
         if (payload.conversation && payload.conversation.id) {
           const incomingConv = payload.conversation;
           setChatConversations((prev) => mergeConversationList(prev, incomingConv));
+          syncConversationNicknamesToMessages(incomingConv);
 
           // Recover/refresh thread messages when polling fallback or SSE detects newer activity
           // OR when the active open thread had a previously failed initial load (!cached).
@@ -2867,7 +3006,7 @@ export function AppProvider({
       }
       subscription();
     };
-  }, [token, loadChatConversations, updateChatMessageReactions]);
+  }, [token, loadChatConversations, updateChatMessageReactions, syncConversationNicknamesToMessages]);
 
   // Recover SSE and resync incoming/active calls immediately when the app resumes or regains network
   useEffect(() => {
@@ -3046,6 +3185,9 @@ export function AppProvider({
       subscribeCallResync,
       openExternalUrl,
       openDirectChatByUsername,
+      uploadGroupAvatar,
+      removeGroupAvatar,
+      updateGroupMemberNickname,
     }),
     [
       theme,
@@ -3128,6 +3270,9 @@ export function AppProvider({
       subscribeCallResync,
       openExternalUrl,
       openDirectChatByUsername,
+      uploadGroupAvatar,
+      removeGroupAvatar,
+      updateGroupMemberNickname,
     ],
   );
 

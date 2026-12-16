@@ -13,7 +13,6 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import org.json.JSONObject
 
 /**
  * Hardware-backed Android Keystore (AES/GCM/NoPadding) encrypted vault for sensitive
@@ -113,6 +112,10 @@ class SecurePrefsVault(context: Context) {
         }
         val fromJson = extractSystemBubbleEnabled(uiPrefs.getString(KEY_CHAT_BUBBLE_PREFS, null))
         fromJson ?: DEFAULT_SYSTEM_BUBBLE_ENABLED
+    }
+
+    fun getSelectedBubbleConversationIds(): Set<String> = synchronized(vaultLock) {
+        extractSelectedBubbleConversationIds(uiPrefs.getString(KEY_CHAT_BUBBLE_PREFS, null))
     }
 
     fun setSystemBubbleEnabled(enabled: Boolean) = synchronized(vaultLock) {
@@ -319,27 +322,55 @@ class SecurePrefsVault(context: Context) {
 
         internal fun extractSystemBubbleEnabled(rawJson: String?): Boolean? {
             if (rawJson.isNullOrBlank()) return null
-            return try {
-                val obj = JSONObject(rawJson)
-                if (obj.has("systemBubbleEnabled") && !obj.isNull("systemBubbleEnabled")) {
-                    obj.optBoolean("systemBubbleEnabled", DEFAULT_SYSTEM_BUBBLE_ENABLED)
-                } else {
-                    null
+            val parsed = MiniJson.parseObject(rawJson)
+            val direct = parsed?.get("systemBubbleEnabled") as? Boolean
+            if (direct != null) return direct
+            val nested = (parsed?.get("preferences") as? Map<*, *>)?.get("systemBubbleEnabled") as? Boolean
+            if (nested != null) return nested
+            val match = SYSTEM_BUBBLE_BOOL_REGEX.find(rawJson)
+            return match?.groupValues?.getOrNull(1)?.toBooleanStrictOrNull()
+        }
+
+        internal fun extractSelectedBubbleConversationIds(rawJson: String?): Set<String> {
+            if (rawJson.isNullOrBlank()) return emptySet()
+            val parsed = MiniJson.parseObject(rawJson) ?: return emptySet()
+            val rawList = (parsed["selectedConversationIds"] as? List<*>)
+                ?: ((parsed["preferences"] as? Map<*, *>)?.get("selectedConversationIds") as? List<*>)
+                ?: return emptySet()
+            val result = LinkedHashSet<String>()
+            for (item in rawList) {
+                val value = (item as? String)?.trim().orEmpty()
+                if (value.isNotEmpty()) {
+                    result.add(value)
                 }
-            } catch (_: Throwable) {
-                val match = SYSTEM_BUBBLE_BOOL_REGEX.find(rawJson)
-                match?.groupValues?.getOrNull(1)?.toBooleanStrictOrNull()
             }
+            return result
         }
 
         internal fun mergeSystemBubbleEnabledIntoPrefsJson(rawJson: String?, enabled: Boolean): String {
-            return try {
-                val obj = if (!rawJson.isNullOrBlank()) JSONObject(rawJson) else JSONObject()
-                obj.put("systemBubbleEnabled", enabled)
-                obj.toString()
-            } catch (_: Throwable) {
-                "{\"systemBubbleEnabled\":$enabled}"
+            val selectedIds = extractSelectedBubbleConversationIds(rawJson)
+            if (selectedIds.isEmpty()) {
+                return "{\"systemBubbleEnabled\":$enabled}"
             }
+            val serializedIds = selectedIds.joinToString(",") { quoteJson(it) }
+            return "{\"systemBubbleEnabled\":$enabled,\"selectedConversationIds\":[$serializedIds]}"
+        }
+
+        private fun quoteJson(value: String): String {
+            val sb = StringBuilder(value.length + 2)
+            sb.append('"')
+            for (ch in value) {
+                when (ch) {
+                    '"' -> sb.append("\\\"")
+                    '\\' -> sb.append("\\\\")
+                    '\n' -> sb.append("\\n")
+                    '\r' -> sb.append("\\r")
+                    '\t' -> sb.append("\\t")
+                    else -> sb.append(ch)
+                }
+            }
+            sb.append('"')
+            return sb.toString()
         }
 
         private val SYSTEM_BUBBLE_BOOL_REGEX =

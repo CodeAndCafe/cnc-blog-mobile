@@ -14,10 +14,12 @@ export interface NativeAndroidBridge {
   shareText?: (title: string, text: string, url: string) => boolean;
   copyToClipboard?: (text: string) => boolean;
   getBubbleStatus?: () => string;
+  getActiveBubbleIds?: () => string;
   requestNotificationPermission?: () => boolean;
   openBubbleSettings?: () => boolean;
   setSystemBubbleEnabled?: (enabled: boolean) => boolean;
   showChatBubble?: (payloadJson: string) => boolean;
+  syncBubbleMetadata?: (payloadJson: string) => boolean;
   dismissChatBubble?: (conversationId: string) => boolean;
   openConversationInMainApp?: (conversationId: string) => boolean;
   closeBubble?: () => boolean;
@@ -62,8 +64,9 @@ declare global {
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;
     __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
     __cncOpenConversation?: (conversationId: string) => void;
-    __cncCloseChatThread?: () => void;
+    __cncCloseChatThread?: (conversationId?: string) => void;
     __cncBubbleStatusChanged?: (statusJson: string) => void;
+    __cncActiveBubblesChanged?: (idsJson: string) => void;
     __cncCallPermissionsResult?: (statusJson: string) => void;
     __cncCallAction?: (payloadJson: string) => void;
     __cncAppResumed?: () => void;

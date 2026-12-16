@@ -62,6 +62,7 @@ export interface LynxGlobalProps {
   systemBubbleEnabled?: boolean;
   serviceRunning?: boolean;
   chatBubblePrefs?: string;
+  activeBubbleIds?: string | string[];
 }
 
 export type InitialGlobalProps = LynxGlobalProps;
@@ -448,6 +449,7 @@ export interface IChatUserDirectory {
   username: string;
   fullName: string;
   avatarUrl: string;
+  nickname?: string | null;
 }
 
 export interface IChatParticipant extends IChatUserDirectory {
@@ -598,6 +600,7 @@ export interface IChatConversation {
   id: string;
   kind: ChatConversationKind;
   title: string;
+  avatarUrl?: string | null;
   peerUser?: IChatUserDirectory | null;
   members: IChatParticipant[];
   memberCount: number;

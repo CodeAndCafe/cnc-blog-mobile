@@ -4,6 +4,7 @@ import { createGroupChat, forwardPostToChat, getChatUsers, resolveMediaUrl } fro
 import { useApp } from '../store/AppContext';
 import type { IChatUserDirectory } from '../types/models';
 import { resolveLocalizedPost } from '../utils/postLocalization';
+import { getAuthorInitials } from '../utils/time';
 import { BrandLogo } from './BrandLogo';
 import { LynxInput } from './LynxInput';
 import { NavIcon } from './NavIcons';
@@ -55,6 +56,7 @@ export function ForwardPostSheet() {
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [thumbError, setThumbError] = useState<boolean>(false);
+  const [failedGroupAvatars, setFailedGroupAvatars] = useState<Record<string, boolean>>({});
   const [dragOffsetY, setDragOffsetY] = useState<number>(0);
 
   const dragStartYRef = useRef<number | null>(null);
@@ -425,6 +427,9 @@ export function ForwardPostSheet() {
                   <view className="forward-target-list">
                     {groupConversations.map((group) => {
                       const checked = selectedGroupIds.includes(group.id);
+                      const groupAvatar = resolveMediaUrl(group.avatarUrl);
+                      const groupAvatarKey = `${group.id}-${groupAvatar}`;
+                      const groupInitials = getAuthorInitials(group.title, 'GR');
                       return (
                         <view
                           key={group.id}
@@ -447,6 +452,22 @@ export function ForwardPostSheet() {
                           >
                             {checked && <NavIcon name="check" size={13} color="#ffffff" />}
                           </view>
+                          {groupAvatar && !failedGroupAvatars[groupAvatarKey] ? (
+                            <image
+                              className="forward-target-avatar"
+                              src={groupAvatar}
+                              mode="aspectFill"
+                              binderror={() =>
+                                setFailedGroupAvatars((prev) =>
+                                  prev[groupAvatarKey] ? prev : { ...prev, [groupAvatarKey]: true },
+                                )
+                              }
+                            />
+                          ) : (
+                            <view className="forward-target-avatar forward-target-avatar--group">
+                              <text className="forward-target-avatar-text">{groupInitials}</text>
+                            </view>
+                          )}
                           <view className="forward-target-info">
                             <text className="forward-target-name" text-maxline="1">
                               {group.title}

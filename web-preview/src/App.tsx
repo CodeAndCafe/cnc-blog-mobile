@@ -78,6 +78,7 @@ type HostGlobalProps = {
   bubblesEnabled: boolean;
   systemBubbleEnabled: boolean;
   serviceRunning: boolean;
+  activeBubbleIds?: string;
   reduceTransparency: boolean;
   reduceMotion: boolean;
   moreContrast: boolean;
@@ -151,8 +152,9 @@ declare global {
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;
     __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
     __cncOpenConversation?: (conversationId: string) => void;
-    __cncCloseChatThread?: () => void;
+    __cncCloseChatThread?: (conversationId?: string) => void;
     __cncBubbleStatusChanged?: (statusJson: string) => void;
+    __cncActiveBubblesChanged?: (idsJson: string) => void;
     __cncCallPermissionsResult?: (statusJson: string) => void;
     __cncCallAction?: (payloadJson: string) => void;
     __cncAppResumed?: () => void;
@@ -476,6 +478,7 @@ export function App() {
   const mockBubbleStatusRef = useRef<NativeChatBubbleStatus>(bootConfig.initialBubbleStatus);
   const mockSystemEnabledRef = useRef<boolean>(initialProps.systemBubbleEnabled);
   const mockAndroidBubbleEnabledRef = useRef<boolean>(bootConfig.mockAndroidBubble !== 'none');
+  const mockActiveBubbleIdsRef = useRef<string[]>([]);
   const imeInsetsRef = useRef<{ imeBottom: number; imeVisible: boolean }>({
     imeBottom: 0,
     imeVisible: false,
@@ -486,7 +489,9 @@ export function App() {
   const lastAppResumedEmitRef = useRef<number>(0);
   const pendingOpenConversationRef = useRef<string | null>(null);
   const pendingCloseChatThreadRef = useRef<boolean>(false);
+  const pendingCloseChatThreadConvIdRef = useRef<string | null>(null);
   const pendingBubbleStatusRef = useRef<NativeChatBubbleStatus | null>(null);
+  const pendingActiveBubblesRef = useRef<string[] | null>(null);
   const pendingCallActionRef = useRef<CallDeepLinkPayload | null>(null);
   const lynxCanGoBackRef = useRef<boolean>(false);
   const [callSession, setCallSession] = useState<CallJoinSessionPayload | null>(null);
@@ -719,25 +724,56 @@ export function App() {
           window.__cncBubbleStatusChanged?.(JSON.stringify(next));
           return { enabled, status: next };
         }
+        case 'chat.getActiveBubbleIds': {
+          return { activeBubbleIds: [...mockActiveBubbleIdsRef.current] };
+        }
+        case 'chat.syncBubbleMetadata': {
+          const convId =
+            typeof data?.conversationId === 'string' ? data.conversationId.trim() : '';
+          return {
+            ok:
+              mockAndroidBubbleEnabledRef.current &&
+              Boolean(convId) &&
+              mockActiveBubbleIdsRef.current.includes(convId),
+          };
+        }
         case 'chat.showBubble': {
           if (!mockAndroidBubbleEnabledRef.current) {
             return { shown: false };
           }
           const cur = mockBubbleStatusRef.current;
+          const convId =
+            typeof data?.conversationId === 'string' ? data.conversationId.trim() : '';
           const shown =
+            Boolean(convId) &&
             cur.bubblesSupported &&
             cur.permissionGranted &&
             cur.notificationsEnabled &&
             cur.bubblesAllowed;
+          if (shown) {
+            const nextIds = [
+              ...mockActiveBubbleIdsRef.current.filter((id) => id !== convId),
+              convId,
+            ].slice(-3);
+            mockActiveBubbleIdsRef.current = nextIds;
+            window.__cncActiveBubblesChanged?.(JSON.stringify(nextIds));
+          }
           return { shown };
         }
-        case 'chat.dismissBubble':
-          return {
-            dismissed:
-              mockAndroidBubbleEnabledRef.current &&
-              typeof data?.conversationId === 'string' &&
-              data.conversationId.trim().length > 0,
-          };
+        case 'chat.dismissBubble': {
+          const convId =
+            typeof data?.conversationId === 'string' ? data.conversationId.trim() : '';
+          const dismissed = mockAndroidBubbleEnabledRef.current && convId.length > 0;
+          if (dismissed) {
+            const nextIds =
+              convId === '*'
+                ? []
+                : mockActiveBubbleIdsRef.current.filter((id) => id !== convId);
+            mockActiveBubbleIdsRef.current = nextIds;
+            window.__cncActiveBubblesChanged?.(JSON.stringify(nextIds));
+          }
+          return { dismissed };
+        }
         case 'chat.openInMainApp':
           return {
             opened:
@@ -933,18 +969,54 @@ export function App() {
       const cleanId = typeof conversationId === 'string' ? conversationId.trim() : '';
       if (!cleanId) return;
       pendingCloseChatThreadRef.current = false;
+      pendingCloseChatThreadConvIdRef.current = null;
       if (lynxReadyRef.current && lynxViewRef.current) {
         lynxViewRef.current.sendGlobalEvent('openConversation', [{ conversationId: cleanId }]);
       } else {
         pendingOpenConversationRef.current = cleanId;
       }
     };
-    window.__cncCloseChatThread = () => {
-      pendingOpenConversationRef.current = null;
+    window.__cncCloseChatThread = (conversationId?: string) => {
+      const cleanId = typeof conversationId === 'string' ? conversationId.trim() : '';
+      if (!cleanId || pendingOpenConversationRef.current === cleanId) {
+        pendingOpenConversationRef.current = null;
+      }
       if (lynxReadyRef.current && lynxViewRef.current) {
-        lynxViewRef.current.sendGlobalEvent('closeChatThread', []);
+        lynxViewRef.current.sendGlobalEvent(
+          'closeChatThread',
+          cleanId ? [{ conversationId: cleanId }] : [],
+        );
       } else {
         pendingCloseChatThreadRef.current = true;
+        pendingCloseChatThreadConvIdRef.current = cleanId || null;
+      }
+    };
+    window.__cncActiveBubblesChanged = (idsJson: string) => {
+      let activeBubbleIds: string[] = [];
+      try {
+        const parsed = JSON.parse(idsJson);
+        if (Array.isArray(parsed)) {
+          activeBubbleIds = parsed.filter(
+            (id): id is string => typeof id === 'string' && id.trim().length > 0,
+          );
+        }
+      } catch {
+        return;
+      }
+      mockActiveBubbleIdsRef.current = activeBubbleIds.slice(-3);
+      const serializedIds = JSON.stringify(mockActiveBubbleIdsRef.current);
+      if (lynxViewRef.current) {
+        lynxViewRef.current.globalProps = {
+          ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+          activeBubbleIds: serializedIds,
+        };
+      }
+      if (lynxReadyRef.current && lynxViewRef.current) {
+        lynxViewRef.current.sendGlobalEvent('activeBubblesChanged', [
+          { activeBubbleIds: serializedIds },
+        ]);
+      } else {
+        pendingActiveBubblesRef.current = mockActiveBubbleIdsRef.current;
       }
     };
     window.__cncBubbleStatusChanged = (statusJson: string) => {
@@ -1154,6 +1226,7 @@ export function App() {
       delete window.__cncOpenConversation;
       delete window.__cncCloseChatThread;
       delete window.__cncBubbleStatusChanged;
+      delete window.__cncActiveBubblesChanged;
       delete window.__cncSystemThemeChanged;
       delete window.__cncSafeAreaInsets;
       delete window.__cncImeInsets;
@@ -1196,17 +1269,30 @@ export function App() {
         const queuedConversationId = pendingOpenConversationRef.current;
         pendingOpenConversationRef.current = null;
         pendingCloseChatThreadRef.current = false;
+        pendingCloseChatThreadConvIdRef.current = null;
         lynxViewRef.current?.sendGlobalEvent('openConversation', [
           { conversationId: queuedConversationId },
         ]);
       } else if (pendingCloseChatThreadRef.current) {
+        const targetConvId = pendingCloseChatThreadConvIdRef.current;
         pendingCloseChatThreadRef.current = false;
-        lynxViewRef.current?.sendGlobalEvent('closeChatThread', []);
+        pendingCloseChatThreadConvIdRef.current = null;
+        lynxViewRef.current?.sendGlobalEvent(
+          'closeChatThread',
+          targetConvId ? [{ conversationId: targetConvId }] : [],
+        );
       }
       if (pendingBubbleStatusRef.current) {
         const queuedStatus = pendingBubbleStatusRef.current;
         pendingBubbleStatusRef.current = null;
         lynxViewRef.current?.sendGlobalEvent('bubbleStatusChanged', [queuedStatus]);
+      }
+      if (pendingActiveBubblesRef.current) {
+        const queuedIds = pendingActiveBubblesRef.current;
+        pendingActiveBubblesRef.current = null;
+        lynxViewRef.current?.sendGlobalEvent('activeBubblesChanged', [
+          { activeBubbleIds: JSON.stringify(queuedIds) },
+        ]);
       }
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);

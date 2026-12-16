@@ -2401,6 +2401,147 @@
   margin-top: 4px;
 }
 
+.chat-toolbar-bubble-btn {
+  width: auto;
+  min-width: 44px;
+  padding: 0 11px;
+  gap: 5px;
+}
+
+.chat-toolbar-bubble-btn--active {
+  box-shadow: var(--shadow-glass), var(--glass-specular-inset), inset 0 0 0 1.5px var(--focus-ring);
+}
+
+.chat-toolbar-bubble-count {
+  font-size: 12px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  color: var(--color-05);
+}
+
+.chat-toolbar-bubble-count--active {
+  color: var(--accent-ink);
+}
+
+.chat-group-avatar-actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.chat-group-avatar-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: none;
+  background-color: var(--surface-control-tonal);
+  box-shadow: var(--tonal-specular-inset);
+  box-sizing: border-box;
+  transition: opacity 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+
+  &:active {
+    opacity: 0.84;
+    box-shadow: var(--tonal-active-glow);
+    transform: scale(0.97);
+  }
+}
+
+.chat-group-avatar-btn--danger {
+  background-color: var(--danger-soft, var(--surface-control-tonal));
+}
+
+.chat-group-avatar-btn--disabled {
+  opacity: 0.5;
+}
+
+.chat-group-avatar-btn-text {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--color-01);
+  white-space: nowrap;
+}
+
+.chat-group-avatar-btn-text--danger {
+  color: var(--danger-ink);
+}
+
+.chat-member-roster-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.chat-member-action-icon--active {
+  background-color: var(--surface-pill);
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+}
+
+.chat-nickname-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 16px;
+  border: none;
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-card);
+  box-sizing: border-box;
+}
+
+.chat-nickname-editor-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chat-nickname-editor-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-05);
+}
+
+.chat-nickname-editor-count {
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+.chat-nickname-editor-actions {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.chat-nickname-action-btn {
+  min-height: 40px;
+}
+
+.chat-nickname-clear-btn {
+  background-color: var(--danger-soft, var(--surface-control-tonal));
+}
+
+.chat-nickname-clear-text {
+  color: var(--danger-ink);
+}
+
 /* Info Sheet Sections & Members */
 .chat-info-section {
   display: flex;

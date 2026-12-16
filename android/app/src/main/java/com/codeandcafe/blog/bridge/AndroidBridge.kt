@@ -5,6 +5,7 @@ import android.webkit.JavascriptInterface
 import com.codeandcafe.blog.CallPermissionsStatus
 import com.codeandcafe.blog.ChatBubbleManager
 import com.codeandcafe.blog.SecurePrefsVault
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -30,6 +31,7 @@ class AndroidBridge(
             serviceRunning = false,
         )
     },
+    private val readActiveBubbleIds: () -> List<String> = { emptyList() },
     private val onCanGoBackChanged: (Boolean) -> Unit,
     private val onThemeChanged: (String) -> Unit,
     private val onThemePreferenceChanged: (String) -> Unit,
@@ -42,6 +44,7 @@ class AndroidBridge(
     private val onOpenBubbleSettings: () -> Boolean = { false },
     private val onSetSystemBubbleEnabled: (Boolean) -> Boolean = { false },
     private val onShowChatBubble: (String) -> Boolean = { false },
+    private val onSyncBubbleMetadata: (String) -> Boolean = { false },
     private val onDismissChatBubble: (String) -> Boolean = { false },
     private val onOpenConversationInMainApp: (String) -> Boolean = { false },
     private val onCloseBubble: () -> Boolean = { false },
@@ -97,6 +100,7 @@ class AndroidBridge(
         json.put("bubblesEnabled", bubbleStatus.bubblesEnabled)
         json.put("systemBubbleEnabled", vault.isSystemBubbleEnabled())
         json.put("serviceRunning", bubbleStatus.serviceRunning)
+        json.put("activeBubbleIds", JSONArray(readActiveBubbleIds()))
         return json.toString()
     }
 
@@ -218,6 +222,20 @@ class AndroidBridge(
     @JavascriptInterface
     fun getBubbleStatus(): String {
         return readBubbleStatus().toJsonString()
+    }
+
+    @JavascriptInterface
+    fun getActiveBubbleIds(): String {
+        return JSONArray(readActiveBubbleIds()).toString()
+    }
+
+    @JavascriptInterface
+    fun syncBubbleMetadata(payloadJson: String?): Boolean {
+        val trimmed = payloadJson?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > MAX_BUBBLE_PAYLOAD_LENGTH) {
+            return false
+        }
+        return onSyncBubbleMetadata(trimmed)
     }
 
     @JavascriptInterface

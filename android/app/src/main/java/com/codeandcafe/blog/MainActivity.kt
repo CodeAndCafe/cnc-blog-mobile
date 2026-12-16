@@ -140,8 +140,9 @@ class MainActivity : AppCompatActivity() {
             bubbleManager.dismissAllBubbles()
             BubbleChatActivity.finishAllActive()
         } else if (!initialConversationId.isNullOrBlank()) {
-            bubbleManager.dismissAllBubbles()
-            BubbleChatActivity.finishAllActive()
+            val targetConvId = initialConversationId!!
+            bubbleManager.dismissBubble(targetConvId)
+            BubbleChatActivity.finishForConversation(targetConvId)
         }
 
         webViewHost = MobileWebViewHost(
@@ -372,8 +373,8 @@ class MainActivity : AppCompatActivity() {
         }
         val conversationId = ChatBubbleManager.extractConversationId(intent)
         if (!conversationId.isNullOrBlank()) {
-            bubbleManager.dismissAllBubbles()
-            BubbleChatActivity.finishAllActive()
+            bubbleManager.dismissBubble(conversationId)
+            BubbleChatActivity.finishForConversation(conversationId)
             if (webViewHost.webView == null) {
                 initialConversationId = conversationId
             }
@@ -399,6 +400,7 @@ class MainActivity : AppCompatActivity() {
         }
         webViewHost.onResume()
         webViewHost.dispatchBubbleStatusChanged(bubbleManager.getBubbleStatus().toJsonString())
+        webViewHost.dispatchActiveBubblesChanged(bubbleManager.getActiveBubbleIdsReconciledJson())
         webViewHost.dispatchAppResumed()
     }
 
@@ -903,6 +905,17 @@ class MainActivity : AppCompatActivity() {
             val host = synchronized(instanceLock) { activeInstance?.get() } ?: return
             if (host.isFinishing || host.isDestroyed) return
             host.webViewHost.dispatchCloseChatThread(conversationId)
+            host.webViewHost.dispatchActiveBubblesChanged(
+                host.bubbleManager.getActiveBubbleIdsReconciledJson(),
+            )
+        }
+
+        fun notifyActiveBubblesChanged() {
+            val host = synchronized(instanceLock) { activeInstance?.get() } ?: return
+            if (host.isFinishing || host.isDestroyed) return
+            host.webViewHost.dispatchActiveBubblesChanged(
+                host.bubbleManager.getActiveBubbleIdsReconciledJson(),
+            )
         }
 
         internal fun shouldPauseWebView(

@@ -601,6 +601,11 @@ interface SupportedChatBubbleCardProps {
   isReady: boolean;
   isActive: boolean;
   bubblePreferenceDetail: string;
+  isSelectedMode: boolean;
+  activeBubbleCount: number;
+  maxActiveBubbles: number;
+  selectedConversationCount: number;
+  openBubbleManager: () => void;
   requestNativeNotificationPermission: () => Promise<boolean>;
   openNativeBubbleSettings: () => Promise<boolean>;
 }
@@ -613,6 +618,11 @@ function SupportedChatBubbleCard({
   isReady,
   isActive,
   bubblePreferenceDetail,
+  isSelectedMode,
+  activeBubbleCount,
+  maxActiveBubbles,
+  selectedConversationCount,
+  openBubbleManager,
   requestNativeNotificationPermission,
   openNativeBubbleSettings,
 }: SupportedChatBubbleCardProps) {
@@ -687,6 +697,35 @@ function SupportedChatBubbleCard({
               }
             />
           </view>
+        </view>
+
+        <view className="account-row-divider account-row-divider--inset" />
+
+        <view
+          className="account-list-row profile-bubble-manager-row"
+          accessibility-element={true}
+          accessibility-label={t('chatBubble.settingsManageChatsTitle')}
+          accessibility-traits="button"
+          bindtap={openBubbleManager}
+        >
+          <view className="account-row-content">
+            <text className="account-row-title account-row-title--single" text-maxline="1">
+              {t('chatBubble.settingsManageChatsTitle')}
+            </text>
+            <text className="account-row-subtitle account-row-subtitle--single" text-maxline="1">
+              {isSelectedMode
+                ? t('chatBubble.settingsManageChatsSelectedSub', {
+                    active: activeBubbleCount,
+                    max: maxActiveBubbles,
+                    selected: selectedConversationCount,
+                  })
+                : t('chatBubble.settingsManageChatsSub', {
+                    active: activeBubbleCount,
+                    max: maxActiveBubbles,
+                  })}
+            </text>
+          </view>
+          <NavIcon name="chevron-right" size={16} color={mutedIconColor} />
         </view>
 
         <view className="account-row-divider account-row-divider--inset" />
@@ -828,6 +867,20 @@ function SupportedChatBubbleCard({
                   {t('chatBubble.openBubbleSettingsBtn')}
                 </text>
               </view>
+
+              {isSelectedMode && (
+                <view
+                  className="btn-outline profile-bubble-action-btn"
+                  accessibility-element={true}
+                  accessibility-label={t('chatBubble.settingsPickSelectedBtn')}
+                  accessibility-traits="button"
+                  bindtap={openBubbleManager}
+                >
+                  <text className="btn-outline-text" text-maxline="1">
+                    {t('chatBubble.settingsPickSelectedBtn')}
+                  </text>
+                </view>
+              )}
             </view>
           </view>
         )}
@@ -847,6 +900,9 @@ function ChatBubbleSettingsCard() {
   const {
     preferences,
     setSystemBubbleEnabled,
+    activeBubbleIds,
+    maxActiveBubbles,
+    openBubbleManager,
     nativeBubbleStatus,
     requestNativeNotificationPermission,
     openNativeBubbleSettings,
@@ -906,6 +962,11 @@ function ChatBubbleSettingsCard() {
       isReady={isReady}
       isActive={isActive}
       bubblePreferenceDetail={bubblePreferenceDetail}
+      isSelectedMode={nativeBubbleStatus.bubblePreference === 'selected'}
+      activeBubbleCount={activeBubbleIds.length}
+      maxActiveBubbles={maxActiveBubbles}
+      selectedConversationCount={preferences.selectedConversationIds.length}
+      openBubbleManager={openBubbleManager}
       requestNativeNotificationPermission={requestNativeNotificationPermission}
       openNativeBubbleSettings={openNativeBubbleSettings}
     />

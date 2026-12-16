@@ -8,7 +8,7 @@ import { NavIcon } from './NavIcons';
 import './IncomingCallSheet.scss';
 
 export function IncomingCallSheet() {
-  const { t, isBubbleMode, registerBackHandler } = useApp();
+  const { t, isBubbleMode, registerBackHandler, chatConversations } = useApp();
   const callCtx = useOptionalCall();
   const incomingCall = callCtx?.incomingCall ?? null;
   const callBusy = Boolean(callCtx?.callBusy);
@@ -59,19 +59,27 @@ export function IncomingCallSheet() {
 
   const isVideo = incomingCall.callType === 'video';
   const isGroup = incomingCall.conversationKind === 'group';
+  const matchedConv = chatConversations.find((c) => c.id === incomingCall.conversationId) ?? null;
+  const matchedCallerMember = isGroup
+    ? matchedConv?.members.find((m) => m.id === incomingCall.initiator.id)
+    : null;
   const callerName =
+    (matchedCallerMember?.nickname && matchedCallerMember.nickname.trim()) ||
     incomingCall.initiator.fullName.trim() ||
     incomingCall.initiator.username.trim() ||
     t('chat.directChatDefault');
   const displayTitle = isGroup
-    ? incomingCall.conversationTitle.trim() || t('chat.groupChatDefault')
+    ? incomingCall.conversationTitle.trim() ||
+      matchedConv?.title?.trim() ||
+      t('chat.groupChatDefault')
     : callerName;
   const displaySubtitle = isGroup
     ? t(isVideo ? 'call.incomingGroupVideo' : 'call.incomingGroupAudio', { caller: callerName })
     : t(isVideo ? 'call.incomingVideo' : 'call.incomingAudio');
-  const resolvedAvatar = resolveMediaUrl(incomingCall.initiator.avatarUrl);
+  const groupCustomAvatar = isGroup ? resolveMediaUrl(matchedConv?.avatarUrl) : '';
+  const resolvedAvatar = groupCustomAvatar || resolveMediaUrl(incomingCall.initiator.avatarUrl);
   const initials = getAuthorInitials(
-    incomingCall.initiator.fullName || displayTitle,
+    isGroup ? displayTitle : incomingCall.initiator.fullName || displayTitle,
     incomingCall.initiator.username || 'CN',
   );
 
