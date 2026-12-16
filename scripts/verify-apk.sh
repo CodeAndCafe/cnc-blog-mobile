@@ -58,10 +58,12 @@ else
   fail "Expected package name='com.codeandcafe.blog' in aapt2 badging"
 fi
 
-if grep -q "versionCode='1'" <<<"$BADGING" && grep -q "versionName='1.0.0'" <<<"$BADGING"; then
-  pass "Version is 1.0.0 (versionCode=1)"
+EXPECTED_VERSION_CODE="${EXPECTED_VERSION_CODE:-2}"
+EXPECTED_VERSION_NAME="${EXPECTED_VERSION_NAME:-1.1.0}"
+if grep -q "versionCode='${EXPECTED_VERSION_CODE}'" <<<"$BADGING" && grep -q "versionName='${EXPECTED_VERSION_NAME}'" <<<"$BADGING"; then
+  pass "Version is ${EXPECTED_VERSION_NAME} (versionCode=${EXPECTED_VERSION_CODE})"
 else
-  fail "Expected versionCode='1' and versionName='1.0.0'"
+  fail "Expected versionCode='${EXPECTED_VERSION_CODE}' and versionName='${EXPECTED_VERSION_NAME}'"
 fi
 
 if grep -qE "(minSdkVersion|sdkVersion):'26'" <<<"$BADGING" && grep -q "targetSdkVersion:'35'" <<<"$BADGING"; then

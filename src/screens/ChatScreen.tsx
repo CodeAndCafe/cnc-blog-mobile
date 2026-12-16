@@ -34,10 +34,12 @@ import {
   type EmojiCategoryId,
 } from '../lib/emojiCatalog';
 import {
+  OPTIMISTIC_STICKER_ID_PREFIX,
   STICKER_COOLDOWN_MS,
   getCachedStickerPacks,
   getRecentStickerKeys,
   getStickerLocalizedLabel,
+  isOptimisticStickerMessageId,
   loadChatStickerPacks,
   localizeStickerPreview,
   recordRecentSticker,
@@ -485,6 +487,8 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     refreshChatConversations,
     upsertChatConversation,
     appendChatMessage,
+    replaceOptimisticChatMessage,
+    removeChatMessage,
     updateChatMessageReactions,
     setConversationMessages,
     markChatRead,
@@ -541,7 +545,6 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     getRecentStickerKeys(),
   );
   const [stickerCooldownRemainingMs, setStickerCooldownRemainingMs] = useState<number>(0);
-  const [stickerSending, setStickerSending] = useState<boolean>(false);
   const [stickerFeedback, setStickerFeedback] = useState<string | null>(null);
   const [quickReactMessageId, setQuickReactMessageId] = useState<string | null>(null);
   const [reactionPickerMessageId, setReactionPickerMessageId] = useState<string | null>(null);
@@ -550,7 +553,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const sendingRef = useRef<Set<string>>(new Set());
   const uploadingRef = useRef<Set<string>>(new Set());
   const reactionInFlightRef = useRef<Set<string>>(new Set());
-  const stickerSendingRef = useRef<boolean>(false);
+  const optimisticStickerSeqRef = useRef<number>(0);
   const stickerCooldownUntilRef = useRef<number>(0);
   const stickerCooldownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stickerFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -963,7 +966,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   }, []);
 
   const startStickerCooldown = useCallback((durationMs: number) => {
-    const safeMs = Math.max(250, Math.round(durationMs));
+    const safeMs = Math.max(200, Math.round(durationMs));
     const until = Date.now() + safeMs;
     stickerCooldownUntilRef.current = Math.max(stickerCooldownUntilRef.current, until);
     setStickerCooldownRemainingMs(Math.max(0, stickerCooldownUntilRef.current - Date.now()));
@@ -977,7 +980,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         clearInterval(stickerCooldownIntervalRef.current);
         stickerCooldownIntervalRef.current = null;
       }
-    }, 150);
+    }, 100);
   }, []);
 
   const showBubbleFeedback = useCallback((message: string) => {
@@ -2420,7 +2423,13 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     async (messageId: string, emoji: string) => {
       const targetConversationId = selectedConversationIdRef.current;
       const cleanEmoji = emoji.trim();
-      if (!auth.token || !targetConversationId || !messageId || !cleanEmoji) {
+      if (
+        !auth.token ||
+        !targetConversationId ||
+        !messageId ||
+        !cleanEmoji ||
+        isOptimisticStickerMessageId(messageId)
+      ) {
         return;
       }
       const pendingKey = `${messageId}:${cleanEmoji}`;
@@ -2493,7 +2502,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const handleSendSticker = useCallback(
     async (sticker: IChatSticker) => {
       const targetConversationId = selectedConversationIdRef.current;
-      if (!auth.token || !targetConversationId || stickerSendingRef.current) {
+      if (!auth.token || !targetConversationId || !sticker.packId || !sticker.id) {
         return;
       }
       const remaining = stickerCooldownUntilRef.current - Date.now();
@@ -2503,11 +2512,36 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         return;
       }
 
-      stickerSendingRef.current = true;
-      setStickerSending(true);
+      // Auto-close the sticker/emoji sheet synchronously before firing the network request
+      setEmojiPickerOpen(false);
+      setReactionPickerMessageId(null);
       setSendError(null);
       setStickerFeedback(null);
       startStickerCooldown(STICKER_COOLDOWN_MS);
+
+      // Instant optimistic sticker insert (0ms perceived latency)
+      const optimisticSeq = ++optimisticStickerSeqRef.current;
+      const optimisticId = `${OPTIMISTIC_STICKER_ID_PREFIX}${Date.now()}-${optimisticSeq}`;
+      const optimisticMessage: IChatMessage = {
+        id: optimisticId,
+        conversationId: targetConversationId,
+        sender: {
+          id: auth.userId || auth.user?.id || '',
+          username: auth.user?.username || '',
+          fullName: auth.user?.fullName || auth.user?.username || '',
+          avatarUrl: auth.user?.avatarImageUrl || '',
+        },
+        content: '',
+        sharedPost: null,
+        sticker,
+        attachments: [],
+        reactions: [],
+        createdAt: new Date().toISOString(),
+      };
+
+      appendChatMessage(targetConversationId, optimisticMessage);
+      setRecentStickerKeys(recordRecentSticker(sticker.packId, sticker.id));
+      scrollMessagesToBottom({ force: true, smooth: false });
 
       try {
         const res = await sendChatMessage(
@@ -2518,15 +2552,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         if (!res.message.id) {
           throw new Error(t('chat.stickerSendError'));
         }
-        appendChatMessage(targetConversationId, res.message);
+        replaceOptimisticChatMessage(targetConversationId, optimisticId, res.message);
         if (res.conversation.id) {
           upsertChatConversation(res.conversation);
         }
-        setRecentStickerKeys(recordRecentSticker(sticker.packId, sticker.id));
-        if (selectedConversationIdRef.current === targetConversationId) {
-          scrollMessagesToBottom({ force: true, smooth: false });
-        }
       } catch (err: unknown) {
+        removeChatMessage(targetConversationId, optimisticId);
         if (selectedConversationIdRef.current === targetConversationId) {
           if (
             err instanceof ApiError &&
@@ -2534,21 +2565,25 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           ) {
             const retryMs = err.retryAfterMs ?? STICKER_COOLDOWN_MS;
             startStickerCooldown(retryMs);
-            showStickerFeedback(t('chat.stickerRateLimited'));
+            const rateLimitedMessage = t('chat.stickerRateLimited');
+            setSendError(rateLimitedMessage);
+            showStickerFeedback(rateLimitedMessage);
           } else {
-            showStickerFeedback(
-              err instanceof Error && err.message ? err.message : t('chat.stickerSendError'),
-            );
+            const errorMessage =
+              err instanceof Error && err.message ? err.message : t('chat.stickerSendError');
+            setSendError(errorMessage);
+            showStickerFeedback(errorMessage);
           }
         }
-      } finally {
-        stickerSendingRef.current = false;
-        setStickerSending(false);
       }
     },
     [
       auth.token,
+      auth.userId,
+      auth.user,
       appendChatMessage,
+      replaceOptimisticChatMessage,
+      removeChatMessage,
       upsertChatConversation,
       scrollMessagesToBottom,
       showStickerFeedback,
@@ -2953,12 +2988,13 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 const reactions = msg.reactions ?? [];
                 const sticker = msg.sticker ?? null;
                 const stickerImgKey = `msg-sticker-${msg.id}`;
-                const isQuickReactOpen = quickReactMessageId === msg.id;
+                const isOptimisticSticker = isOptimisticStickerMessageId(msg.id);
+                const isQuickReactOpen = !isOptimisticSticker && quickReactMessageId === msg.id;
                 const reactedEmojiSet = new Set(
                   reactions.filter((r) => r.reactedByMe).map((r) => r.emoji),
                 );
 
-                const reactTriggerButton = (
+                const reactTriggerButton = isOptimisticSticker ? null : (
                   <view
                     className="chat-react-trigger-btn"
                     accessibility-element={true}
@@ -3037,7 +3073,9 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                             : 'chat-msg-col chat-msg-col--peer'
                         }
                         bindlongpress={() => {
-                          setQuickReactMessageId(msg.id);
+                          if (!isOptimisticSticker) {
+                            setQuickReactMessageId(msg.id);
+                          }
                         }}
                       >
                         {isQuickReactOpen && (
@@ -3104,11 +3142,17 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                           {sticker &&
                             (!failedImages[stickerImgKey] ? (
                               <view
-                                className="chat-sticker-wrap"
+                                className={
+                                  isOptimisticSticker
+                                    ? 'chat-sticker-wrap chat-sticker-wrap--sending'
+                                    : 'chat-sticker-wrap'
+                                }
                                 accessibility-element={true}
                                 accessibility-label={getStickerLocalizedLabel(sticker, locale)}
                                 bindlongpress={() => {
-                                  setQuickReactMessageId(msg.id);
+                                  if (!isOptimisticSticker) {
+                                    setQuickReactMessageId(msg.id);
+                                  }
                                 }}
                               >
                                 <image
@@ -3122,7 +3166,9 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                               <view
                                 className={bubbleClassName}
                                 bindlongpress={() => {
-                                  setQuickReactMessageId(msg.id);
+                                  if (!isOptimisticSticker) {
+                                    setQuickReactMessageId(msg.id);
+                                  }
                                 }}
                               >
                                 <text
@@ -3418,7 +3464,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
             </view>
           )}
           {!!sendError && (
-            <view className="status-banner status-banner--error chat-composer-error">
+            <view
+              className="status-banner status-banner--error chat-composer-error"
+              bindtap={() => setSendError(null)}
+            >
               <text className="status-banner-text status-banner-text--error">{sendError}</text>
             </view>
           )}
@@ -4193,7 +4242,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           const activePack =
             stickerPacks.find((pack) => pack.id === activeStickerPackId) ?? stickerPacks[0] ?? null;
           const recentStickers = resolveRecentStickers(stickerPacks, recentStickerKeys);
-          const isStickerCoolingDown = stickerCooldownRemainingMs > 0 || stickerSending;
+          const isStickerCoolingDown = stickerCooldownRemainingMs > 0;
           const cooldownSecondsText = (
             Math.max(1, Math.ceil(stickerCooldownRemainingMs / 100)) / 10
           ).toFixed(1);

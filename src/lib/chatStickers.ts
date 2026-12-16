@@ -4,7 +4,13 @@ import type { IChatSticker, IChatStickerPack, LanguageCode } from '../types/mode
 export const CAPYBARA_STICKER_BASE_URL =
   'https://s3.codeandcafe.com/cnc-blog/stickers/capybara';
 
-export const STICKER_COOLDOWN_MS = 1500;
+export const STICKER_COOLDOWN_MS = 400;
+
+export const OPTIMISTIC_STICKER_ID_PREFIX = 'opt-sticker-';
+
+export function isOptimisticStickerMessageId(id: string | null | undefined): boolean {
+  return typeof id === 'string' && id.startsWith(OPTIMISTIC_STICKER_ID_PREFIX);
+}
 
 export const FALLBACK_CAPYBARA_STICKERS: readonly IChatSticker[] = [
   {

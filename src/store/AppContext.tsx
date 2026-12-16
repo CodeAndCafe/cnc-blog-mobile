@@ -35,6 +35,7 @@ import {
   type ChatStreamSubscription,
 } from '../api/client';
 import { getNextLocale, translate } from '../i18n';
+import { isOptimisticStickerMessageId } from '../lib/chatStickers';
 import {
   DEFAULT_THEME_PRESET,
   getPresetPaletteColors,
@@ -140,6 +141,12 @@ export interface AppContextValue {
   refreshChatConversations: () => Promise<void>;
   upsertChatConversation: (conversation: IChatConversation) => void;
   appendChatMessage: (conversationId: string, message: IChatMessage) => void;
+  replaceOptimisticChatMessage: (
+    conversationId: string,
+    optimisticId: string,
+    message: IChatMessage,
+  ) => void;
+  removeChatMessage: (conversationId: string, messageId: string) => void;
   updateChatMessageReactions: (
     conversationId: string,
     messageId: string,
@@ -539,6 +546,145 @@ function mergeMessageList(prev: IChatMessage[], incoming: IChatMessage): IChatMe
     return prev;
   }
   return mergeMessagesChronologically(prev, [incoming]);
+}
+
+function preserveExistingReactions(
+  existing: IChatMessage | undefined,
+  incoming: IChatMessage,
+): IChatMessage {
+  if (
+    existing &&
+    (existing.reactions?.length ?? 0) > 0 &&
+    !(incoming.reactions && incoming.reactions.length > 0)
+  ) {
+    return { ...incoming, reactions: existing.reactions };
+  }
+  return incoming;
+}
+
+function replaceOptimisticMessageInList(
+  prev: IChatMessage[],
+  optimisticId: string,
+  realMessage: IChatMessage,
+): IChatMessage[] {
+  if (!realMessage.id) {
+    return prev;
+  }
+  const existingRealIdx = prev.findIndex((msg) => msg.id === realMessage.id);
+  const optIdx = optimisticId ? prev.findIndex((msg) => msg.id === optimisticId) : -1;
+
+  if (existingRealIdx !== -1) {
+    const mergedReal = preserveExistingReactions(prev[existingRealIdx], realMessage);
+    return prev
+      .map((msg, idx) => (idx === existingRealIdx ? mergedReal : msg))
+      .filter((msg) => !optimisticId || msg.id !== optimisticId);
+  }
+
+  if (optIdx !== -1) {
+    return prev.map((msg, idx) => (idx === optIdx ? realMessage : msg));
+  }
+
+  return mergeMessageList(prev, realMessage);
+}
+
+function reconcileIncomingMessage(
+  prev: IChatMessage[],
+  incoming: IChatMessage,
+  currentUserId: string | null,
+): IChatMessage[] {
+  if (!incoming.id) {
+    return prev;
+  }
+
+  // If this real server ID is already in the list (e.g. HTTP POST resolved before SSE),
+  // update it in place without touching any other pending optimistic sticker placeholders.
+  const existingIdx = prev.findIndex((msg) => msg.id === incoming.id);
+  if (existingIdx !== -1) {
+    const merged = preserveExistingReactions(prev[existingIdx], incoming);
+    return prev.map((msg, idx) => (idx === existingIdx ? merged : msg));
+  }
+
+  // If SSE message_created arrives BEFORE the HTTP POST resolves for an optimistic sticker
+  // sent by the current user, replace the oldest matching opt-sticker-* entry in place.
+  if (
+    !isOptimisticStickerMessageId(incoming.id) &&
+    incoming.sticker &&
+    currentUserId &&
+    incoming.sender.id === currentUserId
+  ) {
+    const incomingPackId = incoming.sticker.packId;
+    const incomingStickerId = incoming.sticker.id;
+    const optIdx = prev.findIndex(
+      (msg) =>
+        isOptimisticStickerMessageId(msg.id) &&
+        msg.sender.id === currentUserId &&
+        msg.sticker?.packId === incomingPackId &&
+        msg.sticker?.id === incomingStickerId,
+    );
+    if (optIdx !== -1) {
+      return prev.map((msg, idx) => (idx === optIdx ? incoming : msg));
+    }
+  }
+
+  return mergeMessageList(prev, incoming);
+}
+
+function mergeMessagesWithOptimisticReconciliation(
+  existing: IChatMessage[],
+  incoming: IChatMessage[],
+  currentUserId: string | null,
+): IChatMessage[] {
+  if (!currentUserId || !existing.some((msg) => isOptimisticStickerMessageId(msg.id))) {
+    return mergeMessagesChronologically(existing, incoming);
+  }
+
+  const existingIds = new Set(existing.map((msg) => msg.id));
+  const consumedOptimisticIds = new Set<string>();
+  const latestExistingRealTs = existing.reduce((maxTs, msg) => {
+    if (isOptimisticStickerMessageId(msg.id)) {
+      return maxTs;
+    }
+    const ts = Date.parse(msg.createdAt || '') || 0;
+    return ts > maxTs ? ts : maxTs;
+  }, 0);
+
+  for (const msg of incoming) {
+    if (
+      !msg.id ||
+      existingIds.has(msg.id) ||
+      isOptimisticStickerMessageId(msg.id) ||
+      !msg.sticker ||
+      msg.sender.id !== currentUserId
+    ) {
+      continue;
+    }
+    const msgTs = Date.parse(msg.createdAt || '') || 0;
+    const match = existing.find((candidate) => {
+      if (
+        !isOptimisticStickerMessageId(candidate.id) ||
+        consumedOptimisticIds.has(candidate.id) ||
+        candidate.sender.id !== currentUserId ||
+        candidate.sticker?.packId !== msg.sticker?.packId ||
+        candidate.sticker?.id !== msg.sticker?.id
+      ) {
+        return false;
+      }
+      if (latestExistingRealTs > 0 && msgTs >= latestExistingRealTs) {
+        return true;
+      }
+      const optTs = Date.parse(candidate.createdAt || '') || 0;
+      return optTs > 0 && msgTs > 0 && Math.abs(msgTs - optTs) <= 120_000;
+    });
+    if (match) {
+      consumedOptimisticIds.add(match.id);
+    }
+  }
+
+  const remainingExisting =
+    consumedOptimisticIds.size > 0
+      ? existing.filter((msg) => !consumedOptimisticIds.has(msg.id))
+      : existing;
+  return mergeMessagesChronologically(remainingExisting, incoming);
 }
 
 function routeToTab(route: ScreenRoute): TabKey {
@@ -2072,8 +2218,49 @@ export function AppProvider({
     }
     setChatMessagesByConversation((prev) => ({
       ...prev,
-      [conversationId]: mergeMessageList(prev[conversationId] ?? [], message),
+      [conversationId]: reconcileIncomingMessage(
+        prev[conversationId] ?? [],
+        message,
+        userIdRef.current,
+      ),
     }));
+  }, []);
+
+  const replaceOptimisticChatMessage = useCallback(
+    (conversationId: string, optimisticId: string, message: IChatMessage) => {
+      if (!conversationId || !message.id) {
+        return;
+      }
+      setChatMessagesByConversation((prev) => ({
+        ...prev,
+        [conversationId]: replaceOptimisticMessageInList(
+          prev[conversationId] ?? [],
+          optimisticId,
+          message,
+        ),
+      }));
+    },
+    [],
+  );
+
+  const removeChatMessage = useCallback((conversationId: string, messageId: string) => {
+    if (!conversationId || !messageId) {
+      return;
+    }
+    setChatMessagesByConversation((prev) => {
+      const existing = prev[conversationId];
+      if (!existing || existing.length === 0) {
+        return prev;
+      }
+      const next = existing.filter((msg) => msg.id !== messageId);
+      if (next.length === existing.length) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [conversationId]: next,
+      };
+    });
   }, []);
 
   const updateChatMessageReactions = useCallback(
@@ -2133,7 +2320,11 @@ export function AppProvider({
       }
       setChatMessagesByConversation((prev) => ({
         ...prev,
-        [conversationId]: mergeMessagesChronologically(prev[conversationId] ?? [], messages),
+        [conversationId]: mergeMessagesWithOptimisticReconciliation(
+          prev[conversationId] ?? [],
+          messages,
+          userIdRef.current,
+        ),
       }));
     },
     [],
@@ -2460,7 +2651,11 @@ export function AppProvider({
           }
           setChatMessagesByConversation((prev) => ({
             ...prev,
-            [convId]: mergeMessagesChronologically(prev[convId] ?? [], msgRes.messages),
+            [convId]: mergeMessagesWithOptimisticReconciliation(
+              prev[convId] ?? [],
+              msgRes.messages,
+              userIdRef.current,
+            ),
           }));
         })
         .catch(() => {
@@ -2537,9 +2732,10 @@ export function AppProvider({
         if (incomingMsg) {
           setChatMessagesByConversation((prev) => ({
             ...prev,
-            [incomingMsg.conversationId]: mergeMessageList(
+            [incomingMsg.conversationId]: reconcileIncomingMessage(
               prev[incomingMsg.conversationId] ?? [],
               incomingMsg,
+              userIdRef.current,
             ),
           }));
         }
@@ -2792,6 +2988,8 @@ export function AppProvider({
       refreshChatConversations,
       upsertChatConversation,
       appendChatMessage,
+      replaceOptimisticChatMessage,
+      removeChatMessage,
       updateChatMessageReactions,
       setConversationMessages,
       forwardModalPost,
@@ -2871,6 +3069,8 @@ export function AppProvider({
       refreshChatConversations,
       upsertChatConversation,
       appendChatMessage,
+      replaceOptimisticChatMessage,
+      removeChatMessage,
       updateChatMessageReactions,
       setConversationMessages,
       forwardModalPost,

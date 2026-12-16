@@ -840,13 +840,20 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     });
   });
 
-  it('renders clean 4-piece header, overlapping reactions, Capybara Sticker tab, borderless stickers, 1.5s anti-spam cooldown, and 429 handling', async () => {
-    const { resetChatStickerStateForTest } = await import('../lib/chatStickers');
+  it('renders clean 4-piece header, overlapping reactions, Capybara Sticker tab, borderless stickers, instant auto-close + optimistic UI, 400ms cooldown, and 429 rollback handling', async () => {
+    const {
+      FALLBACK_CAPYBARA_PACK,
+      STICKER_COOLDOWN_MS,
+      localizeStickerPreview,
+      resetChatStickerStateForTest,
+    } = await import('../lib/chatStickers');
     resetChatStickerStateForTest();
+    expect(STICKER_COOLDOWN_MS).toBe(400);
 
     let stickerFetchCount = 0;
     const sentStickers: Array<{ stickerPackId?: string; stickerId?: string }> = [];
     let return429Next = false;
+    let deferredFirstPost: ((response: Response) => void) | null = null;
 
     const stickerCatalogPayload = {
       packs: [
@@ -920,38 +927,42 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
               JSON.stringify({
                 error: 'STICKER_RATE_LIMITED',
                 message: 'Bạn gửi sticker hơi nhanh, chờ một chút nhé',
-                retryAfterMs: 1500,
+                retryAfterMs: 1200,
               }),
               { status: 429 },
             ),
           );
         }
-        return Promise.resolve(
-          new Response(
-            JSON.stringify({
-              message: makeMessage({
-                id: `msg-stk-${sentStickers.length}`,
-                sender: {
-                  id: SELF_USER_ID,
-                  username: 'hieulm',
-                  fullName: 'Hiếu Lương Minh',
-                  avatarUrl: '',
-                },
-                content: '',
-                sticker: {
-                  packId: body.stickerPackId || 'capybara',
-                  id: body.stickerId || 'hi',
-                  url: `https://s3.codeandcafe.com/cnc-blog/stickers/capybara/${body.stickerId || 'hi'}.webp`,
-                  label: { vi: 'Xin chào', en: 'Hi!', ja: 'やあ！' },
-                  width: 512,
-                  height: 512,
-                },
-              }),
-              conversation: { ...MOCK_CONV, lastMessagePreview: 'Nhãn dán: Xin chào' },
+        const okResponse = new Response(
+          JSON.stringify({
+            message: makeMessage({
+              id: `msg-stk-${sentStickers.length}`,
+              sender: {
+                id: SELF_USER_ID,
+                username: 'hieulm',
+                fullName: 'Hiếu Lương Minh',
+                avatarUrl: '',
+              },
+              content: '',
+              sticker: {
+                packId: body.stickerPackId || 'capybara',
+                id: body.stickerId || 'hi',
+                url: `https://s3.codeandcafe.com/cnc-blog/stickers/capybara/${body.stickerId || 'hi'}.webp`,
+                label: { vi: 'Xin chào', en: 'Hi!', ja: 'やあ！' },
+                width: 512,
+                height: 512,
+              },
             }),
-            { status: 201 },
-          ),
+            conversation: { ...MOCK_CONV, lastMessagePreview: 'Nhãn dán: Xin chào' },
+          }),
+          { status: 201 },
         );
+        if (sentStickers.length === 1) {
+          return new Promise<Response>((resolve) => {
+            deferredFirstPost = () => resolve(okResponse);
+          });
+        }
+        return Promise.resolve(okResponse);
       }
       if (url.includes(`/api/chat/conversations/${CONV_ID}/messages`)) {
         return Promise.resolve(
@@ -1001,9 +1012,9 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     expect(chatScss).toContain('margin-top: -11px;');
     expect(chatScss).toContain('border: 2px solid var(--canvas-bg);');
     expect(chatScss).toContain('.theme-dark .chat-reaction-pill--active');
+    expect(chatScss).toContain('.chat-sticker-wrap--sending');
 
     // Verify fallback Capybara pack aligns 1:1 with backend labels before /api/chat/stickers loads
-    const { FALLBACK_CAPYBARA_PACK, localizeStickerPreview } = await import('../lib/chatStickers');
     expect(
       localizeStickerPreview('Nhãn dán: Cà phê code', 'en', [FALLBACK_CAPYBARA_PACK], (l) => `Sticker: ${l}`),
     ).toBe('Sticker: Coffee & Code');
@@ -1011,7 +1022,7 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       localizeStickerPreview('Nhãn dán: Quẩy lên', 'ja', [FALLBACK_CAPYBARA_PACK], (l) => `スタンプ: ${l}`),
     ).toBe('スタンプ: やったー！');
 
-    // 3. Open Emoji/Sticker sheet -> switch to Sticker tab -> fetches /api/chat/stickers once & sends Capybara sticker
+    // 3. Open Emoji/Sticker sheet -> switch to Sticker tab -> fetches /api/chat/stickers once
     fireEvent.tap(container.querySelector('.chat-composer-emoji-btn')!);
     await waitFor(() => {
       expect(container.querySelector('.chat-sticker-tab-btn')).not.toBeNull();
@@ -1024,24 +1035,48 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       expect(getByText('Hi!')).toBeTruthy();
     });
 
-    // Send first sticker -> succeeds & immediately activates 1.5s visual cooldown
+    // Tap first sticker -> sheet closes IMMEDIATELY and optimistic sticker appears BEFORE HTTP resolves
     fireEvent.tap(getByText('Hi!'));
     await waitFor(() => {
+      expect(container.querySelector('.chat-emoji-sheet-overlay')).toBeNull();
       expect(sentStickers).toEqual([{ stickerPackId: 'capybara', stickerId: 'hi' }]);
-      expect(container.querySelector('.chat-sticker-grid--cooldown')).not.toBeNull();
+      expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(2);
+      expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(1);
     });
 
-    // Immediate second tap during 1.5s cooldown is blocked client-side (zero duplicate POST)
+    // Re-opening sheet immediately during 400ms cooldown blocks double-tap client-side (zero duplicate POST)
+    fireEvent.tap(container.querySelector('.chat-composer-emoji-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.chat-sticker-grid--cooldown')).not.toBeNull();
+    });
     fireEvent.tap(getByText('Coffee & Code'));
     expect(sentStickers).toHaveLength(1);
+    expect(container.querySelector('.chat-emoji-sheet-overlay')).not.toBeNull();
 
-    // After cooldown expires, a server 429 STICKER_RATE_LIMITED response shows localized rate-limit notice
+    // Resolve first HTTP POST -> optimistic sticker reconciles cleanly in-place (0 sending, 2 total)
+    act(() => {
+      deferredFirstPost?.(new Response());
+    });
+    await waitFor(() => {
+      expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(2);
+      expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(0);
+    });
+
+    // After 400ms cooldown expires, a server 429 rolls back the optimistic sticker, shows error in chat thread, and starts retry cooldown
     return429Next = true;
-    await new Promise((resolve) => setTimeout(resolve, 1600));
+    await new Promise((resolve) => setTimeout(resolve, 460));
     fireEvent.tap(getByText('Coffee & Code'));
     await waitFor(() => {
+      expect(container.querySelector('.chat-emoji-sheet-overlay')).toBeNull();
       expect(sentStickers).toHaveLength(2);
       expect(getByText('You are sending stickers too fast. Please wait a moment.')).toBeTruthy();
+      expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(2);
+      expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(0);
+    });
+
+    // Re-opening sheet shows server-driven 429 cooldown state
+    fireEvent.tap(container.querySelector('.chat-composer-emoji-btn')!);
+    await waitFor(() => {
       expect(container.querySelector('.chat-sticker-grid--cooldown')).not.toBeNull();
     });
 
@@ -1065,6 +1100,246 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       expect(svg).not.toContain('currentColor');
       iconView.unmount();
     }
+
+    resetChatStickerStateForTest();
+  });
+
+  it('reconciles SSE message_created arriving before HTTP POST, allows concurrent sticker sends after 400ms, dedupes identical stickers, and rolls back on network failure', async () => {
+    const { resetChatStickerStateForTest } = await import('../lib/chatStickers');
+    resetChatStickerStateForTest();
+
+    const listenersByType: Record<string, Array<(e: Event) => void>> = {};
+    class MockEventSource {
+      constructor(_url: string) {}
+      addEventListener(type: string, fn: (e: Event) => void) {
+        listenersByType[type] ??= [];
+        listenersByType[type].push(fn);
+      }
+      removeEventListener(type: string, fn: (e: Event) => void) {
+        listenersByType[type] = (listenersByType[type] ?? []).filter((item) => item !== fn);
+      }
+      close() {}
+    }
+    (globalThis as unknown as { EventSource: unknown }).EventSource = MockEventSource;
+
+    const emitChatSse = (payload: Record<string, unknown>) => {
+      const serialized = JSON.stringify(payload);
+      act(() => {
+        for (const fn of listenersByType.chat ?? []) {
+          fn({ data: serialized } as unknown as Event);
+        }
+      });
+    };
+
+    const stickerCatalogPayload = {
+      packs: [
+        {
+          id: 'capybara',
+          name: 'Capybara Chill',
+          iconUrl: 'https://s3.codeandcafe.com/cnc-blog/stickers/capybara/hi.webp',
+          stickers: [
+            {
+              id: 'hi',
+              packId: 'capybara',
+              url: 'https://s3.codeandcafe.com/cnc-blog/stickers/capybara/hi.webp',
+              label: { vi: 'Xin chào', en: 'Hi!', ja: 'やあ！' },
+              keywords: ['hi'],
+              width: 512,
+              height: 512,
+            },
+            {
+              id: 'coffee',
+              packId: 'capybara',
+              url: 'https://s3.codeandcafe.com/cnc-blog/stickers/capybara/coffee.webp',
+              label: { vi: 'Cà phê code', en: 'Coffee & Code', ja: 'コーヒータイム' },
+              keywords: ['coffee'],
+              width: 512,
+              height: 512,
+            },
+          ],
+        },
+      ],
+    };
+
+    const pendingPosts: Array<{
+      body: { stickerPackId?: string; stickerId?: string };
+      resolve: (res: Response) => void;
+    }> = [];
+
+    globalThis.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/api/chat/stickers')) {
+        return Promise.resolve(new Response(JSON.stringify(stickerCatalogPayload), { status: 200 }));
+      }
+      if (url.includes('/api/chat/conversations?')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ totalUnread: 0, conversations: [MOCK_CONV] }), {
+            status: 200,
+          }),
+        );
+      }
+      if (url.includes(`/api/chat/conversations/${CONV_ID}/messages`) && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as {
+          stickerPackId?: string;
+          stickerId?: string;
+        };
+        return new Promise<Response>((resolve) => {
+          pendingPosts.push({ body, resolve });
+        });
+      }
+      if (url.includes(`/api/chat/conversations/${CONV_ID}/messages`)) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ conversation: MOCK_CONV, messages: [] }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ unreadCount: 0, notifications: [] }), { status: 200 }),
+      );
+    }) as unknown as typeof fetch;
+
+    const { container, getByText } = render(
+      <AppProvider initialLocale="en" initialRoute={{ name: 'chat', conversationId: CONV_ID }}>
+        <SignedInChatHarness initialConversationId={CONV_ID} />
+      </AppProvider>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('.chat-composer-emoji-btn')).not.toBeNull();
+    });
+
+    // Open sticker tab and send Sticker #1 ("Hi!")
+    fireEvent.tap(container.querySelector('.chat-composer-emoji-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.chat-sticker-tab-btn')).not.toBeNull();
+    });
+    fireEvent.tap(container.querySelector('.chat-sticker-tab-btn')!);
+    await waitFor(() => {
+      expect(getByText('Hi!')).toBeTruthy();
+    });
+
+    fireEvent.tap(getByText('Hi!'));
+    await waitFor(() => {
+      expect(container.querySelector('.chat-emoji-sheet-overlay')).toBeNull();
+      expect(pendingPosts).toHaveLength(1);
+      expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(1);
+      expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(1);
+    });
+
+    // Wait 450ms (past 400ms cooldown) while HTTP #1 is STILL unresolved -> send Sticker #2 ("Coffee & Code")
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    fireEvent.tap(container.querySelector('.chat-composer-emoji-btn')!);
+    await waitFor(() => {
+      expect(getByText('Coffee & Code')).toBeTruthy();
+    });
+    fireEvent.tap(getByText('Coffee & Code'));
+    await waitFor(() => {
+      expect(container.querySelector('.chat-emoji-sheet-overlay')).toBeNull();
+      expect(pendingPosts).toHaveLength(2);
+      expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(2);
+      expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(2);
+    });
+
+    // SSE message_created for Sticker #1 arrives BEFORE HTTP #1 resolves -> replaces opt-sticker #1 in place
+    const realSticker1 = makeMessage({
+      id: 'msg-real-hi-1',
+      sender: {
+        id: SELF_USER_ID,
+        username: 'hieulm',
+        fullName: 'Hiếu Lương Minh',
+        avatarUrl: '',
+      },
+      content: '',
+      sticker: {
+        packId: 'capybara',
+        id: 'hi',
+        url: 'https://s3.codeandcafe.com/cnc-blog/stickers/capybara/hi.webp',
+        label: { vi: 'Xin chào', en: 'Hi!', ja: 'やあ！' },
+        width: 512,
+        height: 512,
+      },
+      createdAt: '2026-12-16T04:10:00.000Z',
+    });
+
+    emitChatSse({
+      kind: 'message_created',
+      totalUnread: 0,
+      conversation: { ...MOCK_CONV, lastMessagePreview: 'Nhãn dán: Xin chào' },
+      message: realSticker1,
+    });
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(2);
+      expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(1);
+    });
+
+    // HTTP #1 now resolves with the same realSticker1 -> ZERO duplicates!
+    act(() => {
+      pendingPosts[0]!.resolve(
+        new Response(
+          JSON.stringify({
+            message: realSticker1,
+            conversation: { ...MOCK_CONV, lastMessagePreview: 'Nhãn dán: Xin chào' },
+          }),
+          { status: 201 },
+        ),
+      );
+    });
+    await waitFor(() => {
+      expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(2);
+      expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(1);
+    });
+
+    // HTTP #2 fails with 500 -> Coffee & Code optimistic sticker rolls back cleanly & shows chat thread error
+    act(() => {
+      pendingPosts[1]!.resolve(
+        new Response(JSON.stringify({ message: 'Sticker upload failed' }), { status: 500 }),
+      );
+    });
+    await waitFor(() => {
+      expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(1);
+      expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(0);
+      expect(getByText('Sticker upload failed')).toBeTruthy();
+    });
+
+    // Edge case: send a second identical "Hi!" while a delayed duplicate SSE for msg-real-hi-1 arrives
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    fireEvent.tap(container.querySelector('.chat-composer-emoji-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.chat-sticker-cell[accessibility-label="Hi!"]')).not.toBeNull();
+    });
+    fireEvent.tap(container.querySelector('.chat-sticker-cell[accessibility-label="Hi!"]')!);
+    await waitFor(() => {
+      expect(pendingPosts).toHaveLength(3);
+      expect(pendingPosts[2]!.body).toEqual({ stickerPackId: 'capybara', stickerId: 'hi' });
+      expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(2);
+      expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(1);
+    });
+
+    // Re-emitting SSE for already-present msg-real-hi-1 must NOT consume the new optimistic placeholder!
+    emitChatSse({
+      kind: 'message_created',
+      totalUnread: 0,
+      conversation: { ...MOCK_CONV, lastMessagePreview: 'Nhãn dán: Xin chào' },
+      message: realSticker1,
+    });
+    expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(2);
+    expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(1);
+
+    // Resolving HTTP #3 with msg-real-hi-2 reconciles cleanly to 2 confirmed stickers
+    act(() => {
+      pendingPosts[2]!.resolve(
+        new Response(
+          JSON.stringify({
+            message: { ...realSticker1, id: 'msg-real-hi-2', createdAt: '2026-12-16T04:10:02.000Z' },
+            conversation: { ...MOCK_CONV, lastMessagePreview: 'Nhãn dán: Xin chào' },
+          }),
+          { status: 201 },
+        ),
+      );
+    });
+    await waitFor(() => {
+      expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(2);
+      expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(0);
+    });
 
     resetChatStickerStateForTest();
   });
