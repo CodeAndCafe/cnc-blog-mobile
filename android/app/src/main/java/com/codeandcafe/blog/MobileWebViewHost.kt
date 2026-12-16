@@ -115,6 +115,9 @@ class MobileWebViewHost(
     @Volatile
     private var pendingCallPermissionsResultJson: String? = null
 
+    @Volatile
+    private var pendingForegroundState: Boolean? = null
+
     private val pendingFileUploadResultsLock = Any()
     private val pendingFileUploadResultsJson = mutableListOf<String>()
 
@@ -482,6 +485,9 @@ class MobileWebViewHost(
                     pendingCallActionJson = null
                     evaluateCallAction(actionJson)
                 }
+                val queuedForeground = pendingForegroundState
+                pendingForegroundState = null
+                evaluateAppForegroundChanged(queuedForeground ?: getIsForeground())
                 val queuedUploads = synchronized(pendingFileUploadResultsLock) {
                     if (pendingFileUploadResultsJson.isEmpty()) {
                         emptyList()
@@ -594,6 +600,17 @@ class MobileWebViewHost(
                 "window.__cncAppResumed && window.__cncAppResumed()",
                 null,
             )
+        }
+    }
+
+    fun dispatchAppForegroundChanged(isForeground: Boolean) {
+        activity.runOnUiThread {
+            if (!pageFinished || webView == null) {
+                pendingForegroundState = isForeground
+                return@runOnUiThread
+            }
+            pendingForegroundState = null
+            evaluateAppForegroundChanged(isForeground)
         }
     }
 
@@ -772,6 +789,14 @@ class MobileWebViewHost(
         val quotedJson = JSONObject.quote(payloadJson)
         webView?.evaluateJavascript(
             "window.__cncFileUploadResult && window.__cncFileUploadResult($quotedJson)",
+            null,
+        )
+    }
+
+    private fun evaluateAppForegroundChanged(isForeground: Boolean) {
+        val jsFlag = if (isForeground) "true" else "false"
+        webView?.evaluateJavascript(
+            "window.__cncAppForegroundChanged && window.__cncAppForegroundChanged($jsFlag)",
             null,
         )
     }

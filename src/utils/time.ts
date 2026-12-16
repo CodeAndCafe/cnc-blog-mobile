@@ -75,6 +75,29 @@ export function formatRelativeTime(
   return parsed.format('D MMM YYYY');
 }
 
+export function formatLastSeenLabel(
+  lastSeenAt: string | null | undefined,
+  t: TranslateFn,
+  locale?: LanguageCode,
+): string {
+  if (!lastSeenAt) {
+    return '';
+  }
+  const parsed = dayjs(lastSeenAt);
+  if (!parsed.isValid()) {
+    return '';
+  }
+  const diffSeconds = Math.max(0, Math.floor((Date.now() - parsed.valueOf()) / 1000));
+  if (diffSeconds < 60) {
+    return t('chat.activeJustNow');
+  }
+  const relative = formatRelativeTime(lastSeenAt, t, locale);
+  if (!relative) {
+    return '';
+  }
+  return t('chat.activeAgo', { time: relative });
+}
+
 export function getAuthorInitials(fullName?: string, username?: string): string {
   const source = (fullName || username || 'U').trim();
   if (!source) {

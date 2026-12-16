@@ -68,6 +68,7 @@ export function ChatBubbleManagerSheet() {
     isBubbleMode,
     chatConversations,
     chatLoading,
+    presenceByUserId,
     refreshChatConversations,
     registerBackHandler,
     navigateAuth,
@@ -397,33 +398,46 @@ export function ChatBubbleManagerSheet() {
                           initials: 'CH',
                         };
                     const isGroup = conv?.kind === 'group';
+                    const isChipPeerOnline = Boolean(
+                      !isGroup &&
+                        conv?.peerUser &&
+                        (presenceByUserId[conv.peerUser.id]?.isOnline ?? conv.peerUser.isOnline),
+                    );
                     const chipAvatarKey = `bm-chip-${convId}-${display.avatarUrl}`;
                     return (
                       <view key={`bm-chip-${convId}`} className="bubble-manager-active-chip">
-                        {display.avatarUrl && !failedAvatars[chipAvatarKey] ? (
-                          <image
-                            className="bubble-manager-chip-avatar"
-                            src={display.avatarUrl}
-                            mode="aspectFill"
-                            binderror={() =>
-                              setFailedAvatars((prev) =>
-                                prev[chipAvatarKey] ? prev : { ...prev, [chipAvatarKey]: true },
-                              )
-                            }
-                          />
-                        ) : (
-                          <view
-                            className={
-                              isGroup
-                                ? 'bubble-manager-chip-avatar bubble-manager-chip-avatar--group'
-                                : 'bubble-manager-chip-avatar bubble-manager-chip-avatar--fallback'
-                            }
-                          >
-                            <text className="bubble-manager-chip-avatar-text">
-                              {display.initials}
-                            </text>
-                          </view>
-                        )}
+                        <view className="bubble-manager-avatar-wrap">
+                          {display.avatarUrl && !failedAvatars[chipAvatarKey] ? (
+                            <image
+                              className="bubble-manager-chip-avatar"
+                              src={display.avatarUrl}
+                              mode="aspectFill"
+                              binderror={() =>
+                                setFailedAvatars((prev) =>
+                                  prev[chipAvatarKey] ? prev : { ...prev, [chipAvatarKey]: true },
+                                )
+                              }
+                            />
+                          ) : (
+                            <view
+                              className={
+                                isGroup
+                                  ? 'bubble-manager-chip-avatar bubble-manager-chip-avatar--group'
+                                  : 'bubble-manager-chip-avatar bubble-manager-chip-avatar--fallback'
+                              }
+                            >
+                              <text className="bubble-manager-chip-avatar-text">
+                                {display.initials}
+                              </text>
+                            </view>
+                          )}
+                          {isChipPeerOnline && (
+                            <view
+                              className="bubble-manager-online-dot bubble-manager-online-dot--chip"
+                              accessibility-label={t('chat.onlineA11y')}
+                            />
+                          )}
+                        </view>
                         <text className="bubble-manager-chip-name" text-maxline="1">
                           {display.title}
                         </text>
@@ -616,9 +630,16 @@ export function ChatBubbleManagerSheet() {
                       const isAutoSelected = selectedIdSet.has(conv.id);
                       const isBusy = busyConvId === conv.id;
                       const avatarKey = `bm-row-${conv.id}-${display.avatarUrl}`;
+                      const isPeerOnline = Boolean(
+                        !isGroup &&
+                          conv.peerUser &&
+                          (presenceByUserId[conv.peerUser.id]?.isOnline ?? conv.peerUser.isOnline),
+                      );
                       const subLabel = isGroup
                         ? t('chat.membersCount', { count: conv.memberCount })
-                        : display.subtitle || conv.lastMessagePreview || t('chat.direct');
+                        : isPeerOnline
+                          ? t('chat.onlineNow')
+                          : display.subtitle || conv.lastMessagePreview || t('chat.direct');
                       const unreadText = conv.unreadCount > 99 ? '99+' : String(conv.unreadCount);
 
                       return (
@@ -630,30 +651,38 @@ export function ChatBubbleManagerSheet() {
                               : 'bubble-manager-row'
                           }
                         >
-                          {display.avatarUrl && !failedAvatars[avatarKey] ? (
-                            <image
-                              className="bubble-manager-row-avatar"
-                              src={display.avatarUrl}
-                              mode="aspectFill"
-                              binderror={() =>
-                                setFailedAvatars((prev) =>
-                                  prev[avatarKey] ? prev : { ...prev, [avatarKey]: true },
-                                )
-                              }
-                            />
-                          ) : (
-                            <view
-                              className={
-                                isGroup
-                                  ? 'bubble-manager-row-avatar bubble-manager-row-avatar--group'
-                                  : 'bubble-manager-row-avatar bubble-manager-row-avatar--fallback'
-                              }
-                            >
-                              <text className="bubble-manager-row-avatar-text">
-                                {display.initials}
-                              </text>
-                            </view>
-                          )}
+                          <view className="bubble-manager-avatar-wrap">
+                            {display.avatarUrl && !failedAvatars[avatarKey] ? (
+                              <image
+                                className="bubble-manager-row-avatar"
+                                src={display.avatarUrl}
+                                mode="aspectFill"
+                                binderror={() =>
+                                  setFailedAvatars((prev) =>
+                                    prev[avatarKey] ? prev : { ...prev, [avatarKey]: true },
+                                  )
+                                }
+                              />
+                            ) : (
+                              <view
+                                className={
+                                  isGroup
+                                    ? 'bubble-manager-row-avatar bubble-manager-row-avatar--group'
+                                    : 'bubble-manager-row-avatar bubble-manager-row-avatar--fallback'
+                                }
+                              >
+                                <text className="bubble-manager-row-avatar-text">
+                                  {display.initials}
+                                </text>
+                              </view>
+                            )}
+                            {isPeerOnline && (
+                              <view
+                                className="bubble-manager-online-dot"
+                                accessibility-label={t('chat.onlineA11y')}
+                              />
+                            )}
+                          </view>
 
                           <view className="bubble-manager-row-meta">
                             <view className="bubble-manager-row-title-line">
@@ -666,7 +695,14 @@ export function ChatBubbleManagerSheet() {
                                 </view>
                               )}
                             </view>
-                            <text className="bubble-manager-row-sub" text-maxline="1">
+                            <text
+                              className={
+                                isPeerOnline
+                                  ? 'bubble-manager-row-sub bubble-manager-row-sub--online'
+                                  : 'bubble-manager-row-sub'
+                              }
+                              text-maxline="1"
+                            >
                               {subLabel}
                             </text>
                           </view>

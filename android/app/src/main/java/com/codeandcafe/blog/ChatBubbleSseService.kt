@@ -627,7 +627,7 @@ class ChatBubbleSseService : Service() {
         internal fun buildSseStreamUrl(apiBaseUrl: String, token: String): String {
             val cleanBase = apiBaseUrl.trim().trimEnd('/')
             val encodedToken = URLEncoder.encode(token.trim(), StandardCharsets.UTF_8.name())
-            return "$cleanBase/api/chat/stream?token=$encodedToken"
+            return "$cleanBase/api/chat/stream?token=$encodedToken&presence=background"
         }
 
         internal fun computeReconnectBackoffMs(attempt: Int): Long {

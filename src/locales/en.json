@@ -226,7 +226,12 @@
     "nicknameSaved": "Member nickname updated.",
     "nicknameCleared": "Member nickname cleared.",
     "nicknameTooLong": "Nickname can be at most {{max}} characters.",
-    "nicknameSaveError": "Could not save nickname. Please try again."
+    "nicknameSaveError": "Could not save nickname. Please try again.",
+    "onlineNow": "Active now",
+    "activeAgo": "Active {{time}}",
+    "activeJustNow": "Active just now",
+    "membersOnlineCount": "{{total}} members · {{online}} active",
+    "onlineA11y": "Online"
   },
   "chatBubble": {
     "title": "Android Chat Bubbles",

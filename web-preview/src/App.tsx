@@ -158,6 +158,7 @@ declare global {
     __cncCallPermissionsResult?: (statusJson: string) => void;
     __cncCallAction?: (payloadJson: string) => void;
     __cncAppResumed?: () => void;
+    __cncAppForegroundChanged?: (isForeground: boolean) => void;
   }
 }
 
@@ -493,6 +494,7 @@ export function App() {
   const pendingBubbleStatusRef = useRef<NativeChatBubbleStatus | null>(null);
   const pendingActiveBubblesRef = useRef<string[] | null>(null);
   const pendingCallActionRef = useRef<CallDeepLinkPayload | null>(null);
+  const pendingForegroundStateRef = useRef<boolean | null>(null);
   const lynxCanGoBackRef = useRef<boolean>(false);
   const [callSession, setCallSession] = useState<CallJoinSessionPayload | null>(null);
   const [callMinimized, setCallMinimized] = useState<boolean>(false);
@@ -1206,15 +1208,31 @@ export function App() {
         lynxViewRef.current.sendGlobalEvent('appResumed', [{ ts: now }]);
       }
     };
+    const emitAppForegroundChanged = (isForeground: boolean) => {
+      const flag = Boolean(isForeground);
+      if (lynxReadyRef.current && lynxViewRef.current) {
+        lynxViewRef.current.sendGlobalEvent('appForegroundChanged', [{ isForeground: flag }]);
+      } else {
+        pendingForegroundStateRef.current = flag;
+      }
+    };
     window.__cncAppResumed = emitAppResumed;
+    window.__cncAppForegroundChanged = emitAppForegroundChanged;
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
         emitAppResumed();
+        emitAppForegroundChanged(true);
+      } else {
+        emitAppForegroundChanged(false);
       }
+    };
+    const handlePageHide = () => {
+      emitAppForegroundChanged(false);
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('focus', emitAppResumed);
     window.addEventListener('online', emitAppResumed);
+    window.addEventListener('pagehide', handlePageHide);
 
     return () => {
       stopCallTone();
@@ -1222,6 +1240,7 @@ export function App() {
       delete window.__cncCallPermissionsResult;
       delete window.__cncCallAction;
       delete window.__cncAppResumed;
+      delete window.__cncAppForegroundChanged;
       delete window.__cncSsoSession;
       delete window.__cncOpenConversation;
       delete window.__cncCloseChatThread;
@@ -1233,6 +1252,7 @@ export function App() {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', emitAppResumed);
       window.removeEventListener('online', emitAppResumed);
+      window.removeEventListener('pagehide', handlePageHide);
       visualViewport?.removeEventListener?.('resize', handleHostViewportResize);
       window.removeEventListener('resize', handleHostViewportResize);
       hostResizeObserver?.disconnect();
@@ -1292,6 +1312,13 @@ export function App() {
         pendingActiveBubblesRef.current = null;
         lynxViewRef.current?.sendGlobalEvent('activeBubblesChanged', [
           { activeBubbleIds: JSON.stringify(queuedIds) },
+        ]);
+      }
+      if (pendingForegroundStateRef.current !== null) {
+        const queuedForeground = pendingForegroundStateRef.current;
+        pendingForegroundStateRef.current = null;
+        lynxViewRef.current?.sendGlobalEvent('appForegroundChanged', [
+          { isForeground: queuedForeground },
         ]);
       }
       observer?.disconnect();

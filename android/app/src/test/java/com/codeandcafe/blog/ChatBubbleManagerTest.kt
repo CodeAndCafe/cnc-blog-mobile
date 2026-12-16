@@ -397,10 +397,13 @@ class ChatBubbleManagerTest {
 
     @Test
     fun chatBubbleSseService_sseUrlAndReconnectBackoff() {
+        val sseUrl = ChatBubbleSseService.buildSseStreamUrl("https://api.codeandcafe.com/", " abc+123= ")
         assertEquals(
-            "https://api.codeandcafe.com/api/chat/stream?token=abc%2B123%3D",
-            ChatBubbleSseService.buildSseStreamUrl("https://api.codeandcafe.com/", " abc+123= "),
+            "https://api.codeandcafe.com/api/chat/stream?token=abc%2B123%3D&presence=background",
+            sseUrl,
         )
+        assertTrue(sseUrl.contains("presence=background"))
+        assertFalse(sseUrl.contains("presence=active"))
 
         assertEquals(2_000L, ChatBubbleSseService.computeReconnectBackoffMs(0))
         assertEquals(4_000L, ChatBubbleSseService.computeReconnectBackoffMs(1))

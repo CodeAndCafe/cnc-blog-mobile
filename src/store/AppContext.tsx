@@ -29,6 +29,7 @@ import {
   markNotificationRead,
   pickAndUploadGroupAvatar as apiPickAndUploadGroupAvatar,
   removeGroupAvatar as apiRemoveGroupAvatar,
+  sendPresenceHeartbeat,
   setApiBaseUrl,
   setAuthToken,
   setOnUnauthorized,
@@ -51,6 +52,8 @@ import type {
   IChatConversation,
   IChatMessage,
   IChatReactionSummary,
+  IChatUserDirectory,
+  IChatUserPresence,
   INotificationItem,
   IPostItem,
   IUserProfile,
@@ -142,6 +145,7 @@ export interface AppContextValue {
   chatLoading: boolean;
   chatListError: string | null;
   chatMessagesByConversation: Record<string, IChatMessage[]>;
+  presenceByUserId: Record<string, IChatUserPresence>;
   refreshChatConversations: () => Promise<void>;
   upsertChatConversation: (conversation: IChatConversation) => void;
   appendChatMessage: (conversationId: string, message: IChatMessage) => void;
@@ -186,6 +190,7 @@ export interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 const NOTIFICATION_TOAST_DURATION_MS = 5_000;
+const PRESENCE_HEARTBEAT_INTERVAL_MS = 20_000;
 const FALLBACK_STORAGE_PREFIX = 'codeandcafe_mobile_';
 
 interface NativeBridgeLike {
@@ -210,6 +215,7 @@ interface RegisteredBackHandler {
 interface SystemThemeWindowLike {
   __cncSystemThemeChanged?: (theme: ThemeMode) => void;
   __cncSafeAreaInsets?: (top: number, bottom: number) => void;
+  __cncAppForegroundChanged?: (isForeground: boolean) => void;
   matchMedia?: (query: string) => {
     matches: boolean;
     addEventListener?: (type: string, listener: (evt: { matches: boolean }) => void) => void;
@@ -445,6 +451,117 @@ function extractSafeAreaInsetsFromPayload(
     result.safeAreaBottom = rawBottom;
   }
   return result;
+}
+
+function extractForegroundFlagFromPayload(raw: unknown): boolean | null {
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  if (typeof first === 'boolean') {
+    return first;
+  }
+  if (first && typeof first === 'object') {
+    const rec = first as { isForeground?: unknown; foreground?: unknown; active?: unknown };
+    if (typeof rec.isForeground === 'boolean') {
+      return rec.isForeground;
+    }
+    if (typeof rec.foreground === 'boolean') {
+      return rec.foreground;
+    }
+    if (typeof rec.active === 'boolean') {
+      return rec.active;
+    }
+  }
+  return null;
+}
+
+function createPresenceSessionId(isBubble: boolean): string {
+  const prefix = isBubble ? 'mob-bub' : 'mob-app';
+  try {
+    const cryptoApi = (globalThis as unknown as { crypto?: { randomUUID?: () => string } }).crypto;
+    if (typeof cryptoApi?.randomUUID === 'function') {
+      return `${prefix}-${cryptoApi.randomUUID()}`.slice(0, 64);
+    }
+  } catch {
+    // Fall back to timestamp + random suffix
+  }
+  const rand = Math.random().toString(36).slice(2, 12);
+  return `${prefix}-${Date.now().toString(36)}-${rand}`.slice(0, 64);
+}
+
+function collectPresenceEntriesFromConversations(
+  conversations: IChatConversation[],
+): Record<string, IChatUserPresence> {
+  const updates: Record<string, IChatUserPresence> = {};
+  const recordUser = (user: IChatUserDirectory | null | undefined) => {
+    if (!user?.id || typeof user.isOnline !== 'boolean') {
+      return;
+    }
+    updates[user.id] = {
+      userId: user.id,
+      isOnline: user.isOnline,
+      onlineClients: Array.isArray(user.onlineClients) ? user.onlineClients : [],
+      lastSeenAt: typeof user.lastSeenAt === 'string' ? user.lastSeenAt : null,
+    };
+  };
+  for (const conv of conversations) {
+    recordUser(conv.peerUser);
+    for (const member of conv.members) {
+      recordUser(member);
+    }
+  }
+  return updates;
+}
+
+function patchConversationPresence(
+  conv: IChatConversation,
+  update: IChatUserPresence,
+): IChatConversation {
+  let changed = false;
+  let nextPeer = conv.peerUser ?? null;
+  if (
+    nextPeer &&
+    nextPeer.id === update.userId &&
+    (nextPeer.isOnline !== update.isOnline ||
+      nextPeer.lastSeenAt !== update.lastSeenAt ||
+      (nextPeer.onlineClients?.join(',') ?? '') !== update.onlineClients.join(','))
+  ) {
+    changed = true;
+    nextPeer = {
+      ...nextPeer,
+      isOnline: update.isOnline,
+      lastSeenAt: update.lastSeenAt,
+      onlineClients: update.onlineClients,
+    };
+  }
+
+  let membersChanged = false;
+  const nextMembers = conv.members.map((member) => {
+    if (member.id !== update.userId) {
+      return member;
+    }
+    if (
+      member.isOnline === update.isOnline &&
+      member.lastSeenAt === update.lastSeenAt &&
+      (member.onlineClients?.join(',') ?? '') === update.onlineClients.join(',')
+    ) {
+      return member;
+    }
+    membersChanged = true;
+    return {
+      ...member,
+      isOnline: update.isOnline,
+      lastSeenAt: update.lastSeenAt,
+      onlineClients: update.onlineClients,
+    };
+  });
+
+  if (!changed && !membersChanged) {
+    return conv;
+  }
+  return {
+    ...conv,
+    peerUser: nextPeer,
+    members: membersChanged ? nextMembers : conv.members,
+  };
 }
 
 function getNativeBridge(): NativeBridgeLike | null {
@@ -887,6 +1004,7 @@ export function AppProvider({
   const [chatMessagesByConversation, setChatMessagesByConversation] = useState<
     Record<string, IChatMessage[]>
   >({});
+  const [presenceByUserId, setPresenceByUserId] = useState<Record<string, IChatUserPresence>>({});
   const [forwardModalPost, setForwardModalPost] = useState<IPostItem | null>(null);
   const [forwardModalHint, setForwardModalHint] = useState<string | null>(null);
   const [externalSharePost, setExternalSharePost] = useState<IPostItem | null>(null);
@@ -900,6 +1018,11 @@ export function AppProvider({
   const callResyncListenersRef = useRef<Set<() => void>>(new Set());
   const chatStreamSubRef = useRef<ChatStreamSubscription | null>(null);
   const lastAppResumedSyncRef = useRef<number>(0);
+  const presenceSessionIdRef = useRef<string>(createPresenceSessionId(isBubbleMode));
+  const isForegroundRef = useRef<boolean>(
+    typeof document === 'undefined' ? true : document.visibilityState !== 'hidden',
+  );
+  const hasSentActivePresenceRef = useRef<boolean>(false);
 
   const subscribeCallEvents = useCallback(
     (listener: (payload: ChatStreamPayload) => void) => {
@@ -1249,6 +1372,14 @@ export function AppProvider({
   );
 
   const clearSession = useCallback(() => {
+    const previousToken = tokenRef.current;
+    if (previousToken) {
+      hasSentActivePresenceRef.current = false;
+      void sendPresenceHeartbeat(presenceSessionIdRef.current, false, previousToken, {
+        keepalive: true,
+        client: 'mobile',
+      }).catch(() => {});
+    }
     clearToastTimer();
     setAuthToken(null);
     tokenRef.current = null;
@@ -1275,6 +1406,7 @@ export function AppProvider({
     setChatConnected(false);
     setChatLoading(false);
     setChatMessagesByConversation({});
+    setPresenceByUserId({});
     setForwardModalPost(null);
     setForwardModalHint(null);
     setChatThreadActiveState(false);
@@ -2219,6 +2351,10 @@ export function AppProvider({
           }
           setChatConversations(sortConversations(res.conversations));
           setTotalUnreadChat(res.totalUnread);
+          const seededPresence = collectPresenceEntriesFromConversations(res.conversations);
+          if (Object.keys(seededPresence).length > 0) {
+            setPresenceByUserId((prev) => ({ ...prev, ...seededPresence }));
+          }
           chatListErrorRef.current = null;
           setChatListError(null);
         } catch (err: unknown) {
@@ -2311,12 +2447,48 @@ export function AppProvider({
     });
   }, []);
 
+  const applyPresenceUpdate = useCallback((update: IChatUserPresence) => {
+    if (!update.userId) {
+      return;
+    }
+    setPresenceByUserId((prev) => {
+      const existing = prev[update.userId];
+      if (
+        existing &&
+        existing.isOnline === update.isOnline &&
+        existing.lastSeenAt === update.lastSeenAt &&
+        existing.onlineClients.join(',') === update.onlineClients.join(',')
+      ) {
+        return prev;
+      }
+      return {
+        ...prev,
+        [update.userId]: update,
+      };
+    });
+    setChatConversations((prev) => {
+      let anyChanged = false;
+      const next = prev.map((conv) => {
+        const patched = patchConversationPresence(conv, update);
+        if (patched !== conv) {
+          anyChanged = true;
+        }
+        return patched;
+      });
+      return anyChanged ? next : prev;
+    });
+  }, []);
+
   const upsertChatConversation = useCallback(
     (conversation: IChatConversation) => {
       if (!conversation.id) {
         return;
       }
       setChatConversations((prev) => mergeConversationList(prev, conversation));
+      const seededPresence = collectPresenceEntriesFromConversations([conversation]);
+      if (Object.keys(seededPresence).length > 0) {
+        setPresenceByUserId((prev) => ({ ...prev, ...seededPresence }));
+      }
       syncConversationNicknamesToMessages(conversation);
     },
     [syncConversationNicknamesToMessages],
@@ -2798,6 +2970,7 @@ export function AppProvider({
       setChatConnected(false);
       setChatLoading(false);
       setChatMessagesByConversation({});
+      setPresenceByUserId({});
       setForwardModalPost(null);
       setForwardModalHint(null);
       activeChatConversationIdRef.current = null;
@@ -2854,6 +3027,18 @@ export function AppProvider({
         }
         return;
       }
+      if (payload.kind === 'presence_updated') {
+        const targetUserId = typeof payload.userId === 'string' ? payload.userId.trim() : '';
+        if (targetUserId) {
+          applyPresenceUpdate({
+            userId: targetUserId,
+            isOnline: Boolean(payload.isOnline),
+            onlineClients: Array.isArray(payload.onlineClients) ? payload.onlineClients : [],
+            lastSeenAt: typeof payload.lastSeenAt === 'string' ? payload.lastSeenAt : null,
+          });
+        }
+        return;
+      }
       if (chatListErrorRef.current !== null) {
         chatListErrorRef.current = null;
         setChatListError(null);
@@ -2867,6 +3052,10 @@ export function AppProvider({
         if (payload.conversation && payload.conversation.id) {
           const incomingConv = payload.conversation;
           setChatConversations((prev) => mergeConversationList(prev, incomingConv));
+          const seededPresence = collectPresenceEntriesFromConversations([incomingConv]);
+          if (Object.keys(seededPresence).length > 0) {
+            setPresenceByUserId((prev) => ({ ...prev, ...seededPresence }));
+          }
           syncConversationNicknamesToMessages(incomingConv);
 
           // Recover/refresh thread messages when polling fallback or SSE detects newer activity
@@ -2996,6 +3185,7 @@ export function AppProvider({
           }
         }
       },
+      { presence: 'active', sessionId: presenceSessionIdRef.current },
     );
     chatStreamSubRef.current = subscription;
 
@@ -3006,7 +3196,138 @@ export function AppProvider({
       }
       subscription();
     };
-  }, [token, loadChatConversations, updateChatMessageReactions, syncConversationNicknamesToMessages]);
+  }, [
+    token,
+    loadChatConversations,
+    updateChatMessageReactions,
+    syncConversationNicknamesToMessages,
+    applyPresenceUpdate,
+  ]);
+
+  // Foreground-only online presence heartbeats (main app + open bubble window only, never background service)
+  useEffect(() => {
+    if (!token) {
+      hasSentActivePresenceRef.current = false;
+      return;
+    }
+
+    let disposed = false;
+    const sessionId = presenceSessionIdRef.current;
+
+    const sendHeartbeat = (active: boolean) => {
+      if (disposed || tokenRef.current !== token) {
+        return;
+      }
+      hasSentActivePresenceRef.current = active;
+      void sendPresenceHeartbeat(sessionId, active, token, {
+        keepalive: !active,
+        client: 'mobile',
+      }).catch(() => {
+        // Non-fatal: next heartbeat or SSE reconnect reconciles presence
+      });
+    };
+
+    const handleForegroundChanged = (nextForeground: boolean) => {
+      const wasForeground = isForegroundRef.current;
+      isForegroundRef.current = nextForeground;
+      if (nextForeground) {
+        sendHeartbeat(true);
+      } else if (wasForeground || hasSentActivePresenceRef.current) {
+        sendHeartbeat(false);
+      }
+    };
+
+    if (typeof document !== 'undefined' && typeof document.visibilityState === 'string') {
+      isForegroundRef.current = document.visibilityState !== 'hidden';
+    }
+    if (isForegroundRef.current) {
+      sendHeartbeat(true);
+    }
+
+    const heartbeatTimer = setInterval(() => {
+      if (!disposed && isForegroundRef.current && tokenRef.current === token) {
+        sendHeartbeat(true);
+      }
+    }, PRESENCE_HEARTBEAT_INTERVAL_MS);
+
+    const cleanups: Array<() => void> = [];
+
+    const emitter = getGlobalEventEmitter();
+    if (emitter && typeof emitter.addListener === 'function') {
+      const onForegroundEvent = (...args: unknown[]) => {
+        const parsed = extractForegroundFlagFromPayload(args[0]);
+        if (parsed !== null) {
+          handleForegroundChanged(parsed);
+        }
+      };
+      emitter.addListener('appForegroundChanged', onForegroundEvent);
+      cleanups.push(() => {
+        try {
+          emitter.removeListener?.('appForegroundChanged', onForegroundEvent);
+        } catch {
+          // Ignore emitter cleanup errors
+        }
+      });
+    }
+
+    try {
+      const win =
+        typeof window !== 'undefined' ? (window as unknown as SystemThemeWindowLike) : undefined;
+      if (win) {
+        const previousHook = win.__cncAppForegroundChanged;
+        const wrappedHook = (isForeground: boolean) => {
+          handleForegroundChanged(Boolean(isForeground));
+          if (typeof previousHook === 'function') {
+            previousHook(isForeground);
+          }
+        };
+        win.__cncAppForegroundChanged = wrappedHook;
+        cleanups.push(() => {
+          if (win.__cncAppForegroundChanged === wrappedHook) {
+            if (previousHook) {
+              win.__cncAppForegroundChanged = previousHook;
+            } else {
+              delete win.__cncAppForegroundChanged;
+            }
+          }
+        });
+      }
+
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        const onVisibility = () => {
+          handleForegroundChanged(document.visibilityState === 'visible');
+        };
+        document.addEventListener('visibilitychange', onVisibility);
+        cleanups.push(() => {
+          document.removeEventListener('visibilitychange', onVisibility);
+        });
+      }
+
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        const onPageHide = () => {
+          handleForegroundChanged(false);
+        };
+        window.addEventListener('pagehide', onPageHide);
+        cleanups.push(() => {
+          window.removeEventListener('pagehide', onPageHide);
+        });
+      }
+    } catch {
+      // Ignore DOM listener errors in worker-only runtimes
+    }
+
+    return () => {
+      disposed = true;
+      clearInterval(heartbeatTimer);
+      for (const cleanup of cleanups) {
+        try {
+          cleanup();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    };
+  }, [token]);
 
   // Recover SSE and resync incoming/active calls immediately when the app resumes or regains network
   useEffect(() => {
@@ -3163,6 +3484,7 @@ export function AppProvider({
       chatLoading,
       chatListError,
       chatMessagesByConversation,
+      presenceByUserId,
       refreshChatConversations,
       upsertChatConversation,
       appendChatMessage,
@@ -3248,6 +3570,7 @@ export function AppProvider({
       chatLoading,
       chatListError,
       chatMessagesByConversation,
+      presenceByUserId,
       refreshChatConversations,
       upsertChatConversation,
       appendChatMessage,

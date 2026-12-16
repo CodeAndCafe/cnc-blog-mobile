@@ -58,10 +58,17 @@ import type {
   IChatSticker,
   IChatStickerPack,
   IChatUserDirectory,
+  IChatUserPresence,
   ISharedPostPreview,
   MediaViewerItem,
+  PresenceClientKind,
 } from '../types/models';
-import { formatRelativeTime, getAuthorInitials, type TranslateFn } from '../utils/time';
+import {
+  formatLastSeenLabel,
+  formatRelativeTime,
+  getAuthorInitials,
+  type TranslateFn,
+} from '../utils/time';
 import './ChatScreen.scss';
 
 export interface ChatScreenProps {
@@ -78,6 +85,11 @@ const MEMBER_FEEDBACK_DURATION_MS = 4000;
 const MESSAGE_BURST_WINDOW_MS = 5 * 60 * 1000;
 const SHRINK_GUARD_WINDOW_MS = 450;
 const KEYBOARD_REPIN_DELAYS_MS = [120, 280] as const;
+const LONG_PRESS_DURATION_MS = 380;
+const LONG_PRESS_MOVE_CANCEL_PX = 10;
+const LONG_PRESS_TAP_SUPPRESS_MS = 550;
+const LONG_PRESS_TOUCH_MOUSE_GUARD_MS = 700;
+const TOP_FLIP_THRESHOLD_PX = 140;
 const PUBLIC_WEB_ORIGIN = 'https://codeandcafe.com';
 
 function parseMessageTimestampMs(iso: string | undefined): number | null {
@@ -357,15 +369,107 @@ function findChatScrollElement(): ScrollContainerElementLike | null {
 }
 
 interface TouchPointLike {
+  clientX?: number;
   clientY?: number;
+  pageX?: number;
   pageY?: number;
+  x?: number;
   y?: number;
 }
 
 interface SheetTouchEventLike {
   touches?: TouchPointLike[];
   changedTouches?: TouchPointLike[];
-  detail?: { y?: number };
+  detail?: { x?: number; y?: number };
+}
+
+interface MessagePressEventLike extends SheetTouchEventLike {
+  button?: number;
+  buttons?: number;
+  clientX?: number;
+  clientY?: number;
+  pageX?: number;
+  pageY?: number;
+  x?: number;
+  y?: number;
+}
+
+function extractPressPoint(event?: MessagePressEventLike): { x: number | null; y: number | null } {
+  if (!event || typeof event !== 'object') {
+    return { x: null, y: null };
+  }
+  const firstTouch = event.touches?.[0] ?? event.changedTouches?.[0];
+  const rawX =
+    firstTouch?.x ??
+    firstTouch?.clientX ??
+    firstTouch?.pageX ??
+    event.x ??
+    event.clientX ??
+    event.pageX ??
+    event.detail?.x;
+  const rawY =
+    firstTouch?.y ??
+    firstTouch?.clientY ??
+    firstTouch?.pageY ??
+    event.y ??
+    event.clientY ??
+    event.pageY ??
+    event.detail?.y;
+  return {
+    x: typeof rawX === 'number' && Number.isFinite(rawX) ? rawX : null,
+    y: typeof rawY === 'number' && Number.isFinite(rawY) ? rawY : null,
+  };
+}
+
+function findDomElementByIdOrSelector(selector: string): HTMLElement | null {
+  try {
+    if (typeof document === 'undefined') {
+      return null;
+    }
+    if (typeof document.querySelector === 'function') {
+      const direct = document.querySelector(selector);
+      if (direct && typeof (direct as HTMLElement).getBoundingClientRect === 'function') {
+        return direct as HTMLElement;
+      }
+    }
+    if (typeof document.querySelectorAll === 'function') {
+      const lynxViews = document.querySelectorAll('lynx-view');
+      for (let i = 0; i < lynxViews.length; i += 1) {
+        const sr = (lynxViews[i] as HTMLElement & { shadowRoot?: ShadowRoot | null }).shadowRoot;
+        if (sr && typeof sr.querySelector === 'function') {
+          const inner = sr.querySelector(selector);
+          if (inner && typeof (inner as HTMLElement).getBoundingClientRect === 'function') {
+            return inner as HTMLElement;
+          }
+        }
+      }
+    }
+  } catch {
+    // Ignore when DOM is unavailable (e.g. Lynx Web Worker background thread)
+  }
+  return null;
+}
+
+function resolveUserPresence(
+  user:
+    | Pick<IChatUserDirectory, 'id' | 'isOnline' | 'lastSeenAt' | 'onlineClients'>
+    | null
+    | undefined,
+  presenceByUserId: Record<string, IChatUserPresence>,
+): { isOnline: boolean; lastSeenAt: string | null; onlineClients: PresenceClientKind[] } {
+  const live = user?.id ? presenceByUserId[user.id] : undefined;
+  if (live) {
+    return {
+      isOnline: live.isOnline,
+      lastSeenAt: live.lastSeenAt,
+      onlineClients: live.onlineClients,
+    };
+  }
+  return {
+    isOnline: Boolean(user?.isOnline),
+    lastSeenAt: typeof user?.lastSeenAt === 'string' && user.lastSeenAt ? user.lastSeenAt : null,
+    onlineClients: Array.isArray(user?.onlineClients) ? user.onlineClients : [],
+  };
 }
 
 function extractTouchY(event: SheetTouchEventLike): number | null {
@@ -497,6 +601,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     openPost,
     openExternalUrl,
     registerBackHandler,
+    safeAreaTop,
     setChatThreadActive,
     isBubbleMode,
     chatNavigationNonce,
@@ -507,6 +612,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     chatLoading,
     chatListError,
     chatMessagesByConversation,
+    presenceByUserId,
     refreshChatConversations,
     upsertChatConversation,
     appendChatMessage,
@@ -573,12 +679,27 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const [stickerCooldownRemainingMs, setStickerCooldownRemainingMs] = useState<number>(0);
   const [stickerFeedback, setStickerFeedback] = useState<string | null>(null);
   const [quickReactMessageId, setQuickReactMessageId] = useState<string | null>(null);
+  const [quickReactPlacement, setQuickReactPlacement] = useState<'top' | 'bottom'>('top');
   const [reactionPickerMessageId, setReactionPickerMessageId] = useState<string | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
 
   const sendingRef = useRef<Set<string>>(new Set());
   const uploadingRef = useRef<Set<string>>(new Set());
   const reactionInFlightRef = useRef<Set<string>>(new Set());
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressOriginRef = useRef<{
+    msgId: string;
+    x: number | null;
+    y: number | null;
+    source: 'touch' | 'mouse';
+  } | null>(null);
+  const lastTouchStartAtRef = useRef<number>(0);
+  const longPressCancelledRef = useRef<boolean>(false);
+  const longPressCancelledAtRef = useRef<number>(0);
+  const suppressTapUntilRef = useRef<number>(0);
+  const suppressTapMsgIdRef = useRef<string | null>(null);
+  const quickReactMessageIdRef = useRef<string | null>(quickReactMessageId);
+  quickReactMessageIdRef.current = quickReactMessageId;
   const optimisticStickerSeqRef = useRef<number>(0);
   const stickerCooldownUntilRef = useRef<number>(0);
   const stickerCooldownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -821,8 +942,155 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     [handleViewportHeightChange],
   );
 
+  const clearLongPressTimer = useCallback((markCancelled = false) => {
+    if (longPressTimerRef.current !== null) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+    if (markCancelled) {
+      longPressCancelledRef.current = true;
+      longPressCancelledAtRef.current = Date.now();
+    }
+  }, []);
+
+  const resolveQuickReactPlacement = useCallback(
+    (msgId: string, pointerY: number | null, msgIndex?: number): 'top' | 'bottom' => {
+      const msgEl = findDomElementByIdOrSelector(`#chat-msg-${msgId}`);
+      if (msgEl) {
+        const msgRect = msgEl.getBoundingClientRect();
+        if (msgRect.height > 0) {
+          const shellEl = findDomElementByIdOrSelector('.chat-thread-shell');
+          const shellRect = shellEl ? shellEl.getBoundingClientRect() : null;
+          const containerTop = shellRect && shellRect.height > 0 ? shellRect.top : 0;
+          const relativeTop = msgRect.top - containerTop;
+          return relativeTop < TOP_FLIP_THRESHOLD_PX + safeAreaTop ? 'bottom' : 'top';
+        }
+      }
+      if (pointerY !== null) {
+        return pointerY < TOP_FLIP_THRESHOLD_PX + 15 + safeAreaTop ? 'bottom' : 'top';
+      }
+      if (msgIndex === 0) {
+        return 'bottom';
+      }
+      return 'top';
+    },
+    [safeAreaTop],
+  );
+
+  const activateMessageQuickReact = useCallback(
+    (msgId: string, pointerY: number | null, msgIndex?: number) => {
+      if (!msgId || isOptimisticStickerMessageId(msgId)) {
+        return;
+      }
+      clearLongPressTimer();
+      suppressTapUntilRef.current = Date.now() + LONG_PRESS_TAP_SUPPRESS_MS;
+      suppressTapMsgIdRef.current = msgId;
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(15);
+        }
+      } catch {
+        // Ignore vibrate failures in unsupported runtimes
+      }
+      setQuickReactPlacement(resolveQuickReactPlacement(msgId, pointerY, msgIndex));
+      setQuickReactMessageId(msgId);
+    },
+    [clearLongPressTimer, resolveQuickReactPlacement],
+  );
+
+  const startMessageLongPress = useCallback(
+    (
+      msgId: string,
+      source: 'touch' | 'mouse',
+      event?: MessagePressEventLike,
+      msgIndex?: number,
+    ) => {
+      if (!msgId || isOptimisticStickerMessageId(msgId) || quickReactMessageIdRef.current === msgId) {
+        return;
+      }
+      const now = Date.now();
+      if (source === 'touch') {
+        lastTouchStartAtRef.current = now;
+      } else {
+        if (now - lastTouchStartAtRef.current < LONG_PRESS_TOUCH_MOUSE_GUARD_MS) {
+          return;
+        }
+        if (typeof event?.button === 'number' && event.button !== 0) {
+          return;
+        }
+      }
+      if (longPressOriginRef.current?.msgId === msgId && longPressTimerRef.current !== null) {
+        return;
+      }
+      clearLongPressTimer(false);
+      longPressCancelledRef.current = false;
+      const point = extractPressPoint(event);
+      longPressOriginRef.current = { msgId, x: point.x, y: point.y, source };
+      longPressTimerRef.current = setTimeout(() => {
+        longPressTimerRef.current = null;
+        const origin = longPressOriginRef.current;
+        longPressOriginRef.current = null;
+        if (!longPressCancelledRef.current && origin && origin.msgId === msgId) {
+          activateMessageQuickReact(msgId, origin.y, msgIndex);
+        }
+      }, LONG_PRESS_DURATION_MS);
+    },
+    [activateMessageQuickReact, clearLongPressTimer],
+  );
+
+  const moveAnyActiveLongPress = useCallback(
+    (event?: MessagePressEventLike, expectedMsgId?: string) => {
+      const origin = longPressOriginRef.current;
+      if (!origin || longPressTimerRef.current === null) {
+        return;
+      }
+      if (expectedMsgId && origin.msgId !== expectedMsgId) {
+        return;
+      }
+      if (
+        origin.source === 'mouse' &&
+        typeof event?.buttons === 'number' &&
+        event.buttons === 0
+      ) {
+        clearLongPressTimer(true);
+        return;
+      }
+      const point = extractPressPoint(event);
+      if (origin.x === null || origin.y === null || point.x === null || point.y === null) {
+        return;
+      }
+      const dx = point.x - origin.x;
+      const dy = point.y - origin.y;
+      if (Math.hypot(dx, dy) > LONG_PRESS_MOVE_CANCEL_PX) {
+        clearLongPressTimer(true);
+      }
+    },
+    [clearLongPressTimer],
+  );
+
+  const handleNativeLongPress = useCallback(
+    (msgId: string, event: MessagePressEventLike, msgIndex: number) => {
+      if (longPressCancelledRef.current || Date.now() - longPressCancelledAtRef.current < 600) {
+        return;
+      }
+      activateMessageQuickReact(msgId, extractPressPoint(event).y, msgIndex);
+    },
+    [activateMessageQuickReact],
+  );
+
+  const shouldSuppressMessageTap = useCallback((msgId: string): boolean => {
+    if (quickReactMessageIdRef.current === msgId) {
+      return true;
+    }
+    return (
+      Date.now() <= suppressTapUntilRef.current && suppressTapMsgIdRef.current === msgId
+    );
+  }, []);
+
   const handleMessagesScroll = useCallback(
     (event?: ChatScrollEventLike) => {
+      clearLongPressTimer(true);
       const domEl = findChatScrollElement();
       const detail = event?.detail;
       const rawTarget = event?.target ?? event?.currentTarget;
@@ -956,7 +1224,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         clearScheduledRepins();
       }
     },
-    [clearScheduledRepins, scheduleKeyboardPinToBottom],
+    [clearLongPressTimer, clearScheduledRepins, scheduleKeyboardPinToBottom],
   );
 
   const handleComposerFocus = useCallback(() => {
@@ -967,6 +1235,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
   useEffect(() => {
     return () => {
+      clearLongPressTimer();
       clearScheduledRepins();
       if (feedbackTimerRef.current !== null) {
         clearTimeout(feedbackTimerRef.current);
@@ -985,7 +1254,29 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         stickerFeedbackTimerRef.current = null;
       }
     };
-  }, [clearScheduledRepins]);
+  }, [clearLongPressTimer, clearScheduledRepins]);
+
+  useEffect(() => {
+    if (!quickReactMessageId) {
+      return;
+    }
+    try {
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        const onKeyDown = (evt: KeyboardEvent) => {
+          if (evt.key === 'Escape') {
+            setQuickReactMessageId(null);
+          }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => {
+          window.removeEventListener('keydown', onKeyDown);
+        };
+      }
+    } catch {
+      // Ignore keyboard listener errors in worker-only runtimes
+    }
+    return undefined;
+  }, [quickReactMessageId]);
 
   const showStickerFeedback = useCallback((message: string) => {
     if (stickerFeedbackTimerRef.current !== null) {
@@ -1679,6 +1970,8 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setEmojiPickerOpen(false);
     setReactionPickerMessageId(null);
     setQuickReactMessageId(null);
+    setQuickReactPlacement('top');
+    clearLongPressTimer();
     setStickerFeedback(null);
     setSelectedAddUsers([]);
     setAddMemberSearch('');
@@ -1707,7 +2000,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       lastRenderedMessageIdRef.current = null;
     }
     lastMarkedReadKeyRef.current = '';
-  }, [selectedConversationId, clearScheduledRepins]);
+  }, [selectedConversationId, clearLongPressTimer, clearScheduledRepins]);
 
   // Load thread messages when selecting a conversation or tapping Refresh
   useEffect(() => {
@@ -2847,9 +3140,27 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     const isGroup = activeConversation?.kind === 'group';
     const peerUser = activeConversation?.peerUser ?? null;
     const membersList = activeConversation?.members ?? [];
-    const headerSubtitle = isGroup
-      ? t('chat.membersCount', { count: effectiveGroupMemberCount })
+    const peerPresence = !isGroup && peerUser ? resolveUserPresence(peerUser, presenceByUserId) : null;
+    const isPeerOnline = Boolean(peerPresence?.isOnline);
+    const onlineGroupMemberCount = isGroup
+      ? membersList.filter((m) => resolveUserPresence(m, presenceByUserId).isOnline).length
+      : 0;
+    const directPresenceSubtitle = peerPresence
+      ? peerPresence.isOnline
+        ? t('chat.onlineNow')
+        : peerPresence.lastSeenAt
+          ? formatLastSeenLabel(peerPresence.lastSeenAt, t, locale) || convDisplay.subtitle
+          : convDisplay.subtitle
       : convDisplay.subtitle;
+    const headerSubtitle = isGroup
+      ? onlineGroupMemberCount > 0
+        ? t('chat.membersOnlineCount', {
+            total: effectiveGroupMemberCount,
+            online: onlineGroupMemberCount,
+          })
+        : t('chat.membersCount', { count: effectiveGroupMemberCount })
+      : directPresenceSubtitle;
+    const showHeaderOnlineDot = isGroup ? onlineGroupMemberCount > 0 : isPeerOnline;
     const resolvedHeaderAvatar = resolveMediaUrl(convDisplay.avatarUrl);
     const headerAvatarKey = `thread-header-${selectedConversationId}-${resolvedHeaderAvatar}`;
     const isCurrentConvBubbleActive = Boolean(
@@ -2881,7 +3192,15 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       .join(' ');
 
     return (
-      <view className="chat-thread-shell" bindlayoutchange={handleThreadLayoutChange}>
+      <view
+        className="chat-thread-shell"
+        bindlayoutchange={handleThreadLayoutChange}
+        bindmousemove={(evt: MessagePressEventLike) => moveAnyActiveLongPress(evt)}
+        bindtouchmove={(evt: MessagePressEventLike) => moveAnyActiveLongPress(evt)}
+        bindmouseup={() => clearLongPressTimer(false)}
+        bindtouchend={() => clearLongPressTimer(false)}
+        bindtouchcancel={() => clearLongPressTimer(true)}
+      >
         <view className="chat-thread-header">
           <view className="chat-scroll-fade-top" />
           <view className="chat-thread-header-row">
@@ -2922,35 +3241,53 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               accessibility-traits="button"
               bindtap={handleOpenChatInfo}
             >
-              {resolvedHeaderAvatar && !failedImages[headerAvatarKey] ? (
-                <image
-                  className="chat-avatar chat-avatar--header"
-                  src={resolvedHeaderAvatar}
-                  mode="aspectFill"
-                  binderror={() => handleImageError(headerAvatarKey)}
-                />
-              ) : (
-                <view
-                  className={
-                    isGroup
-                      ? 'chat-avatar chat-avatar--header chat-avatar--group'
-                      : 'chat-avatar chat-avatar--header chat-avatar--fallback'
-                  }
-                >
-                  <text className="chat-avatar-text chat-avatar-text--header">
-                    {convDisplay.initials}
-                  </text>
-                </view>
-              )}
+              <view className="chat-avatar-wrap">
+                {resolvedHeaderAvatar && !failedImages[headerAvatarKey] ? (
+                  <image
+                    className="chat-avatar chat-avatar--header"
+                    src={resolvedHeaderAvatar}
+                    mode="aspectFill"
+                    binderror={() => handleImageError(headerAvatarKey)}
+                  />
+                ) : (
+                  <view
+                    className={
+                      isGroup
+                        ? 'chat-avatar chat-avatar--header chat-avatar--group'
+                        : 'chat-avatar chat-avatar--header chat-avatar--fallback'
+                    }
+                  >
+                    <text className="chat-avatar-text chat-avatar-text--header">
+                      {convDisplay.initials}
+                    </text>
+                  </view>
+                )}
+                {!isGroup && isPeerOnline && (
+                  <view
+                    className="chat-online-dot chat-online-dot--header"
+                    accessibility-label={t('chat.onlineA11y')}
+                  />
+                )}
+              </view>
 
               <view className="chat-thread-title-wrap">
                 <text className="chat-thread-title" text-maxline="1">
                   {convDisplay.title}
                 </text>
                 {!!headerSubtitle && (
-                  <text className="chat-thread-subtitle" text-maxline="1">
-                    {headerSubtitle}
-                  </text>
+                  <view className="chat-thread-subtitle-row">
+                    {showHeaderOnlineDot && <view className="chat-presence-inline-dot" />}
+                    <text
+                      className={
+                        !isGroup && isPeerOnline
+                          ? 'chat-thread-subtitle chat-thread-subtitle--online'
+                          : 'chat-thread-subtitle'
+                      }
+                      text-maxline="1"
+                    >
+                      {headerSubtitle}
+                    </text>
+                  </view>
                 )}
               </view>
             </view>
@@ -3125,12 +3462,25 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
         <scroll-view
           id="chat-messages-scroll"
-          className="chat-messages-scroll"
+          className={
+            quickReactMessageId
+              ? 'chat-messages-scroll chat-messages-scroll--reacting'
+              : 'chat-messages-scroll'
+          }
           scroll-orientation="vertical"
           bindscroll={handleMessagesScroll}
           bindscrollend={handleMessagesScroll}
         >
           <view className={messagesListClass}>
+            {Boolean(quickReactMessageId) && (
+              <view
+                className="chat-reaction-scrim"
+                accessibility-element={true}
+                accessibility-label={t('header.close')}
+                accessibility-traits="button"
+                bindtap={() => setQuickReactMessageId(null)}
+              />
+            )}
             {!!messagesError && (
               <view className="status-banner status-banner--error chat-thread-error-banner">
                 <text className="status-banner-text status-banner-text--error">
@@ -3180,24 +3530,40 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 const reactedEmojiSet = new Set(
                   reactions.filter((r) => r.reactedByMe).map((r) => r.emoji),
                 );
-
-                const reactTriggerButton = isOptimisticSticker ? null : (
-                  <view
-                    className="chat-react-trigger-btn"
-                    accessibility-element={true}
-                    accessibility-label={t('chat.reactToMessage')}
-                    accessibility-traits="button"
-                    bindtap={() => {
-                      setQuickReactMessageId((prev) => (prev === msg.id ? null : msg.id));
-                    }}
-                  >
-                    <NavIcon name="smile" size={15} color={mutedIconColor} />
-                  </view>
-                );
+                const quickReactBarClass = [
+                  'chat-quick-react-bar',
+                  quickReactPlacement === 'bottom'
+                    ? 'chat-quick-react-bar--bottom'
+                    : 'chat-quick-react-bar--top',
+                  isOwn ? 'chat-quick-react-bar--own' : 'chat-quick-react-bar--peer',
+                ].join(' ');
+                const messageLongPressProps = isOptimisticSticker
+                  ? {}
+                  : {
+                      bindlongpress: (evt: MessagePressEventLike) => {
+                        handleNativeLongPress(msg.id, evt, index);
+                      },
+                      bindtouchstart: (evt: MessagePressEventLike) => {
+                        startMessageLongPress(msg.id, 'touch', evt, index);
+                      },
+                      bindtouchmove: (evt: MessagePressEventLike) => {
+                        moveAnyActiveLongPress(evt, msg.id);
+                      },
+                      bindtouchend: () => clearLongPressTimer(false),
+                      bindtouchcancel: () => clearLongPressTimer(true),
+                      bindmousedown: (evt: MessagePressEventLike) => {
+                        startMessageLongPress(msg.id, 'mouse', evt, index);
+                      },
+                      bindmousemove: (evt: MessagePressEventLike) => {
+                        moveAnyActiveLongPress(evt, msg.id);
+                      },
+                      bindmouseup: () => clearLongPressTimer(false),
+                    };
 
                 const rowClassName = [
                   'chat-msg-row',
                   isOwn ? 'chat-msg-row--own' : 'chat-msg-row--peer',
+                  isQuickReactOpen ? 'chat-msg-row--selected' : '',
                   reactions.length > 0 ? 'chat-msg-row--has-reactions' : '',
                   index > 0
                     ? isFirstInGroup
@@ -3217,7 +3583,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                   .join(' ');
 
                 return (
-                  <view key={msg.id} className={rowClassName}>
+                  <view key={msg.id} id={`chat-msg-${msg.id}`} className={rowClassName}>
                     {isGroup && !isOwn && isFirstInGroup && (
                       <text className="chat-msg-sender" text-maxline="1">
                         {senderName}
@@ -3251,68 +3617,59 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                           <view className="chat-msg-avatar-spacer" />
                         ))}
 
-                      {isOwn && reactTriggerButton}
-
                       <view
                         className={
                           isOwn
                             ? 'chat-msg-col chat-msg-col--own'
                             : 'chat-msg-col chat-msg-col--peer'
                         }
-                        bindlongpress={() => {
-                          if (!isOptimisticSticker) {
-                            setQuickReactMessageId(msg.id);
-                          }
-                        }}
                       >
-                        {isQuickReactOpen && (
-                          <view className="chat-quick-react-bar">
-                            {QUICK_REACTION_EMOJIS.map((quickEmoji) => {
-                              const active = reactedEmojiSet.has(quickEmoji);
-                              return (
-                                <view
-                                  key={`${msg.id}-qr-${quickEmoji}`}
-                                  className={
-                                    active
-                                      ? 'chat-quick-react-btn chat-quick-react-btn--active'
-                                      : 'chat-quick-react-btn'
-                                  }
-                                  accessibility-element={true}
-                                  accessibility-label={`${t('chat.reactToMessage')} ${quickEmoji}`}
-                                  accessibility-traits="button"
-                                  bindtap={() => {
-                                    void handleToggleReaction(msg.id, quickEmoji);
-                                  }}
-                                >
-                                  <text className="chat-quick-react-emoji">{quickEmoji}</text>
-                                </view>
-                              );
-                            })}
-                            <view
-                              className="chat-quick-react-more-btn"
-                              accessibility-element={true}
-                              accessibility-label={t('chat.moreReactions')}
-                              accessibility-traits="button"
-                              bindtap={() => handleOpenReactionEmojiPicker(msg.id)}
-                            >
-                              <NavIcon name="plus" size={16} color={primaryIconColor} />
-                            </view>
-                          </view>
-                        )}
-
                         <view
                           className={
                             isOwn
-                              ? 'chat-msg-body-wrap chat-msg-body-wrap--own'
-                              : 'chat-msg-body-wrap chat-msg-body-wrap--peer'
+                              ? 'chat-msg-body-wrap chat-msg-body-wrap--own chat-msg-pressable'
+                              : 'chat-msg-body-wrap chat-msg-body-wrap--peer chat-msg-pressable'
                           }
                         >
+                          {isQuickReactOpen && (
+                            <view className={quickReactBarClass}>
+                              {QUICK_REACTION_EMOJIS.map((quickEmoji) => {
+                                const active = reactedEmojiSet.has(quickEmoji);
+                                return (
+                                  <view
+                                    key={`${msg.id}-qr-${quickEmoji}`}
+                                    className={
+                                      active
+                                        ? 'chat-quick-react-btn chat-quick-react-btn--active'
+                                        : 'chat-quick-react-btn'
+                                    }
+                                    accessibility-element={true}
+                                    accessibility-label={`${t('chat.reactToMessage')} ${quickEmoji}`}
+                                    accessibility-traits="button"
+                                    bindtap={() => {
+                                      void handleToggleReaction(msg.id, quickEmoji);
+                                    }}
+                                  >
+                                    <text className="chat-quick-react-emoji">{quickEmoji}</text>
+                                  </view>
+                                );
+                              })}
+                              <view
+                                className="chat-quick-react-more-btn"
+                                accessibility-element={true}
+                                accessibility-label={t('chat.moreReactions')}
+                                accessibility-traits="button"
+                                bindtap={() => handleOpenReactionEmojiPicker(msg.id)}
+                              >
+                                <NavIcon name="plus" size={16} color={primaryIconColor} />
+                              </view>
+                            </view>
+                          )}
+
                           {!!msg.content && (
                             <view
                               className={bubbleClassName}
-                              bindlongpress={() => {
-                                setQuickReactMessageId(msg.id);
-                              }}
+                              {...messageLongPressProps}
                             >
                               <text
                                 className={
@@ -3336,11 +3693,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                                 }
                                 accessibility-element={true}
                                 accessibility-label={getStickerLocalizedLabel(sticker, locale)}
-                                bindlongpress={() => {
-                                  if (!isOptimisticSticker) {
-                                    setQuickReactMessageId(msg.id);
-                                  }
-                                }}
+                                {...messageLongPressProps}
                               >
                                 <image
                                   className="chat-sticker-image"
@@ -3352,11 +3705,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                             ) : (
                               <view
                                 className={bubbleClassName}
-                                bindlongpress={() => {
-                                  if (!isOptimisticSticker) {
-                                    setQuickReactMessageId(msg.id);
-                                  }
-                                }}
+                                {...messageLongPressProps}
                               >
                                 <text
                                   className={
@@ -3399,14 +3748,15 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                                         accessibility-label={`${t('chat.viewPhoto')} ${att.fileName}`}
                                         accessibility-traits="button"
                                         bindtap={() => {
+                                          if (shouldSuppressMessageTap(msg.id)) {
+                                            return;
+                                          }
                                           void handleOpenMediaViewer(
                                             threadMediaAttachments,
                                             att.id,
                                           );
                                         }}
-                                        bindlongpress={() => {
-                                          setQuickReactMessageId(msg.id);
-                                        }}
+                                        {...messageLongPressProps}
                                       >
                                         <image
                                           className="chat-attachment-image"
@@ -3425,14 +3775,15 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                                       accessibility-label={`${t('chat.viewPhoto')} ${att.fileName}`}
                                       accessibility-traits="button"
                                       bindtap={() => {
+                                        if (shouldSuppressMessageTap(msg.id)) {
+                                          return;
+                                        }
                                         void handleOpenMediaViewer(
                                           threadMediaAttachments,
                                           att.id,
                                         );
                                       }}
-                                      bindlongpress={() => {
-                                        setQuickReactMessageId(msg.id);
-                                      }}
+                                      {...messageLongPressProps}
                                     >
                                       <NavIcon name="image" size={28} color={mutedIconColor} />
                                     </view>
@@ -3447,11 +3798,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                                       accessibility-label={`${t('chat.playVideo')} ${att.fileName}`}
                                       accessibility-traits="button"
                                       bindtap={() => {
+                                        if (shouldSuppressMessageTap(msg.id)) {
+                                          return;
+                                        }
                                         void handleOpenMediaViewer(threadMediaAttachments, att.id);
                                       }}
-                                      bindlongpress={() => {
-                                        setQuickReactMessageId(msg.id);
-                                      }}
+                                      {...messageLongPressProps}
                                     >
                                       <view className="chat-att-video-badge">
                                         <text className="chat-att-video-badge-text" text-maxline="1">
@@ -3472,11 +3824,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                                     accessibility-label={`${t('chat.downloadFile')} ${att.fileName}`}
                                     accessibility-traits="button"
                                     bindtap={() => {
+                                      if (shouldSuppressMessageTap(msg.id)) {
+                                        return;
+                                      }
                                       void handleDownloadAttachment(att);
                                     }}
-                                    bindlongpress={() => {
-                                      setQuickReactMessageId(msg.id);
-                                    }}
+                                    {...messageLongPressProps}
                                   >
                                     <view className="chat-file-icon-box">
                                       <NavIcon
@@ -3511,7 +3864,13 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                               }
                               accessibility-element={true}
                               accessibility-label={shared.title}
-                              bindtap={() => handleOpenSharedPost(shared)}
+                              bindtap={() => {
+                                if (shouldSuppressMessageTap(msg.id)) {
+                                  return;
+                                }
+                                handleOpenSharedPost(shared);
+                              }}
+                              {...messageLongPressProps}
                             >
                               <view className="chat-shared-post-badge">
                                 <text className="chat-shared-post-badge-text">
@@ -3608,8 +3967,6 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                           )}
                         </view>
                       </view>
-
-                      {!isOwn && reactTriggerButton}
                     </view>
 
                     {isLastInGroup && !!timeLabel && (
@@ -3843,26 +4200,34 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 <view className="chat-sheet-body">
                   {/* Conversation Summary */}
                   <view className="chat-info-summary">
-                    {resolvedHeaderAvatar && !failedImages[headerAvatarKey] ? (
-                      <image
-                        className="chat-avatar chat-avatar--lg"
-                        src={resolvedHeaderAvatar}
-                        mode="aspectFill"
-                        binderror={() => handleImageError(headerAvatarKey)}
-                      />
-                    ) : (
-                      <view
-                        className={
-                          isGroup
-                            ? 'chat-avatar chat-avatar--lg chat-avatar--group'
-                            : 'chat-avatar chat-avatar--lg chat-avatar--fallback'
-                        }
-                      >
-                        <text className="chat-avatar-text chat-avatar-text--lg">
-                          {convDisplay.initials}
-                        </text>
-                      </view>
-                    )}
+                    <view className="chat-avatar-wrap">
+                      {resolvedHeaderAvatar && !failedImages[headerAvatarKey] ? (
+                        <image
+                          className="chat-avatar chat-avatar--lg"
+                          src={resolvedHeaderAvatar}
+                          mode="aspectFill"
+                          binderror={() => handleImageError(headerAvatarKey)}
+                        />
+                      ) : (
+                        <view
+                          className={
+                            isGroup
+                              ? 'chat-avatar chat-avatar--lg chat-avatar--group'
+                              : 'chat-avatar chat-avatar--lg chat-avatar--fallback'
+                          }
+                        >
+                          <text className="chat-avatar-text chat-avatar-text--lg">
+                            {convDisplay.initials}
+                          </text>
+                        </view>
+                      )}
+                      {!isGroup && isPeerOnline && (
+                        <view
+                          className="chat-online-dot chat-online-dot--lg"
+                          accessibility-label={t('chat.onlineA11y')}
+                        />
+                      )}
+                    </view>
 
                     {isGroup && (
                       <view className="chat-group-avatar-actions">
@@ -4277,22 +4642,31 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                                 : `@${member.username}`
                               : `@${member.username}`;
                             const isEditingNick = editingNicknameMemberId === member.id;
+                            const memberPresence = resolveUserPresence(member, presenceByUserId);
 
                             return (
                               <view key={member.id} className="chat-member-roster-item">
                                 <view className="chat-member-roster-row">
-                                  {memberAvatar && !failedImages[memberImgKey] ? (
-                                    <image
-                                      className="chat-avatar chat-avatar--sm"
-                                      src={memberAvatar}
-                                      mode="aspectFill"
-                                      binderror={() => handleImageError(memberImgKey)}
-                                    />
-                                  ) : (
-                                    <view className="chat-avatar chat-avatar--sm chat-avatar--fallback">
-                                      <text className="chat-avatar-text">{memberInitials}</text>
-                                    </view>
-                                  )}
+                                  <view className="chat-avatar-wrap">
+                                    {memberAvatar && !failedImages[memberImgKey] ? (
+                                      <image
+                                        className="chat-avatar chat-avatar--sm"
+                                        src={memberAvatar}
+                                        mode="aspectFill"
+                                        binderror={() => handleImageError(memberImgKey)}
+                                      />
+                                    ) : (
+                                      <view className="chat-avatar chat-avatar--sm chat-avatar--fallback">
+                                        <text className="chat-avatar-text">{memberInitials}</text>
+                                      </view>
+                                    )}
+                                    {memberPresence.isOnline && (
+                                      <view
+                                        className="chat-online-dot chat-online-dot--sm"
+                                        accessibility-label={t('chat.onlineA11y')}
+                                      />
+                                    )}
+                                  </view>
 
                                   <view className="chat-member-roster-meta">
                                     <view className="chat-member-name-row">
@@ -4307,9 +4681,16 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                                         </view>
                                       )}
                                     </view>
-                                    <text className="chat-member-roster-handle" text-maxline="1">
-                                      {memberSubLabel}
-                                    </text>
+                                    <view className="chat-member-status-row">
+                                      <text className="chat-member-roster-handle" text-maxline="1">
+                                        {memberSubLabel}
+                                      </text>
+                                      {memberPresence.isOnline && (
+                                        <text className="chat-member-online-label" text-maxline="1">
+                                          {`· ${t('chat.onlineNow')}`}
+                                        </text>
+                                      )}
+                                    </view>
                                   </view>
 
                                   <view className="chat-member-row-actions">
@@ -5169,6 +5550,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                     const initials = getAuthorInitials(user.fullName, user.username);
                     const userAvatar = resolveMediaUrl(user.avatarUrl);
                     const userImgKey = `search-user-${user.id}`;
+                    const userPresence = resolveUserPresence(user, presenceByUserId);
                     return (
                       <view
                         key={user.id}
@@ -5179,18 +5561,26 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                           void handleStartDirectChat(user);
                         }}
                       >
-                        {userAvatar && !failedImages[userImgKey] ? (
-                          <image
-                            className="chat-avatar chat-avatar--sm"
-                            src={userAvatar}
-                            mode="aspectFill"
-                            binderror={() => handleImageError(userImgKey)}
-                          />
-                        ) : (
-                          <view className="chat-avatar chat-avatar--sm chat-avatar--fallback">
-                            <text className="chat-avatar-text">{initials}</text>
-                          </view>
-                        )}
+                        <view className="chat-avatar-wrap">
+                          {userAvatar && !failedImages[userImgKey] ? (
+                            <image
+                              className="chat-avatar chat-avatar--sm"
+                              src={userAvatar}
+                              mode="aspectFill"
+                              binderror={() => handleImageError(userImgKey)}
+                            />
+                          ) : (
+                            <view className="chat-avatar chat-avatar--sm chat-avatar--fallback">
+                              <text className="chat-avatar-text">{initials}</text>
+                            </view>
+                          )}
+                          {userPresence.isOnline && (
+                            <view
+                              className="chat-online-dot chat-online-dot--sm"
+                              accessibility-label={t('chat.onlineA11y')}
+                            />
+                          )}
+                        </view>
                         <view className="chat-person-meta">
                           <text className="chat-person-name" text-maxline="1">
                             {user.fullName || user.username}
@@ -5253,6 +5643,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 const unreadText = conv.unreadCount > 99 ? '99+' : String(conv.unreadCount);
                 const convAvatar = resolveMediaUrl(display.avatarUrl);
                 const convImgKey = `conv-${conv.id}-${convAvatar}`;
+                const convPeerPresence =
+                  !isGroup && conv.peerUser
+                    ? resolveUserPresence(conv.peerUser, presenceByUserId)
+                    : null;
 
                 return (
                   <view
@@ -5269,24 +5663,32 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                       setSelectedConversationId(conv.id);
                     }}
                   >
-                    {convAvatar && !failedImages[convImgKey] ? (
-                      <image
-                        className="chat-avatar"
-                        src={convAvatar}
-                        mode="aspectFill"
-                        binderror={() => handleImageError(convImgKey)}
-                      />
-                    ) : (
-                      <view
-                        className={
-                          isGroup
-                            ? 'chat-avatar chat-avatar--group'
-                            : 'chat-avatar chat-avatar--fallback'
-                        }
-                      >
-                        <text className="chat-avatar-text">{display.initials}</text>
-                      </view>
-                    )}
+                    <view className="chat-avatar-wrap">
+                      {convAvatar && !failedImages[convImgKey] ? (
+                        <image
+                          className="chat-avatar"
+                          src={convAvatar}
+                          mode="aspectFill"
+                          binderror={() => handleImageError(convImgKey)}
+                        />
+                      ) : (
+                        <view
+                          className={
+                            isGroup
+                              ? 'chat-avatar chat-avatar--group'
+                              : 'chat-avatar chat-avatar--fallback'
+                          }
+                        >
+                          <text className="chat-avatar-text">{display.initials}</text>
+                        </view>
+                      )}
+                      {!isGroup && convPeerPresence?.isOnline && (
+                        <view
+                          className="chat-online-dot"
+                          accessibility-label={t('chat.onlineA11y')}
+                        />
+                      )}
+                    </view>
 
                     <view className="chat-conv-body">
                       <view className="chat-conv-top-row">

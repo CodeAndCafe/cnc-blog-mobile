@@ -402,11 +402,13 @@ class MainActivity : AppCompatActivity() {
         webViewHost.dispatchBubbleStatusChanged(bubbleManager.getBubbleStatus().toJsonString())
         webViewHost.dispatchActiveBubblesChanged(bubbleManager.getActiveBubbleIdsReconciledJson())
         webViewHost.dispatchAppResumed()
+        webViewHost.dispatchAppForegroundChanged(true)
     }
 
     override fun onPause() {
         isActivityResumed = false
         ChatBubbleSseService.notifyMainAppBackground(this)
+        webViewHost.dispatchAppForegroundChanged(false)
         if (shouldPauseWebView(isCallSessionActive, isRequestingCallPermissions)) {
             webViewHost.onPause()
         }

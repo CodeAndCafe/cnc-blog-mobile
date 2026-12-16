@@ -26,6 +26,8 @@ import type {
   IChatMessage,
   IChatMessagesResponse,
   IChatParticipant,
+  IChatPresenceHeartbeatResponse,
+  IChatPresenceMapResponse,
   IChatReactionSummary,
   IChatReactionToggleResponse,
   IChatReadResponse,
@@ -33,6 +35,7 @@ import type {
   IChatStickerCatalogResponse,
   IChatStickerPack,
   IChatUserDirectory,
+  IChatUserPresence,
   IChatUsersResponse,
   ICommentDeleteResponse,
   ICommentItem,
@@ -75,6 +78,7 @@ import type {
   NotificationStreamPayload,
   OpenMediaViewerRequest,
   OpenMediaViewerResult,
+  PresenceClientKind,
   RawPostItem,
 } from '../types/models';
 import { POST_LOCALE_ORDER, isSupportedPostLocale } from '../utils/postLocalization';
@@ -645,6 +649,7 @@ interface RequestOptions {
   headers?: Record<string, string>;
   timeoutMs?: number;
   cache?: RequestCache;
+  keepalive?: boolean;
 }
 
 async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -655,6 +660,7 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
     headers = {},
     timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
     cache,
+    keepalive,
   } = options;
   const url = `${getApiBaseUrl()}${path}`;
   const effectiveToken = token !== undefined ? token : currentAuthToken;
@@ -717,6 +723,9 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
     };
     if (cache) {
       init.cache = cache;
+    }
+    if (keepalive) {
+      init.keepalive = true;
     }
     if (controller) {
       init.signal = controller.signal;
@@ -1883,16 +1892,67 @@ export function subscribeNotifications(
   };
 }
 
+function normalizeOnlineClients(raw: unknown): PresenceClientKind[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const seen = new Set<PresenceClientKind>();
+  const clients: PresenceClientKind[] = [];
+  for (const item of raw) {
+    if ((item === 'web' || item === 'mobile') && !seen.has(item)) {
+      seen.add(item);
+      clients.push(item);
+    }
+  }
+  return clients;
+}
+
+export function normalizeChatUserPresence(
+  raw: Partial<IChatUserPresence> | null | undefined,
+  fallbackUserId = '',
+): IChatUserPresence | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const userId =
+    typeof raw.userId === 'string' && raw.userId.trim().length > 0
+      ? raw.userId.trim()
+      : fallbackUserId.trim();
+  if (!userId) {
+    return null;
+  }
+  const lastSeenAt =
+    typeof raw.lastSeenAt === 'string' && raw.lastSeenAt.trim().length > 0
+      ? raw.lastSeenAt.trim()
+      : null;
+  return {
+    userId,
+    isOnline: Boolean(raw.isOnline),
+    onlineClients: normalizeOnlineClients(raw.onlineClients),
+    lastSeenAt,
+  };
+}
+
 function normalizeChatUser(
   raw: Partial<IChatUserDirectory> | null | undefined,
 ): IChatUserDirectory {
   const nickname = typeof raw?.nickname === 'string' ? raw.nickname.trim() : '';
+  const hasIsOnline = typeof raw?.isOnline === 'boolean';
+  const hasLastSeenAt = typeof raw?.lastSeenAt === 'string' || raw?.lastSeenAt === null;
+  const normalizedLastSeenAt =
+    typeof raw?.lastSeenAt === 'string' && raw.lastSeenAt.trim().length > 0
+      ? raw.lastSeenAt.trim()
+      : null;
+  const hasOnlineClients = Array.isArray(raw?.onlineClients);
   return {
     id: typeof raw?.id === 'string' ? raw.id : '',
     username: typeof raw?.username === 'string' ? raw.username : 'unknown',
     fullName: typeof raw?.fullName === 'string' ? raw.fullName : '',
     avatarUrl: resolveMediaUrl(raw?.avatarUrl),
     ...(nickname ? { nickname } : raw?.nickname === null ? { nickname: null } : {}),
+    ...(hasIsOnline ? { isOnline: raw?.isOnline } : {}),
+    ...(hasLastSeenAt ? { lastSeenAt: normalizedLastSeenAt } : {}),
+    ...(hasOnlineClients ? { onlineClients: normalizeOnlineClients(raw?.onlineClients) } : {}),
   };
 }
 
@@ -2898,8 +2958,85 @@ export function openMediaViewer(req: OpenMediaViewerRequest): Promise<OpenMediaV
   return Promise.resolve({ ok: false, error: 'bridge_unavailable' });
 }
 
-export function getChatStreamUrl(token: string): string {
-  return `${getApiBaseUrl()}${API_ENDPOINTS.CHAT}/stream?token=${encodeURIComponent(token)}`;
+export async function sendPresenceHeartbeat(
+  sessionId: string,
+  active: boolean,
+  token?: string,
+  options?: { keepalive?: boolean; client?: PresenceClientKind },
+): Promise<IChatPresenceHeartbeatResponse> {
+  const cleanSessionId = typeof sessionId === 'string' ? sessionId.trim().slice(0, 64) : '';
+  const client: PresenceClientKind = options?.client ?? 'mobile';
+  const keepalive = options?.keepalive ?? !active;
+  const raw = await apiRequest<Partial<IChatPresenceHeartbeatResponse>>(
+    `${API_ENDPOINTS.CHAT}/presence/heartbeat`,
+    {
+      method: 'POST',
+      body: {
+        sessionId: cleanSessionId,
+        client,
+        active: Boolean(active),
+      },
+      token,
+      timeoutMs: keepalive ? 5_000 : DEFAULT_REQUEST_TIMEOUT_MS,
+      keepalive,
+    },
+  );
+  return {
+    ok: raw?.ok !== false,
+    userId: typeof raw?.userId === 'string' ? raw.userId : '',
+    isOnline: Boolean(raw?.isOnline),
+    onlineClients: normalizeOnlineClients(raw?.onlineClients),
+    lastSeenAt:
+      typeof raw?.lastSeenAt === 'string' && raw.lastSeenAt.trim().length > 0
+        ? raw.lastSeenAt.trim()
+        : null,
+  };
+}
+
+export async function fetchChatPresence(
+  userIds?: string[],
+  token?: string,
+): Promise<IChatPresenceMapResponse> {
+  const cleanedIds = Array.isArray(userIds)
+    ? Array.from(
+        new Set(
+          userIds
+            .map((id) => (typeof id === 'string' ? id.trim() : ''))
+            .filter((id) => id.length > 0),
+        ),
+      ).slice(0, 100)
+    : [];
+  const query =
+    cleanedIds.length > 0 ? `?userIds=${encodeURIComponent(cleanedIds.join(','))}` : '';
+  const raw = await apiRequest<Partial<IChatPresenceMapResponse>>(
+    `${API_ENDPOINTS.CHAT}/presence${query}`,
+    { method: 'GET', token, cache: 'no-store' },
+  );
+  const presence: Record<string, IChatUserPresence> = {};
+  if (raw?.presence && typeof raw.presence === 'object') {
+    for (const [key, entry] of Object.entries(raw.presence)) {
+      const normalized = normalizeChatUserPresence(entry, key);
+      if (normalized && normalized.userId) {
+        presence[normalized.userId] = normalized;
+      }
+    }
+  }
+  return { presence };
+}
+
+export function getChatStreamUrl(
+  token: string,
+  options?: { presence?: 'active' | 'background'; sessionId?: string },
+): string {
+  const params = [`token=${encodeURIComponent(token)}`];
+  const presence = options?.presence ?? 'active';
+  if (presence) {
+    params.push(`presence=${encodeURIComponent(presence)}`);
+  }
+  if (typeof options?.sessionId === 'string' && options.sessionId.trim().length > 0) {
+    params.push(`sessionId=${encodeURIComponent(options.sessionId.trim().slice(0, 64))}`);
+  }
+  return `${getApiBaseUrl()}${API_ENDPOINTS.CHAT}/stream?${params.join('&')}`;
 }
 
 function normalizeCallStatus(raw: unknown): CallStatus {
@@ -3142,6 +3279,7 @@ export function subscribeChatStream(
   onStatusChange?: (connected: boolean) => void,
   onConnected?: (totalUnread: number) => void,
   onResync?: () => void,
+  streamOptions?: { presence?: 'active' | 'background'; sessionId?: string },
 ): ChatStreamSubscription {
   const trimmedToken = token.trim();
   if (!trimmedToken) {
@@ -3193,9 +3331,12 @@ export function subscribeChatStream(
           continue;
         }
         const memberNickFingerprint = conv.members
-          .map((m) => `${m.id}:${m.nickname ?? ''}`)
+          .map((m) => `${m.id}:${m.nickname ?? ''}:${m.isOnline ? 1 : 0}:${m.lastSeenAt ?? ''}`)
           .join(',');
-        const fingerprint = `${conv.lastMessageAt}|${conv.updatedAt}|${conv.unreadCount}|${conv.lastMessagePreview}|${conv.memberCount}|${conv.title}|${conv.avatarUrl ?? ''}|${memberNickFingerprint}`;
+        const peerPresenceFingerprint = conv.peerUser
+          ? `${conv.peerUser.isOnline ? 1 : 0}:${conv.peerUser.lastSeenAt ?? ''}`
+          : '';
+        const fingerprint = `${conv.lastMessageAt}|${conv.updatedAt}|${conv.unreadCount}|${conv.lastMessagePreview}|${conv.memberCount}|${conv.title}|${conv.avatarUrl ?? ''}|${peerPresenceFingerprint}|${memberNickFingerprint}`;
         const prev = knownConversations.get(conv.id);
         if (prev !== fingerprint) {
           knownConversations.set(conv.id, fingerprint);
@@ -3306,6 +3447,39 @@ export function subscribeChatStream(
     void runChatPoll();
   };
 
+  const handlePresenceUpdated = (event: Event) => {
+    if (disposed) {
+      return;
+    }
+    const msg = event as MessageEvent;
+    if (typeof msg.data !== 'string' || !msg.data) {
+      return;
+    }
+    try {
+      const parsed = JSON.parse(msg.data) as Partial<IChatUserPresence>;
+      const normalized = normalizeChatUserPresence(parsed);
+      if (!normalized) {
+        return;
+      }
+      onEvent({
+        kind: 'presence_updated',
+        totalUnread: 0,
+        conversation: null,
+        message: null,
+        call: null,
+        conversationId: null,
+        readerUserId: null,
+        lastReadAt: null,
+        userId: normalized.userId,
+        isOnline: normalized.isOnline,
+        onlineClients: normalized.onlineClients,
+        lastSeenAt: normalized.lastSeenAt,
+      });
+    } catch {
+      // ignore malformed presence SSE payloads
+    }
+  };
+
   const handleChat = (event: Event) => {
     if (disposed) {
       return;
@@ -3317,6 +3491,32 @@ export function subscribeChatStream(
     try {
       const parsed = JSON.parse(msg.data) as Partial<ChatStreamPayload>;
       if (!parsed || typeof parsed.kind !== 'string') {
+        return;
+      }
+      if (parsed.kind === 'presence_updated') {
+        const normalizedPresence = normalizeChatUserPresence({
+          userId: typeof parsed.userId === 'string' ? parsed.userId : '',
+          isOnline: Boolean(parsed.isOnline),
+          onlineClients: Array.isArray(parsed.onlineClients) ? parsed.onlineClients : [],
+          lastSeenAt: typeof parsed.lastSeenAt === 'string' ? parsed.lastSeenAt : null,
+        });
+        if (!normalizedPresence) {
+          return;
+        }
+        onEvent({
+          kind: 'presence_updated',
+          totalUnread: 0,
+          conversation: null,
+          message: null,
+          call: null,
+          conversationId: null,
+          readerUserId: null,
+          lastReadAt: null,
+          userId: normalizedPresence.userId,
+          isOnline: normalizedPresence.isOnline,
+          onlineClients: normalizedPresence.onlineClients,
+          lastSeenAt: normalizedPresence.lastSeenAt,
+        });
         return;
       }
       const normalizedCall = parsed.call ? normalizeChatCall(parsed.call) : null;
@@ -3364,6 +3564,7 @@ export function subscribeChatStream(
       activeEs.onerror = null;
       activeEs.removeEventListener('connected', handleConnected);
       activeEs.removeEventListener('chat', handleChat);
+      activeEs.removeEventListener('presence_updated', handlePresenceUpdated);
       activeEs.removeEventListener('resync', handleResync);
       activeEs.close();
     } catch {
@@ -3417,11 +3618,12 @@ export function subscribeChatStream(
     }
     closeEventSource();
     try {
-      const nextEs = new EventSourceCtor(getChatStreamUrl(trimmedToken));
+      const nextEs = new EventSourceCtor(getChatStreamUrl(trimmedToken, streamOptions));
       nextEs.onopen = handleOpen;
       nextEs.onerror = handleError;
       nextEs.addEventListener('connected', handleConnected);
       nextEs.addEventListener('chat', handleChat);
+      nextEs.addEventListener('presence_updated', handlePresenceUpdated);
       nextEs.addEventListener('resync', handleResync);
       es = nextEs;
     } catch {

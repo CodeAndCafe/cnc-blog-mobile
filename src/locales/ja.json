@@ -226,7 +226,12 @@
     "nicknameSaved": "ニックネームを更新しました。",
     "nicknameCleared": "ニックネームを解除しました。",
     "nicknameTooLong": "ニックネームは最大 {{max}} 文字です。",
-    "nicknameSaveError": "ニックネームを保存できませんでした。もう一度お試しください。"
+    "nicknameSaveError": "ニックネームを保存できませんでした。もう一度お試しください。",
+    "onlineNow": "オンライン",
+    "activeAgo": "最終オンライン: {{time}}",
+    "activeJustNow": "たった今オンライン",
+    "membersOnlineCount": "{{total}}人のメンバー · {{online}}人がオンライン",
+    "onlineA11y": "オンライン"
   },
   "chatBubble": {
     "title": "Android チャットバブル",

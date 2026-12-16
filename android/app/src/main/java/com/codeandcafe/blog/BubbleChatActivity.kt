@@ -176,6 +176,7 @@ class BubbleChatActivity : AppCompatActivity() {
         MainActivity.notifyBubbleOpened(currentConversationId)
         webViewHost.onResume()
         webViewHost.dispatchBubbleStatusChanged(bubbleManager.getBubbleStatus().toJsonString())
+        webViewHost.dispatchAppForegroundChanged(true)
     }
 
     override fun onPause() {
@@ -183,6 +184,7 @@ class BubbleChatActivity : AppCompatActivity() {
         currentConversationId?.takeIf { it.isNotBlank() }?.let { convId ->
             ChatBubbleSseService.removeActiveBubbleConversation(convId)
         }
+        webViewHost.dispatchAppForegroundChanged(false)
         webViewHost.onPause()
         super.onPause()
     }

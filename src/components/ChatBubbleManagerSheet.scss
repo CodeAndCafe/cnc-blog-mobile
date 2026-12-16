@@ -295,6 +295,35 @@
   box-shadow: var(--shadow-card), inset 0 0 0 1.5px var(--focus-ring);
 }
 
+.bubble-manager-avatar-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.bubble-manager-online-dot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 999px;
+  background-color: #22c55e;
+  border: 2px solid var(--surface-card);
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.bubble-manager-online-dot--chip {
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--surface-control-tonal);
+}
+
 .bubble-manager-row-avatar {
   width: 42px;
   height: 42px;
@@ -375,6 +404,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.bubble-manager-row-sub--online {
+  color: var(--success-ink);
+  font-weight: 600;
 }
 
 .bubble-manager-row-actions {

@@ -444,12 +444,36 @@ export interface NotificationStreamPayload {
   notificationId?: string | null;
 }
 
+export type PresenceClientKind = 'web' | 'mobile';
+
+export interface IChatUserPresence {
+  userId: string;
+  isOnline: boolean;
+  onlineClients: PresenceClientKind[];
+  lastSeenAt: string | null;
+}
+
+export interface IChatPresenceHeartbeatResponse {
+  ok: boolean;
+  userId: string;
+  isOnline: boolean;
+  onlineClients: PresenceClientKind[];
+  lastSeenAt: string | null;
+}
+
+export interface IChatPresenceMapResponse {
+  presence: Record<string, IChatUserPresence>;
+}
+
 export interface IChatUserDirectory {
   id: string;
   username: string;
   fullName: string;
   avatarUrl: string;
   nickname?: string | null;
+  isOnline?: boolean;
+  lastSeenAt?: string | null;
+  onlineClients?: PresenceClientKind[];
 }
 
 export interface IChatParticipant extends IChatUserDirectory {
@@ -618,6 +642,7 @@ export type ChatStreamEventKind =
   | 'conversation_created'
   | 'conversation_updated'
   | 'conversation_read'
+  | 'presence_updated'
   | 'call_started'
   | 'call_updated'
   | 'call_ended';
@@ -636,6 +661,10 @@ export interface ChatStreamPayload {
   emoji?: string | null;
   reacted?: boolean | null;
   reactions?: IChatReactionSummary[] | null;
+  userId?: string | null;
+  isOnline?: boolean | null;
+  onlineClients?: PresenceClientKind[] | null;
+  lastSeenAt?: string | null;
 }
 
 export interface IChatUsersResponse {

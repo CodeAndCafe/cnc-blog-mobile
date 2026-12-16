@@ -226,7 +226,12 @@
     "nicknameSaved": "Đã cập nhật biệt danh thành viên.",
     "nicknameCleared": "Đã xóa biệt danh thành viên.",
     "nicknameTooLong": "Biệt danh tối đa {{max}} ký tự.",
-    "nicknameSaveError": "Không lưu được biệt danh. Bạn thử lại nhé."
+    "nicknameSaveError": "Không lưu được biệt danh. Bạn thử lại nhé.",
+    "onlineNow": "Đang hoạt động",
+    "activeAgo": "Hoạt động {{time}}",
+    "activeJustNow": "Hoạt động vừa xong",
+    "membersOnlineCount": "{{total}} thành viên · {{online}} đang hoạt động",
+    "onlineA11y": "Đang hoạt động"
   },
   "chatBubble": {
     "title": "Bong bóng chat Android",

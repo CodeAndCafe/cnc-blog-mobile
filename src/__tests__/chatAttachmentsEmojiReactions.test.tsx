@@ -778,13 +778,16 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       expect(container.querySelector('.chat-emoji-sheet-overlay')).toBeNull();
     });
 
-    // 2. Open quick-react bar via bindlongpress on bubble -> bar renders OUTSIDE .chat-bubble
+    // 2. Permanent inline trigger buttons are hidden; open quick-react bar via bindlongpress -> bar renders OUTSIDE .chat-bubble
+    expect(container.querySelector('.chat-react-trigger-btn')).toBeNull();
     const bubble = container.querySelector('.chat-bubble')!;
     triggerLynxBindEvent(bubble, 'longpress');
     await waitFor(() => {
       const quickBar = container.querySelector('.chat-quick-react-bar');
       expect(quickBar).not.toBeNull();
       expect(bubble.contains(quickBar)).toBe(false);
+      expect(container.querySelector('.chat-reaction-scrim')).not.toBeNull();
+      expect(container.querySelector('.chat-msg-row--selected')).not.toBeNull();
     });
 
     // Tap 👍 -> optimistic pill appears and reconciles with server
@@ -795,11 +798,12 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       expect(pill).not.toBeNull();
       expect(pill?.textContent).toContain('👍');
       expect(pill?.textContent).toContain('1');
+      expect(container.querySelector('.chat-quick-react-bar')).toBeNull();
     });
 
-    // 3. Test rollback on error when adding 🔥 via accessible quick-react trigger button
+    // 3. Test rollback on error when adding 🔥 via long-press floating bar
     failNextReaction = true;
-    fireEvent.tap(container.querySelector('.chat-react-trigger-btn')!);
+    triggerLynxBindEvent(container.querySelector('.chat-bubble')!, 'longpress');
     await waitFor(() => {
       expect(container.querySelector('.chat-quick-react-bar')).not.toBeNull();
     });
