@@ -38,6 +38,11 @@ class CallNotificationManager(context: Context) {
     )
 
     fun ensureChannel() {
+        ensureIncomingCallChannel()
+        ensureActiveCallChannel()
+    }
+
+    private fun ensureIncomingCallChannel() {
         val nm = notificationManager ?: return
         if (nm.getNotificationChannel(CHANNEL_ID) != null) {
             return
@@ -62,6 +67,29 @@ class CallNotificationManager(context: Context) {
             vibrationPattern = INCOMING_VIBRATION_PATTERN
             setSound(ringtoneUri, audioAttributes)
             setShowBadge(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                setAllowBubbles(false)
+            }
+        }
+        nm.createNotificationChannel(channel)
+    }
+
+    private fun ensureActiveCallChannel() {
+        val nm = notificationManager ?: return
+        if (nm.getNotificationChannel(ACTIVE_CALL_CHANNEL_ID) != null) {
+            return
+        }
+        val channel = NotificationChannel(
+            ACTIVE_CALL_CHANNEL_ID,
+            appContext.getString(R.string.call_active_channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = appContext.getString(R.string.call_active_channel_description)
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+            enableLights(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 setAllowBubbles(false)
@@ -141,6 +169,12 @@ class CallNotificationManager(context: Context) {
                 Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
+        val declineIntent = Intent(appContext, CallNotificationActionReceiver::class.java).apply {
+            action = ACTION_DECLINE_CALL
+            data = buildDeclineCallUri(callId)
+            putExtra(EXTRA_CALL_ID, callId)
+            putExtra(EXTRA_CONVERSATION_ID, conversationId)
+        }
 
         val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val bodyPendingIntent = PendingIntent.getActivity(
@@ -155,6 +189,12 @@ class CallNotificationManager(context: Context) {
             answerIntent,
             pendingFlags,
         )
+        val declinePendingIntent = PendingIntent.getBroadcast(
+            appContext,
+            declineRequestCodeForCall(callId),
+            declineIntent,
+            pendingFlags,
+        )
 
         val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_chat)
@@ -163,15 +203,26 @@ class CallNotificationManager(context: Context) {
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
             .setAutoCancel(true)
             .setTimeoutAfter(INCOMING_CALL_TIMEOUT_MS)
             .setContentIntent(bodyPendingIntent)
+            .setFullScreenIntent(bodyPendingIntent, true)
+            .addAction(
+                0,
+                appContext.getString(R.string.call_incoming_action_decline),
+                declinePendingIntent,
+            )
             .addAction(
                 0,
                 appContext.getString(R.string.call_incoming_action_answer),
                 answerPendingIntent,
             )
             .build()
+            .apply {
+                // Loop ringtone continuously until answered, declined, or timed out (45s).
+                flags = flags or Notification.FLAG_INSISTENT
+            }
 
         val notificationId = notificationIdForCall(callId)
         return try {
@@ -226,10 +277,78 @@ class CallNotificationManager(context: Context) {
         }
     }
 
+    fun showOngoingCall(title: String? = null, isVideo: Boolean = false): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+
+        ensureActiveCallChannel()
+
+        val contentTitle = title?.trim().orEmpty()
+            .ifEmpty { appContext.getString(R.string.call_active_default_title) }
+        val contentText = if (isVideo) {
+            appContext.getString(R.string.call_active_video_text)
+        } else {
+            appContext.getString(R.string.call_active_audio_text)
+        }
+
+        val returnIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val returnPendingIntent = PendingIntent.getActivity(
+            appContext,
+            ACTIVE_CALL_REQUEST_CODE,
+            returnIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val notification = NotificationCompat.Builder(appContext, ACTIVE_CALL_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notification_chat)
+            .setContentTitle(contentTitle)
+            .setContentText(contentText)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setSilent(true)
+            .setUsesChronometer(true)
+            .setWhen(System.currentTimeMillis())
+            .setContentIntent(returnPendingIntent)
+            .build()
+
+        return try {
+            NotificationManagerCompat.from(appContext).notify(ACTIVE_CALL_NOTIFICATION_ID, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun cancelOngoingCall() {
+        try {
+            NotificationManagerCompat.from(appContext).cancel(ACTIVE_CALL_NOTIFICATION_ID)
+        } catch (_: Throwable) {
+            // Ignore cancellation failures.
+        }
+    }
+
     companion object {
         const val CHANNEL_ID = "incoming_calls"
+        const val ACTIVE_CALL_CHANNEL_ID = "active_calls"
         const val ACTION_OPEN_CALL = "com.codeandcafe.blog.action.OPEN_CALL"
+        const val ACTION_DECLINE_CALL = "com.codeandcafe.blog.action.DECLINE_CALL"
         const val EXTRA_CALL_ACTION_JSON = "com.codeandcafe.blog.extra.CALL_ACTION_JSON"
+        const val EXTRA_CALL_ID = "com.codeandcafe.blog.extra.CALL_ID"
+        const val EXTRA_CONVERSATION_ID = "com.codeandcafe.blog.extra.CONVERSATION_ID"
 
         const val CALL_TYPE_AUDIO = "audio"
         const val CALL_TYPE_VIDEO = "video"
@@ -237,15 +356,19 @@ class CallNotificationManager(context: Context) {
         const val CALL_ACTION_INCOMING = "incoming"
         const val CALL_ACTION_START = "start"
         const val CALL_ACTION_JOIN = "join"
+        const val CALL_ACTION_DECLINE = "decline"
 
         const val INCOMING_CALL_TIMEOUT_MS = 45_000L
 
         private val INCOMING_VIBRATION_PATTERN = longArrayOf(0L, 450L, 250L, 450L)
 
         // Disjoint from ChatBubbleManager (20k/40k/60k) and ChatBubbleSseService (19_901..19_902).
+        internal const val ACTIVE_CALL_NOTIFICATION_ID = 79_900
+        private const val ACTIVE_CALL_REQUEST_CODE = 79_901
         private const val CALL_NOTIFICATION_ID_BASE = 80_000
         private const val CALL_BODY_REQUEST_CODE_BASE = 100_000
         private const val CALL_ANSWER_REQUEST_CODE_BASE = 120_000
+        private const val CALL_DECLINE_REQUEST_CODE_BASE = 140_000
         private const val REQUEST_CODE_MASK = 0x00003FFF
 
         private val activeCallsLock = Any()
@@ -328,6 +451,11 @@ class CallNotificationManager(context: Context) {
             return CALL_ANSWER_REQUEST_CODE_BASE + slot
         }
 
+        internal fun declineRequestCodeForCall(callId: String): Int {
+            val slot = abs(callId.trim().hashCode()) and REQUEST_CODE_MASK
+            return CALL_DECLINE_REQUEST_CODE_BASE + slot
+        }
+
         internal fun buildCallDeepLinkUri(callId: String, action: String): Uri {
             return Uri.Builder()
                 .scheme("https")
@@ -335,6 +463,16 @@ class CallNotificationManager(context: Context) {
                 .path("/_mobile/call")
                 .appendQueryParameter("callId", callId.trim())
                 .appendQueryParameter("action", normalizeCallAction(action))
+                .build()
+        }
+
+        internal fun buildDeclineCallUri(callId: String): Uri {
+            return Uri.Builder()
+                .scheme("https")
+                .authority(MobileWebViewHost.APP_DOMAIN)
+                .path("/_mobile/call")
+                .appendQueryParameter("callId", callId.trim())
+                .appendQueryParameter("action", CALL_ACTION_DECLINE)
                 .build()
         }
 

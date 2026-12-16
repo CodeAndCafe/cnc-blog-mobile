@@ -2,6 +2,7 @@ package com.codeandcafe.blog
 
 import android.Manifest
 import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -278,13 +279,84 @@ class CallNativeHelpersTest {
         val notifId = CallNotificationManager.notificationIdForCall("call-alpha")
         val bodyCode = CallNotificationManager.bodyRequestCodeForCall("call-alpha")
         val answerCode = CallNotificationManager.answerRequestCodeForCall("call-alpha")
+        val declineCode = CallNotificationManager.declineRequestCodeForCall("call-alpha")
 
         assertEquals(notifId, CallNotificationManager.notificationIdForCall("  call-alpha  "))
         assertTrue(notifId in 80_000 until 96_384)
         assertTrue(bodyCode in 100_000 until 116_384)
         assertTrue(answerCode in 120_000 until 136_384)
+        assertTrue(declineCode in 140_000 until 156_384)
         assertNotEquals(notifId, bodyCode)
         assertNotEquals(bodyCode, answerCode)
+        assertNotEquals(answerCode, declineCode)
+        assertNotEquals(CallNotificationManager.ACTIVE_CALL_NOTIFICATION_ID, notifId)
+    }
+
+    @Test
+    fun backgroundSseService_runsWheneverAuthenticatedRegardlessOfBubbleSupport() {
+        assertTrue(ChatBubbleSseService.shouldRunBackgroundSseService(hasAuthSession = true))
+        assertFalse(ChatBubbleSseService.shouldRunBackgroundSseService(hasAuthSession = false))
+    }
+
+    @Test
+    fun callNotificationActionReceiver_buildsEncodedDeclineUrl() {
+        assertEquals(
+            "https://api.codeandcafe.com/api/chat/calls/call-42/decline",
+            CallNotificationActionReceiver.buildDeclineCallUrl(
+                "https://api.codeandcafe.com/",
+                " call-42 ",
+            ),
+        )
+        assertEquals(
+            "https://api.codeandcafe.com/api/chat/calls/call%2F42/decline",
+            CallNotificationActionReceiver.buildDeclineCallUrl(
+                "https://api.codeandcafe.com",
+                "call/42",
+            ),
+        )
+    }
+
+    @Test
+    fun callAudioManager_resolvesIncomingAlertBehaviorByRingerMode() {
+        val normal = CallAudioManager.resolveIncomingAlertBehavior(AudioManager.RINGER_MODE_NORMAL)
+        assertTrue(normal.playRingtone)
+        assertTrue(normal.vibrate)
+
+        val vibrate = CallAudioManager.resolveIncomingAlertBehavior(AudioManager.RINGER_MODE_VIBRATE)
+        assertFalse(vibrate.playRingtone)
+        assertTrue(vibrate.vibrate)
+
+        val silent = CallAudioManager.resolveIncomingAlertBehavior(AudioManager.RINGER_MODE_SILENT)
+        assertFalse(silent.playRingtone)
+        assertFalse(silent.vibrate)
+    }
+
+    @Test
+    fun mainActivity_neverPausesWebViewDuringActiveCallOrPermissionDialog() {
+        assertTrue(
+            MainActivity.shouldPauseWebView(
+                isCallSessionActive = false,
+                isRequestingCallPermissions = false,
+            ),
+        )
+        assertFalse(
+            MainActivity.shouldPauseWebView(
+                isCallSessionActive = true,
+                isRequestingCallPermissions = false,
+            ),
+        )
+        assertFalse(
+            MainActivity.shouldPauseWebView(
+                isCallSessionActive = false,
+                isRequestingCallPermissions = true,
+            ),
+        )
+        assertFalse(
+            MainActivity.shouldPauseWebView(
+                isCallSessionActive = true,
+                isRequestingCallPermissions = true,
+            ),
+        )
     }
 
     @Test

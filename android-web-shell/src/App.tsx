@@ -13,6 +13,7 @@ import {
   type ChatCallDto,
 } from './call/callBridgeTypes';
 import { LiveKitCallOverlay } from './call/LiveKitCallOverlay';
+import { startIncomingRingtone, stopCallTone } from './call/callRingtone';
 import {
   deliverFileUploadResult,
   downloadFileInBrowser,
@@ -21,6 +22,12 @@ import {
   pickAndUploadFileInBrowser,
   requestNativeFilePickAndUpload,
 } from './file/fileBridgeHelper';
+import {
+  parseMediaViewerRequest,
+  type MediaViewerItem,
+  type MediaViewerState,
+} from './media/mediaBridgeTypes';
+import { MediaViewerOverlay } from './media/MediaViewerOverlay';
 
 type ThemeMode = 'dark' | 'light';
 type ThemePreference = 'system' | 'dark' | 'light';
@@ -61,6 +68,7 @@ interface ExtendedAndroidBridge extends NativeAndroidBridge {
   setCallAudioMode?: (active: boolean, speakerOn: boolean) => boolean;
   setSpeakerphone?: (enabled: boolean) => boolean;
   setKeepScreenOn?: (enabled: boolean) => boolean;
+  setIncomingCallAlert?: (active: boolean) => boolean;
   openCallInMainApp?: (payloadJson: string) => boolean;
   pickAndUploadFile?: (requestJson: string) => boolean;
   downloadFile?: (requestJson: string) => boolean;
@@ -88,6 +96,7 @@ declare global {
     __cncBubbleStatusChanged?: (statusJson: string) => void;
     __cncCallPermissionsResult?: (statusJson: string) => void;
     __cncCallAction?: (payloadJson: string) => void;
+    __cncAppResumed?: () => void;
     __cncFileUploadResult?: (payloadJson: string) => void;
   }
 }
@@ -602,7 +611,12 @@ export function App() {
   const themePreferenceRef = useRef<ThemePreference>(initialProps.themePreference);
   const themePresetRef = useRef<ThemePresetId>(initialProps.themePreset);
   const systemThemeRef = useRef<ThemeMode>(initialProps.systemTheme);
+  const activeLocaleRef = useRef<LocaleCode>(initialProps.locale);
   const safeAreaRef = useRef<{ safeAreaTop: number; safeAreaBottom: number }>({
+    safeAreaTop: initialProps.safeAreaTop,
+    safeAreaBottom: initialProps.safeAreaBottom,
+  });
+  const [safeAreaInsets, setSafeAreaInsets] = useState<{ safeAreaTop: number; safeAreaBottom: number }>({
     safeAreaTop: initialProps.safeAreaTop,
     safeAreaBottom: initialProps.safeAreaBottom,
   });
@@ -612,6 +626,8 @@ export function App() {
   });
   const lastViewportHeightRef = useRef<number>(0);
   const lynxReadyRef = useRef<boolean>(false);
+  const callReadyRef = useRef<boolean>(false);
+  const lastAppResumedEmitRef = useRef<number>(0);
   const pendingOpenConversationRef = useRef<string | null>(null);
   const pendingCloseChatThreadRef = useRef<boolean>(false);
   const pendingBubbleStatusRef = useRef<NativeChatBubbleStatus | null>(null);
@@ -623,27 +639,37 @@ export function App() {
   callSessionRef.current = callSession;
   const callMinimizedRef = useRef<boolean>(callMinimized);
   callMinimizedRef.current = callMinimized;
+  const [mediaViewerState, setMediaViewerState] = useState<MediaViewerState | null>(null);
+  const mediaViewerStateRef = useRef<MediaViewerState | null>(mediaViewerState);
+  mediaViewerStateRef.current = mediaViewerState;
 
   const syncAndroidCanGoBack = useCallback(() => {
     const bridge = getAndroidBridge();
     if (bridge && typeof bridge.setCanGoBack === 'function') {
-      const overlayBlocksBack = Boolean(callSessionRef.current) && !callMinimizedRef.current;
+      const overlayBlocksBack =
+        (Boolean(callSessionRef.current) && !callMinimizedRef.current) ||
+        Boolean(mediaViewerStateRef.current);
       bridge.setCanGoBack(lynxCanGoBackRef.current || overlayBlocksBack);
     }
   }, []);
 
   useEffect(() => {
     syncAndroidCanGoBack();
-  }, [callSession, callMinimized, syncAndroidCanGoBack]);
+  }, [callSession, callMinimized, mediaViewerState, syncAndroidCanGoBack]);
 
   useLayoutEffect(() => {
     themePreferenceRef.current = initialProps.themePreference;
     themePresetRef.current = initialProps.themePreset;
     systemThemeRef.current = initialProps.systemTheme;
+    activeLocaleRef.current = initialProps.locale;
     safeAreaRef.current = {
       safeAreaTop: initialProps.safeAreaTop,
       safeAreaBottom: initialProps.safeAreaBottom,
     };
+    setSafeAreaInsets({
+      safeAreaTop: initialProps.safeAreaTop,
+      safeAreaBottom: initialProps.safeAreaBottom,
+    });
     setActiveTheme(initialProps.theme);
     applyDocumentTheme(initialProps.theme, initialProps.themePreset);
   }, [
@@ -651,6 +677,7 @@ export function App() {
     initialProps.themePreference,
     initialProps.themePreset,
     initialProps.systemTheme,
+    initialProps.locale,
     initialProps.safeAreaTop,
     initialProps.safeAreaBottom,
   ]);
@@ -677,6 +704,8 @@ export function App() {
             themePresetRef.current = preset;
             const resolved = resolveTheme(themePreferenceRef.current, systemThemeRef.current);
             applyDocumentTheme(resolved, preset);
+          } else if (key === 'locale') {
+            activeLocaleRef.current = normalizeLocale(value);
           }
           if (bridge && typeof bridge.setStorage === 'function') {
             bridge.setStorage(key, value);
@@ -921,10 +950,45 @@ export function App() {
           return { closed: false };
         }
 
+        case 'call.ready': {
+          callReadyRef.current = true;
+          if (pendingCallActionRef.current && lynxViewRef.current) {
+            const queuedCallAction = pendingCallActionRef.current;
+            pendingCallActionRef.current = null;
+            lynxViewRef.current.sendGlobalEvent('callDeepLink', [queuedCallAction]);
+          }
+          return { ok: true };
+        }
+
+        case 'call.setIncomingAlert': {
+          const active = Boolean(data?.active);
+          if (bridge && typeof bridge.setIncomingCallAlert === 'function') {
+            stopCallTone();
+            try {
+              const ok = Boolean(bridge.setIncomingCallAlert(active));
+              return { ok };
+            } catch {
+              return { ok: false };
+            }
+          }
+          if (active) {
+            startIncomingRingtone();
+          } else {
+            stopCallTone();
+          }
+          return { ok: true };
+        }
+
         case 'call.joinSession': {
           const parsed = parseCallJoinSessionPayload(data);
           if (!parsed) {
             return { ok: false };
+          }
+          stopCallTone();
+          try {
+            bridge?.setIncomingCallAlert?.(false);
+          } catch {
+            // Ignore native alert stop errors.
           }
           const enriched: CallJoinSessionPayload = {
             ...parsed,
@@ -941,6 +1005,12 @@ export function App() {
 
         case 'call.endSession': {
           const targetId = typeof data?.callId === 'string' ? data.callId.trim() : '';
+          stopCallTone();
+          try {
+            bridge?.setIncomingCallAlert?.(false);
+          } catch {
+            // Ignore native alert stop errors.
+          }
           if (!targetId || callSessionRef.current?.call.id === targetId) {
             callSessionRef.current = null;
             callMinimizedRef.current = false;
@@ -959,6 +1029,12 @@ export function App() {
           }
           if (callSessionRef.current?.call.id === incomingCall.id) {
             if (isTerminalCallStatus(incomingCall.status)) {
+              stopCallTone();
+              try {
+                bridge?.setIncomingCallAlert?.(false);
+              } catch {
+                // Ignore native alert stop errors.
+              }
               callSessionRef.current = null;
               callMinimizedRef.current = false;
               setCallSession(null);
@@ -1016,6 +1092,17 @@ export function App() {
           return downloadFileInBrowser(req);
         }
 
+        case 'media.openViewer': {
+          const parsed = parseMediaViewerRequest(data, activeLocaleRef.current);
+          if (!parsed) {
+            return { ok: false, error: 'invalid_media' };
+          }
+          mediaViewerStateRef.current = parsed;
+          setMediaViewerState(parsed);
+          syncAndroidCanGoBack();
+          return { ok: true };
+        }
+
         default:
           return undefined;
       }
@@ -1048,6 +1135,12 @@ export function App() {
         syncAndroidCanGoBack();
         return;
       }
+      if (mediaViewerStateRef.current) {
+        mediaViewerStateRef.current = null;
+        setMediaViewerState(null);
+        syncAndroidCanGoBack();
+        return;
+      }
       lynxViewRef.current?.sendGlobalEvent('androidBack', []);
     };
     window.__cncCallPermissionsResult = (statusJson: string) => {
@@ -1059,7 +1152,7 @@ export function App() {
     window.__cncCallAction = (payloadJson: string) => {
       const parsed = parseCallDeepLinkPayload(payloadJson);
       if (!parsed) return;
-      if (lynxReadyRef.current && lynxViewRef.current) {
+      if (callReadyRef.current && lynxViewRef.current) {
         lynxViewRef.current.sendGlobalEvent('callDeepLink', [parsed]);
       } else {
         pendingCallActionRef.current = parsed;
@@ -1120,6 +1213,7 @@ export function App() {
       const safeAreaBottom =
         typeof bottom === 'number' && Number.isFinite(bottom) && bottom >= 0 ? bottom : 0;
       safeAreaRef.current = { safeAreaTop, safeAreaBottom };
+      setSafeAreaInsets({ safeAreaTop, safeAreaBottom });
       if (lynxViewRef.current) {
         lynxViewRef.current.globalProps = {
           ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
@@ -1273,19 +1367,44 @@ export function App() {
         }
       }
     };
+    const emitAppResumed = () => {
+      const now = Date.now();
+      if (now - lastAppResumedEmitRef.current < 1000) {
+        return;
+      }
+      lastAppResumedEmitRef.current = now;
+      if (lynxReadyRef.current && lynxViewRef.current) {
+        lynxViewRef.current.sendGlobalEvent('appResumed', [{ ts: now }]);
+      }
+    };
+    const handleResumeSignal = () => {
+      syncLiveBubbleStatus();
+      emitAppResumed();
+    };
+    window.__cncAppResumed = () => {
+      handleResumeSignal();
+    };
     const handleVisibilityChange = () => {
       if (document.visibilityState === 'visible') {
-        syncLiveBubbleStatus();
+        handleResumeSignal();
       }
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('focus', syncLiveBubbleStatus);
+    window.addEventListener('focus', handleResumeSignal);
+    window.addEventListener('online', emitAppResumed);
 
     return () => {
+      stopCallTone();
+      try {
+        getAndroidBridge()?.setIncomingCallAlert?.(false);
+      } catch {
+        // Ignore teardown alert cleanup errors.
+      }
       delete window.__cncAndroidBack;
       delete window.__cncCallPermissionsResult;
       delete window.__cncFileUploadResult;
       delete window.__cncCallAction;
+      delete window.__cncAppResumed;
       delete window.__cncSsoSession;
       delete window.__cncOpenConversation;
       delete window.__cncCloseChatThread;
@@ -1294,7 +1413,8 @@ export function App() {
       delete window.__cncSafeAreaInsets;
       delete window.__cncImeInsets;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', syncLiveBubbleStatus);
+      window.removeEventListener('focus', handleResumeSignal);
+      window.removeEventListener('online', emitAppResumed);
       visualViewport?.removeEventListener?.('resize', handleHostViewportResize);
       window.removeEventListener('resize', handleHostViewportResize);
       hostResizeObserver?.disconnect();
@@ -1314,6 +1434,7 @@ export function App() {
     if (!el) return;
 
     lynxReadyRef.current = false;
+    callReadyRef.current = false;
     setShellState('loading');
     setErrorMessage('');
 
@@ -1351,11 +1472,6 @@ export function App() {
         const queuedStatus = pendingBubbleStatusRef.current;
         pendingBubbleStatusRef.current = null;
         lynxViewRef.current?.sendGlobalEvent('bubbleStatusChanged', [queuedStatus]);
-      }
-      if (pendingCallActionRef.current) {
-        const queuedCallAction = pendingCallActionRef.current;
-        pendingCallActionRef.current = null;
-        lynxViewRef.current?.sendGlobalEvent('callDeepLink', [queuedCallAction]);
       }
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
@@ -1436,6 +1552,30 @@ export function App() {
     syncAndroidCanGoBack();
   }, [syncAndroidCanGoBack]);
 
+  const handleCloseMediaViewer = useCallback(() => {
+    mediaViewerStateRef.current = null;
+    setMediaViewerState(null);
+    syncAndroidCanGoBack();
+  }, [syncAndroidCanGoBack]);
+
+  const handleDownloadMediaItem = useCallback(async (item: MediaViewerItem) => {
+    const req = parseFileDownloadRequest({
+      url: item.downloadUrl,
+      filename: item.fileName,
+      mimeType: item.mimeType,
+      token: item.token,
+    });
+    if (!req) {
+      return { ok: false, error: 'invalid_url' };
+    }
+    const bridge = getAndroidBridge();
+    if (bridge && typeof bridge.downloadFile === 'function') {
+      const ok = Boolean(bridge.downloadFile(JSON.stringify(req)));
+      return { ok, ...(ok ? {} : { error: 'download_failed' }) };
+    }
+    return downloadFileInBrowser(req);
+  }, []);
+
   const handleReload = () => {
     setReloadKey((prev) => prev + 1);
   };
@@ -1488,6 +1628,15 @@ export function App() {
           </button>
         </div>
       )}
+
+      <MediaViewerOverlay
+        state={mediaViewerState}
+        onClose={handleCloseMediaViewer}
+        onDownload={handleDownloadMediaItem}
+        containerMode="viewport"
+        safeAreaTop={safeAreaInsets.safeAreaTop}
+        safeAreaBottom={safeAreaInsets.safeAreaBottom}
+      />
 
       <LiveKitCallOverlay
         session={callSession}

@@ -103,6 +103,7 @@ export interface AndroidCallBridgeLike {
   setCallAudioMode?: (active: boolean, speakerOn: boolean) => boolean;
   setSpeakerphone?: (enabled: boolean) => boolean;
   setKeepScreenOn?: (enabled: boolean) => boolean;
+  setIncomingCallAlert?: (active: boolean) => boolean;
   openCallInMainApp?: (payloadJson: string) => boolean;
 }
 

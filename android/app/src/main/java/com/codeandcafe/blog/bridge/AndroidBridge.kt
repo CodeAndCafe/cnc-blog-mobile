@@ -51,6 +51,7 @@ class AndroidBridge(
     private val onSetCallAudioMode: (Boolean, Boolean) -> Boolean = { _, _ -> false },
     private val onSetSpeakerphone: (Boolean) -> Boolean = { false },
     private val onSetKeepScreenOn: (Boolean) -> Boolean = { false },
+    private val onSetIncomingCallAlert: (Boolean) -> Boolean = { false },
     private val onOpenCallInMainApp: (String) -> Boolean = { false },
     private val onPickAndUploadFile: (String) -> Boolean = { false },
     private val onDownloadFile: (String) -> Boolean = { false },
@@ -289,6 +290,11 @@ class AndroidBridge(
     @JavascriptInterface
     fun setKeepScreenOn(enabled: Boolean): Boolean {
         return onSetKeepScreenOn(enabled)
+    }
+
+    @JavascriptInterface
+    fun setIncomingCallAlert(active: Boolean): Boolean {
+        return onSetIncomingCallAlert(active)
     }
 
     @JavascriptInterface

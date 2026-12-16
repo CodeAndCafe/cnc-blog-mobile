@@ -161,9 +161,7 @@ class ChatBubbleSseService : Service() {
     }
 
     private fun isEligibleToRun(): Boolean {
-        return vault.hasAuthSession() &&
-            vault.isSystemBubbleEnabled() &&
-            bubbleManager.isBubblesSupported()
+        return shouldRunBackgroundSseService(hasAuthSession = vault.hasAuthSession())
     }
 
     private fun stopAllAndFinish() {
@@ -277,7 +275,7 @@ class ChatBubbleSseService : Service() {
         while (sseActive.get()) {
             val token = vault.getToken()?.trim().orEmpty()
             val myUserId = vault.getUserId()?.trim().orEmpty()
-            if (token.isEmpty() || myUserId.isEmpty() || !vault.isSystemBubbleEnabled()) {
+            if (token.isEmpty() || myUserId.isEmpty()) {
                 sseActive.set(false)
                 return
             }
@@ -390,7 +388,8 @@ class ChatBubbleSseService : Service() {
         val parsed = parseChatSseEventJson(dataJson) ?: return
 
         if (parsed.kind == "conversation_read") {
-            if (shouldDismissOnConversationRead(
+            if (bubbleManager.isBubblesSupported() &&
+                shouldDismissOnConversationRead(
                     readerUserId = parsed.readerUserId,
                     myUserId = myUserId,
                     conversationId = parsed.conversationId,
@@ -402,7 +401,8 @@ class ChatBubbleSseService : Service() {
             return
         }
 
-        if (!shouldPostBackgroundBubble(
+        if (!bubbleManager.isBubblesSupported() ||
+            !shouldPostBackgroundBubble(
                 kind = parsed.kind,
                 senderId = parsed.senderId,
                 myUserId = myUserId,
@@ -498,11 +498,7 @@ class ChatBubbleSseService : Service() {
         fun startServiceIfEligible(context: Context): Boolean {
             val appCtx = context.applicationContext
             val vault = SecurePrefsVault(appCtx)
-            val bubbleManager = ChatBubbleManager(appCtx)
-            if (!vault.hasAuthSession() ||
-                !vault.isSystemBubbleEnabled() ||
-                !bubbleManager.isBubblesSupported()
-            ) {
+            if (!shouldRunBackgroundSseService(hasAuthSession = vault.hasAuthSession())) {
                 return false
             }
             val intent = Intent(appCtx, ChatBubbleSseService::class.java).apply {
@@ -574,6 +570,10 @@ class ChatBubbleSseService : Service() {
         internal fun computeReconnectBackoffMs(attempt: Int): Long {
             val clampedShift = attempt.coerceIn(0, 4)
             return (SSE_BACKOFF_MIN_MS shl clampedShift).coerceAtMost(SSE_BACKOFF_MAX_MS)
+        }
+
+        internal fun shouldRunBackgroundSseService(hasAuthSession: Boolean): Boolean {
+            return hasAuthSession
         }
 
         internal fun shouldPostBackgroundBubble(

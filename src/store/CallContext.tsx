@@ -40,6 +40,7 @@ import { useApp } from './AppContext';
 const CallContext = createContext<CallContextValue | null>(null);
 
 const BRIDGE_CALL_TIMEOUT_MS = 600;
+const INCOMING_RING_TIMEOUT_MS = 45_000;
 
 interface NativeBridgeLike {
   call?: (
@@ -296,6 +297,7 @@ export function CallProvider({ children }: CallProviderProps) {
   const pendingDeepLinkRef = useRef<CallDeepLinkPayload | null>(null);
   const leavingCallIdsRef = useRef<Set<string>>(new Set());
   const callStateSeqRef = useRef<number>(0);
+  const incomingAlertActiveRef = useRef<boolean>(false);
 
   const tokenRef = useRef<string | null>(auth.token);
   tokenRef.current = auth.token;
@@ -314,6 +316,13 @@ export function CallProvider({ children }: CallProviderProps) {
 
   const clearCallError = useCallback(() => {
     setCallError(null);
+  }, []);
+
+  const stopIncomingAlertNow = useCallback(() => {
+    if (incomingAlertActiveRef.current) {
+      incomingAlertActiveRef.current = false;
+      callBridgeFireAndForget('call.setIncomingAlert', { active: false });
+    }
   }, []);
 
   const formatCallApiError = useCallback((err: unknown, fallbackKey: string): string => {
@@ -523,6 +532,7 @@ export function CallProvider({ children }: CallProviderProps) {
       }
       incomingCallRef.current = null;
       setIncomingCall(null);
+      stopIncomingAlertNow();
       activeCallRef.current = call;
       setActiveCall(call);
       setSessionPhase('connecting');
@@ -540,7 +550,7 @@ export function CallProvider({ children }: CallProviderProps) {
         currentUserId: userIdRef.current || tokenRes.identity,
       });
     },
-    [],
+    [stopIncomingAlertNow],
   );
 
   const startCall = useCallback(
@@ -693,6 +703,7 @@ export function CallProvider({ children }: CallProviderProps) {
       if (incomingCallRef.current?.id === targetId) {
         incomingCallRef.current = null;
         setIncomingCall(null);
+        stopIncomingAlertNow();
       }
       const activeToken = tokenRef.current;
       if (!activeToken) {
@@ -707,7 +718,7 @@ export function CallProvider({ children }: CallProviderProps) {
         // Non-fatal if call already ended
       }
     },
-    [applyCallUpdate],
+    [applyCallUpdate, stopIncomingAlertNow],
   );
 
   const leaveActiveCall = useCallback(
@@ -798,6 +809,10 @@ export function CallProvider({ children }: CallProviderProps) {
         openChat(payload.conversationId);
       }
 
+      if (payload.callId && (payload.action === 'join' || payload.action === 'incoming')) {
+        dismissedIncomingIdsRef.current.delete(payload.callId);
+      }
+
       if (payload.action === 'start') {
         if (payload.conversationId) {
           await startCall(payload.conversationId, payload.callType ?? 'audio');
@@ -842,6 +857,7 @@ export function CallProvider({ children }: CallProviderProps) {
           isLiveCallStatus(cached.status) &&
           (!payload.callId || cached.id === payload.callId)
         ) {
+          dismissedIncomingIdsRef.current.delete(cached.id);
           if (activeCallRef.current?.id !== cached.id) {
             incomingCallRef.current = cached;
             setIncomingCall(cached);
@@ -856,6 +872,7 @@ export function CallProvider({ children }: CallProviderProps) {
             isLiveCallStatus(fetched.status) &&
             (!payload.callId || fetched.id === payload.callId)
           ) {
+            dismissedIncomingIdsRef.current.delete(fetched.id);
             setActiveCallsByConversation((prev) => ({
               ...prev,
               [fetched.conversationId]: fetched,
@@ -876,6 +893,7 @@ export function CallProvider({ children }: CallProviderProps) {
   // Initial config + active call hydration when logged in, cleanup on logout
   useEffect(() => {
     if (!auth.token) {
+      stopIncomingAlertNow();
       if (activeCallRef.current) {
         callBridgeFireAndForget('call.endSession', {
           callId: activeCallRef.current.id,
@@ -918,7 +936,64 @@ export function CallProvider({ children }: CallProviderProps) {
     return () => {
       cancelled = true;
     };
-  }, [auth.token, handleDeepLinkAction, refreshActiveCalls]);
+  }, [auth.token, handleDeepLinkAction, refreshActiveCalls, stopIncomingAlertNow]);
+
+  // Synchronize native foreground incoming call ringtone/vibration with incomingCall state
+  const hasIncomingAlert = Boolean(!isBubbleMode && incomingCall && !activeCall);
+  useEffect(() => {
+    if (hasIncomingAlert) {
+      incomingAlertActiveRef.current = true;
+      callBridgeFireAndForget('call.setIncomingAlert', { active: true });
+      return () => {
+        stopIncomingAlertNow();
+      };
+    }
+    stopIncomingAlertNow();
+    return undefined;
+  }, [hasIncomingAlert, stopIncomingAlertNow]);
+
+  // 45s client-side incoming ring timeout matching Web CallProvider & backend reaper
+  useEffect(() => {
+    if (isBubbleMode || !incomingCall) {
+      return;
+    }
+    const callId = incomingCall.id;
+    const convId = incomingCall.conversationId;
+    const startedMs = incomingCall.startedAt ? Date.parse(incomingCall.startedAt) : NaN;
+    const remainingMs = Number.isNaN(startedMs)
+      ? INCOMING_RING_TIMEOUT_MS
+      : Math.max(
+          1_000,
+          Math.min(
+            INCOMING_RING_TIMEOUT_MS,
+            startedMs + INCOMING_RING_TIMEOUT_MS - Date.now(),
+          ),
+        );
+
+    const timer = setTimeout(() => {
+      dismissedIncomingIdsRef.current.add(callId);
+      stopIncomingAlertNow();
+      if (incomingCallRef.current?.id === callId) {
+        incomingCallRef.current = null;
+        setIncomingCall(null);
+      }
+      if (convId) {
+        setActiveCallsByConversation((prev) => {
+          if (prev[convId]?.id === callId && prev[convId]?.status === 'ringing') {
+            const next = { ...prev };
+            delete next[convId];
+            return next;
+          }
+          return prev;
+        });
+      }
+      void refreshActiveCalls();
+    }, remainingMs);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [incomingCall, isBubbleMode, refreshActiveCalls, stopIncomingAlertNow]);
 
   // Subscribe to shared chat SSE stream events & reconnect resyncs
   useEffect(() => {
@@ -1030,6 +1105,7 @@ export function CallProvider({ children }: CallProviderProps) {
     emitter.addListener('callSessionState', handleSessionState);
     emitter.addListener('callActionRequested', handleActionRequested);
     emitter.addListener('callDeepLink', handleDeepLink);
+    callBridgeFireAndForget('call.ready', { ready: true });
 
     return () => {
       try {

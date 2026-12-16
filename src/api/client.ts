@@ -29,6 +29,9 @@ import type {
   IChatReactionSummary,
   IChatReactionToggleResponse,
   IChatReadResponse,
+  IChatSticker,
+  IChatStickerCatalogResponse,
+  IChatStickerPack,
   IChatUserDirectory,
   IChatUsersResponse,
   ICommentDeleteResponse,
@@ -68,7 +71,10 @@ import type {
   IUploadImageResponse,
   IUserProfile,
   LanguageCode,
+  MediaViewerItem,
   NotificationStreamPayload,
+  OpenMediaViewerRequest,
+  OpenMediaViewerResult,
   RawPostItem,
 } from '../types/models';
 import { POST_LOCALE_ORDER, isSupportedPostLocale } from '../utils/postLocalization';
@@ -97,10 +103,13 @@ export const API_ENDPOINTS = {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 const SSE_ERROR_FALLBACK_THRESHOLD = 3;
+const EVENT_SOURCE_OPEN = 1;
 const EVENT_SOURCE_CLOSED = 2;
 const COMMENT_POLL_INTERVAL_MS = 15_000;
 const NOTIFICATION_POLL_INTERVAL_MS = 30_000;
 const CHAT_POLL_INTERVAL_MS = 6_000;
+const CHAT_SSE_RECONNECT_BASE_MS = 1_500;
+const CHAT_SSE_RECONNECT_MAX_MS = 20_000;
 
 const CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/g;
 const SAFE_HTTP_URL_REGEX = /^https?:\/\/[^/\s\\]+/i;
@@ -110,6 +119,7 @@ const SAFE_RASTER_DATA_URI_REGEX =
 export class ApiError extends Error {
   status: number;
   code?: string;
+  retryAfterMs?: number;
   details?: unknown;
 
   constructor(status: number, message: string, details?: unknown) {
@@ -118,9 +128,17 @@ export class ApiError extends Error {
     this.status = status;
     this.details = details;
     if (details && typeof details === 'object') {
-      const maybeCode = (details as { code?: unknown }).code;
+      const rec = details as { code?: unknown; error?: unknown; retryAfterMs?: unknown };
+      const maybeCode = rec.code ?? rec.error;
       if (typeof maybeCode === 'string' && maybeCode.trim().length > 0) {
         this.code = maybeCode.trim();
+      }
+      if (
+        typeof rec.retryAfterMs === 'number' &&
+        Number.isFinite(rec.retryAfterMs) &&
+        rec.retryAfterMs > 0
+      ) {
+        this.retryAfterMs = rec.retryAfterMs;
       }
     }
   }
@@ -1911,9 +1929,69 @@ function normalizeSharedPost(
   };
 }
 
-function normalizeChatAttachmentKind(raw: unknown): ChatAttachmentKind {
-  if (raw === 'image' || raw === 'video' || raw === 'audio' || raw === 'file') {
-    return raw;
+export const SAFE_CHAT_VIDEO_MIMES = new Set<string>([
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/ogg',
+  'video/x-m4v',
+]);
+
+export const SAFE_CHAT_IMAGE_MIMES = new Set<string>([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'image/avif',
+]);
+
+function normalizeMimeTypeBase(mimeType?: string | null): string {
+  if (typeof mimeType !== 'string') {
+    return '';
+  }
+  return mimeType.split(';')[0].trim().toLowerCase();
+}
+
+export function isSafeChatVideoMime(mimeType?: string | null): boolean {
+  return SAFE_CHAT_VIDEO_MIMES.has(normalizeMimeTypeBase(mimeType));
+}
+
+export function isSafeChatImageMime(mimeType?: string | null): boolean {
+  return SAFE_CHAT_IMAGE_MIMES.has(normalizeMimeTypeBase(mimeType));
+}
+
+export function isChatVideoAttachment(
+  att: Pick<IChatAttachment, 'kind' | 'mimeType'> | null | undefined,
+): boolean {
+  if (!att) {
+    return false;
+  }
+  return att.kind === 'video' || isSafeChatVideoMime(att.mimeType);
+}
+
+export function isChatImageAttachment(
+  att: Pick<IChatAttachment, 'kind' | 'mimeType'> | null | undefined,
+): boolean {
+  if (!att) {
+    return false;
+  }
+  const baseMime = normalizeMimeTypeBase(att.mimeType);
+  if (baseMime === 'image/svg+xml') {
+    return false;
+  }
+  return att.kind === 'image';
+}
+
+function normalizeChatAttachmentKind(raw: unknown, mimeType = ''): ChatAttachmentKind {
+  const baseMime = normalizeMimeTypeBase(mimeType);
+  if (baseMime === 'image/svg+xml') {
+    return 'file';
+  }
+  if (raw === 'video' || isSafeChatVideoMime(baseMime)) {
+    return 'video';
+  }
+  if (raw === 'image') {
+    return 'image';
   }
   return 'file';
 }
@@ -1929,18 +2007,19 @@ export function normalizeChatAttachment(
   if (!id && !downloadUrl) {
     return null;
   }
+  const mimeType =
+    typeof raw.mimeType === 'string' && raw.mimeType.trim()
+      ? raw.mimeType.trim()
+      : 'application/octet-stream';
   return {
     id,
     fileName: typeof raw.fileName === 'string' && raw.fileName.trim() ? raw.fileName.trim() : 'file',
-    mimeType:
-      typeof raw.mimeType === 'string' && raw.mimeType.trim()
-        ? raw.mimeType.trim()
-        : 'application/octet-stream',
+    mimeType,
     sizeBytes:
       typeof raw.sizeBytes === 'number' && Number.isFinite(raw.sizeBytes) && raw.sizeBytes >= 0
         ? Math.floor(raw.sizeBytes)
         : 0,
-    kind: normalizeChatAttachmentKind(raw.kind),
+    kind: normalizeChatAttachmentKind(raw.kind, mimeType),
     downloadUrl: downloadUrl || (id ? `${API_ENDPOINTS.CHAT}/attachments/${id}/download` : ''),
   };
 }
@@ -2025,6 +2104,99 @@ export function resolveChatAttachmentUrl(
   return `${baseUrl}${separator}${queryParts.join('&')}`;
 }
 
+export function normalizeChatSticker(
+  raw: Partial<IChatSticker> | null | undefined,
+): IChatSticker | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  const packId = typeof raw.packId === 'string' ? raw.packId.trim() : '';
+  const url = resolveMediaUrl(raw.url);
+  if (!id || !packId || !url) {
+    return null;
+  }
+  const rawLabel =
+    raw.label && typeof raw.label === 'object'
+      ? (raw.label as Partial<Record<LanguageCode, unknown>>)
+      : null;
+  const fallbackLabel = id;
+  const vi =
+    typeof rawLabel?.vi === 'string' && rawLabel.vi.trim().length > 0
+      ? rawLabel.vi.trim()
+      : fallbackLabel;
+  const en =
+    typeof rawLabel?.en === 'string' && rawLabel.en.trim().length > 0
+      ? rawLabel.en.trim()
+      : vi;
+  const ja =
+    typeof rawLabel?.ja === 'string' && rawLabel.ja.trim().length > 0
+      ? rawLabel.ja.trim()
+      : en;
+  const keywords = Array.isArray(raw.keywords)
+    ? raw.keywords.filter((kw): kw is string => typeof kw === 'string' && kw.trim().length > 0)
+    : undefined;
+  const width =
+    typeof raw.width === 'number' && Number.isFinite(raw.width) && raw.width > 0
+      ? Math.floor(raw.width)
+      : 512;
+  const height =
+    typeof raw.height === 'number' && Number.isFinite(raw.height) && raw.height > 0
+      ? Math.floor(raw.height)
+      : 512;
+
+  return {
+    packId,
+    id,
+    url,
+    label: { vi, en, ja },
+    ...(keywords && keywords.length > 0 ? { keywords } : {}),
+    width,
+    height,
+  };
+}
+
+export function normalizeChatStickerPack(
+  raw: Partial<IChatStickerPack> | null | undefined,
+): IChatStickerPack | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (!id) {
+    return null;
+  }
+  const stickers = Array.isArray(raw.stickers)
+    ? raw.stickers
+        .map((item) => normalizeChatSticker({ ...item, packId: item?.packId || id }))
+        .filter((item): item is IChatSticker => item !== null)
+    : [];
+  if (stickers.length === 0) {
+    return null;
+  }
+  const iconUrl = resolveMediaUrl(raw.iconUrl) || stickers[0].url;
+  return {
+    id,
+    name: name || id,
+    iconUrl,
+    stickers,
+  };
+}
+
+export async function getChatStickers(): Promise<IChatStickerCatalogResponse> {
+  const raw = await apiRequest<Partial<IChatStickerCatalogResponse>>(
+    `${API_ENDPOINTS.CHAT}/stickers`,
+    { method: 'GET', token: null },
+  );
+  const packs = Array.isArray(raw?.packs)
+    ? raw.packs
+        .map((pack) => normalizeChatStickerPack(pack))
+        .filter((pack): pack is IChatStickerPack => pack !== null)
+    : [];
+  return { packs };
+}
+
 export function normalizeChatMessage(
   raw: Partial<IChatMessage> | null | undefined,
 ): IChatMessage {
@@ -2034,6 +2206,7 @@ export function normalizeChatMessage(
         .filter((att): att is IChatAttachment => att !== null)
     : [];
   const reactions = normalizeChatReactions(raw?.reactions);
+  const sticker = normalizeChatSticker(raw?.sticker);
 
   return {
     id: typeof raw?.id === 'string' ? raw.id : '',
@@ -2043,6 +2216,7 @@ export function normalizeChatMessage(
     sharedPost: normalizeSharedPost(raw?.sharedPost),
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(reactions.length > 0 ? { reactions } : {}),
+    ...(sticker ? { sticker } : {}),
     createdAt: typeof raw?.createdAt === 'string' ? raw.createdAt : '',
   };
 }
@@ -2204,6 +2378,12 @@ export async function sendChatMessage(
   }
   if (typeof payload.sharedPostRef === 'string' && payload.sharedPostRef.trim().length > 0) {
     body.sharedPostRef = payload.sharedPostRef.trim();
+  }
+  if (typeof payload.stickerPackId === 'string' && payload.stickerPackId.trim().length > 0) {
+    body.stickerPackId = payload.stickerPackId.trim();
+  }
+  if (typeof payload.stickerId === 'string' && payload.stickerId.trim().length > 0) {
+    body.stickerId = payload.stickerId.trim();
   }
   const raw = await apiRequest<Partial<ISendChatMessageResponse>>(
     `${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(conversationId)}/messages`,
@@ -2474,6 +2654,130 @@ export function downloadFile(req: FileDownloadRequest): Promise<FileDownloadResu
   return Promise.resolve({ ok: false, error: 'bridge_unavailable' });
 }
 
+const MEDIA_VIEWER_BRIDGE_TIMEOUT_MS = 10_000;
+
+export function openMediaViewer(req: OpenMediaViewerRequest): Promise<OpenMediaViewerResult> {
+  if (!Array.isArray(req.items) || req.items.length === 0) {
+    return Promise.resolve({ ok: false, error: 'empty_items' });
+  }
+
+  const effectiveBase = getEffectiveApiBaseUrl();
+  const normalizedItems: MediaViewerItem[] = [];
+  const rawInitialIndex = Number.isFinite(req.initialIndex) ? Math.floor(req.initialIndex) : 0;
+  const clampedRawIndex = Math.max(0, Math.min(rawInitialIndex, req.items.length - 1));
+  let mappedInitialIndex: number | null = null;
+
+  for (let i = 0; i < req.items.length; i += 1) {
+    const item = req.items[i];
+    if (!item || (item.kind !== 'image' && item.kind !== 'video')) {
+      continue;
+    }
+    const cleanInline =
+      typeof item.inlineUrl === 'string'
+        ? item.inlineUrl.replace(CONTROL_CHAR_REGEX, '').trim()
+        : '';
+    const cleanDownload =
+      typeof item.downloadUrl === 'string'
+        ? item.downloadUrl.replace(CONTROL_CHAR_REGEX, '').trim()
+        : '';
+    if (
+      !cleanInline ||
+      !cleanDownload ||
+      isDangerousMediaScheme(cleanInline) ||
+      isDangerousMediaScheme(cleanDownload)
+    ) {
+      continue;
+    }
+    const resolvedInline = cleanInline.startsWith('/')
+      ? `${effectiveBase}${cleanInline}`
+      : cleanInline;
+    const resolvedDownload = cleanDownload.startsWith('/')
+      ? `${effectiveBase}${cleanDownload}`
+      : cleanDownload;
+    const effectiveToken =
+      item.token !== undefined ? item.token : (currentAuthToken ?? undefined);
+
+    if (i === clampedRawIndex) {
+      mappedInitialIndex = normalizedItems.length;
+    }
+
+    normalizedItems.push({
+      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `media-${i}`,
+      kind: item.kind,
+      inlineUrl: resolvedInline,
+      downloadUrl: resolvedDownload,
+      fileName:
+        typeof item.fileName === 'string' && item.fileName.trim() ? item.fileName.trim() : 'media',
+      mimeType:
+        typeof item.mimeType === 'string' && item.mimeType.trim()
+          ? item.mimeType.trim()
+          : item.kind === 'video'
+            ? 'video/mp4'
+            : 'image/jpeg',
+      sizeBytes:
+        typeof item.sizeBytes === 'number' && Number.isFinite(item.sizeBytes) && item.sizeBytes >= 0
+          ? Math.floor(item.sizeBytes)
+          : 0,
+      ...(effectiveToken ? { token: effectiveToken } : {}),
+    });
+  }
+
+  if (normalizedItems.length === 0) {
+    return Promise.resolve({ ok: false, error: 'invalid_media' });
+  }
+
+  const fallbackIndex = mappedInitialIndex ?? rawInitialIndex;
+  const clampedIndex = Math.max(0, Math.min(fallbackIndex, normalizedItems.length - 1));
+  const payload: OpenMediaViewerRequest = {
+    items: normalizedItems,
+    initialIndex: clampedIndex,
+    ...(req.locale ? { locale: req.locale } : {}),
+  };
+
+  const bridge = getNativeModulesRuntime()?.bridge;
+  if (bridge && typeof bridge.call === 'function') {
+    return new Promise<OpenMediaViewerResult>((resolve) => {
+      let settled = false;
+      const finish = (result: OpenMediaViewerResult) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        resolve(result);
+      };
+
+      const timer = setTimeout(() => {
+        finish({ ok: false, error: 'timeout' });
+      }, MEDIA_VIEWER_BRIDGE_TIMEOUT_MS);
+
+      try {
+        bridge.call?.(
+          'media.openViewer',
+          payload as unknown as Record<string, unknown>,
+          (raw: unknown) => {
+            const rec = unwrapBridgePayload(raw);
+            if (!rec) {
+              finish({ ok: false, error: 'invalid_result' });
+              return;
+            }
+            const ok = Boolean(rec.ok);
+            const error =
+              typeof rec.error === 'string' && rec.error.trim().length > 0
+                ? rec.error.trim()
+                : undefined;
+            finish({ ok, ...(error ? { error } : {}) });
+          },
+        );
+      } catch {
+        finish({ ok: false, error: 'bridge_error' });
+      }
+    });
+  }
+
+  return Promise.resolve({ ok: false, error: 'bridge_unavailable' });
+}
+
 export function getChatStreamUrl(token: string): string {
   return `${getApiBaseUrl()}${API_ENDPOINTS.CHAT}/stream?token=${encodeURIComponent(token)}`;
 }
@@ -2708,22 +3012,29 @@ export async function endChatCall(
   };
 }
 
+export type ChatStreamSubscription = (() => void) & {
+  reconnect: () => void;
+};
+
 export function subscribeChatStream(
   token: string,
   onEvent: (payload: ChatStreamPayload) => void,
   onStatusChange?: (connected: boolean) => void,
   onConnected?: (totalUnread: number) => void,
   onResync?: () => void,
-): () => void {
+): ChatStreamSubscription {
   const trimmedToken = token.trim();
   if (!trimmedToken) {
     onStatusChange?.(false);
-    return () => {};
+    return Object.assign(() => {}, { reconnect: () => {} });
   }
 
   let disposed = false;
   let es: EventSource | null = null;
+  let isStreamOpen = false;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let reconnectAttempt = 0;
   let pollInFlight = false;
   let consecutiveErrors = 0;
 
@@ -2734,6 +3045,13 @@ export function subscribeChatStream(
     if (pollTimer !== null) {
       clearInterval(pollTimer);
       pollTimer = null;
+    }
+  };
+
+  const clearReconnectTimer = () => {
+    if (reconnectTimer !== null) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
     }
   };
 
@@ -2785,7 +3103,16 @@ export function subscribeChatStream(
         });
       }
       lastTotalUnread = res.totalUnread;
-    } catch {
+
+      // Also resync active/incoming calls while SSE is degraded in fallback polling mode.
+      onResync?.();
+    } catch (err: unknown) {
+      if (err instanceof ApiError && err.status === 401) {
+        disposed = true;
+        stopPolling();
+        clearReconnectTimer();
+        closeEventSource();
+      }
       if (!disposed) {
         onStatusChange?.(false);
       }
@@ -2809,33 +3136,15 @@ export function subscribeChatStream(
   };
 
   const EventSourceCtor = resolveEventSource();
-  if (!EventSourceCtor) {
-    onStatusChange?.(false);
-    startPolling();
-    return () => {
-      disposed = true;
-      stopPolling();
-      onStatusChange?.(false);
-    };
-  }
-
-  try {
-    es = new EventSourceCtor(getChatStreamUrl(trimmedToken));
-  } catch {
-    onStatusChange?.(false);
-    startPolling();
-    return () => {
-      disposed = true;
-      stopPolling();
-      onStatusChange?.(false);
-    };
-  }
 
   const handleOpen = () => {
     if (disposed) {
       return;
     }
+    isStreamOpen = true;
     consecutiveErrors = 0;
+    reconnectAttempt = 0;
+    clearReconnectTimer();
     stopPolling();
     onStatusChange?.(true);
   };
@@ -2844,7 +3153,10 @@ export function subscribeChatStream(
     if (disposed) {
       return;
     }
+    isStreamOpen = true;
     consecutiveErrors = 0;
+    reconnectAttempt = 0;
+    clearReconnectTimer();
     stopPolling();
     onStatusChange?.(true);
     const msg = event as MessageEvent;
@@ -2918,6 +3230,7 @@ export function subscribeChatStream(
   };
 
   const closeEventSource = () => {
+    isStreamOpen = false;
     if (!es) {
       return;
     }
@@ -2935,32 +3248,102 @@ export function subscribeChatStream(
     }
   };
 
-  es.onopen = handleOpen;
-  es.onerror = () => {
+  const scheduleReconnect = (immediate = false) => {
+    if (disposed || !EventSourceCtor) {
+      return;
+    }
+    if (immediate) {
+      clearReconnectTimer();
+      reconnectAttempt = 0;
+      openEventSource();
+      return;
+    }
+    if (reconnectTimer !== null) {
+      return;
+    }
+    const delayMs = Math.min(
+      CHAT_SSE_RECONNECT_BASE_MS * Math.pow(2, Math.min(reconnectAttempt, 4)),
+      CHAT_SSE_RECONNECT_MAX_MS,
+    );
+    reconnectAttempt += 1;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (!disposed) {
+        openEventSource();
+      }
+    }, delayMs);
+  };
+
+  const handleError = () => {
     if (disposed) {
       return;
     }
+    isStreamOpen = false;
     consecutiveErrors += 1;
     onStatusChange?.(false);
-    if (isEventSourceClosed(es)) {
+    if (isEventSourceClosed(es) || consecutiveErrors >= SSE_ERROR_FALLBACK_THRESHOLD) {
       closeEventSource();
       startPolling(true);
-      return;
-    }
-    if (consecutiveErrors >= SSE_ERROR_FALLBACK_THRESHOLD) {
-      startPolling(true);
+      scheduleReconnect(false);
     }
   };
-  es.addEventListener('connected', handleConnected);
-  es.addEventListener('chat', handleChat);
-  es.addEventListener('resync', handleResync);
 
-  return () => {
+  const openEventSource = () => {
+    if (disposed || !EventSourceCtor) {
+      return;
+    }
+    closeEventSource();
+    try {
+      const nextEs = new EventSourceCtor(getChatStreamUrl(trimmedToken));
+      nextEs.onopen = handleOpen;
+      nextEs.onerror = handleError;
+      nextEs.addEventListener('connected', handleConnected);
+      nextEs.addEventListener('chat', handleChat);
+      nextEs.addEventListener('resync', handleResync);
+      es = nextEs;
+    } catch {
+      onStatusChange?.(false);
+      startPolling(true);
+      scheduleReconnect(false);
+    }
+  };
+
+  if (!EventSourceCtor) {
+    onStatusChange?.(false);
+    startPolling();
+    const unsubNoEs = () => {
+      disposed = true;
+      stopPolling();
+      clearReconnectTimer();
+      onStatusChange?.(false);
+    };
+    return Object.assign(unsubNoEs, { reconnect: () => {} });
+  }
+
+  openEventSource();
+
+  const unsubscribe = () => {
     disposed = true;
     stopPolling();
+    clearReconnectTimer();
     closeEventSource();
     onStatusChange?.(false);
   };
+
+  const reconnect = () => {
+    if (disposed || !EventSourceCtor) {
+      return;
+    }
+    const readyState = (es as { readyState?: unknown } | null)?.readyState;
+    const isOpen =
+      es !== null && (readyState === EVENT_SOURCE_OPEN || (readyState === undefined && isStreamOpen));
+    if (isOpen) {
+      return;
+    }
+    scheduleReconnect(true);
+  };
+
+  return Object.assign(unsubscribe, { reconnect });
 }
 
 export const subscribeChatEvents = subscribeChatStream;

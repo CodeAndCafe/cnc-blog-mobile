@@ -1139,12 +1139,18 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
 
     fireEvent.tap(getByText('Minh Nguyễn'));
     await waitFor(() => {
-      expect(container.querySelector('.chat-thread-bubble-btn')).not.toBeNull();
+      expect(container.querySelector('.chat-thread-more-btn')).not.toBeNull();
       expect(container.querySelector('.chat-thread-minimize-btn')).toBeNull();
       // Opening a chat thread in main app dismisses any active Android OS Bubble
       expect(
         bridgeCalls.some((c) => c.name === 'chat.dismissBubble' && c.data.conversationId === '*'),
       ).toBe(true);
+    });
+
+    // Open More popover -> shows Android Native Bubble action on Android 11+
+    fireEvent.tap(container.querySelector('.chat-thread-more-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.chat-thread-bubble-btn')).not.toBeNull();
     });
 
     // 1. Tap before notification permission -> inline notification notice (thread stays open)
@@ -1169,6 +1175,10 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
       emitter.emit('bubbleStatusChanged', { ...liveStatus });
     });
 
+    fireEvent.tap(container.querySelector('.chat-thread-more-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.chat-thread-bubble-btn')).not.toBeNull();
+    });
     fireEvent.tap(container.querySelector('.chat-thread-bubble-btn')!);
     await waitFor(() => {
       expect(bridgeCalls.some((c) => c.name === 'chat.openBubbleSettings')).toBe(true);
@@ -1178,7 +1188,11 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
       expect(container.querySelector('.chat-thread-shell')).not.toBeNull();
     });
 
-    // 3. Open Chat Info sheet -> offers Android Native Bubble action
+    // 3. Open Chat Info sheet via More popover -> offers Android Native Bubble action
+    fireEvent.tap(container.querySelector('.chat-thread-more-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.chat-thread-info-btn')).not.toBeNull();
+    });
     fireEvent.tap(container.querySelector('.chat-thread-info-btn')!);
     await waitFor(() => {
       expect(getByText('Mở bong bóng chat')).toBeTruthy();
@@ -1201,6 +1215,10 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
     });
 
     bridgeCalls = [];
+    fireEvent.tap(container.querySelector('.chat-thread-more-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.chat-thread-bubble-btn')).not.toBeNull();
+    });
     fireEvent.tap(container.querySelector('.chat-thread-bubble-btn')!);
     await waitFor(() => {
       const showCall = bridgeCalls.find((c) => c.name === 'chat.showBubble');
@@ -1533,7 +1551,12 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
       expect(container.querySelector('.chat-thread-bubble-btn')).toBeNull();
     });
 
-    // Chat Info sheet also hides bubble button on non-Android
+    // More popover and Chat Info sheet also hide bubble button on non-Android
+    fireEvent.tap(container.querySelector('.chat-thread-more-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.chat-thread-info-btn')).not.toBeNull();
+      expect(container.querySelector('.chat-thread-bubble-btn')).toBeNull();
+    });
     fireEvent.tap(container.querySelector('.chat-thread-info-btn')!);
     await waitFor(() => {
       expect(getByText('Thông tin đoạn chat')).toBeTruthy();

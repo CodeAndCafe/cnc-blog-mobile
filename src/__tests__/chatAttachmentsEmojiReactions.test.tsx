@@ -12,7 +12,10 @@ import {
   parseFilePickAndUploadRequest,
   requestNativeFilePickAndUpload,
 } from '../../android-web-shell/src/file/fileBridgeHelper';
+import { parseMediaViewerRequest } from '../../android-web-shell/src/media/mediaBridgeTypes';
 import {
+  isChatVideoAttachment,
+  normalizeChatAttachment,
   normalizeChatMessage,
   resolveChatAttachmentUrl,
   setApiBaseUrl,
@@ -173,8 +176,8 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     vi.restoreAllMocks();
   });
 
-  it('NavIcon renders paperclip, smile, download, file, and image icons with resolved hex color (no var(-- or currentColor)', () => {
-    const newIcons: NavIconName[] = ['paperclip', 'smile', 'download', 'file', 'image'];
+  it('NavIcon renders paperclip, smile, download, file, image, and play icons with resolved hex color (no var(-- or currentColor)', () => {
+    const newIcons: NavIconName[] = ['paperclip', 'smile', 'download', 'file', 'image', 'play'];
     for (const iconName of newIcons) {
       const view = render(
         <AppProvider initialTheme="light" initialLocale="en">
@@ -223,6 +226,75 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     expect(normalized.attachments).toHaveLength(1);
     expect(normalized.attachments?.[0]?.kind).toBe('image');
     expect(normalized.reactions?.[0]?.emoji).toBe('🔥');
+
+    // Safe video MIME classification (including backward-compat legacy kind: 'file') and XSS-safe SVG handling
+    const legacyVideo = normalizeChatAttachment({
+      id: 'att-vid-legacy',
+      fileName: 'clip.mp4',
+      mimeType: 'video/mp4',
+      sizeBytes: 4_404_019,
+      kind: 'file',
+      downloadUrl: '/api/chat/attachments/att-vid-legacy/download',
+    });
+    expect(legacyVideo?.kind).toBe('video');
+    expect(isChatVideoAttachment({ kind: 'file', mimeType: 'video/quicktime' })).toBe(true);
+    expect(isChatVideoAttachment({ kind: 'file', mimeType: 'video/webm; codecs=vp9' })).toBe(true);
+    expect(isChatVideoAttachment({ kind: 'file', mimeType: 'application/pdf' })).toBe(false);
+
+    const svgAttachment = normalizeChatAttachment({
+      id: 'att-svg',
+      fileName: 'diagram.svg',
+      mimeType: 'image/svg+xml',
+      sizeBytes: 2048,
+      kind: 'image',
+      downloadUrl: '/api/chat/attachments/att-svg/download',
+    });
+    expect(svgAttachment?.kind).toBe('file');
+
+    // Host media viewer bridge payload parser validation & clamping
+    expect(
+      parseMediaViewerRequest({
+        items: [
+          {
+            id: 'bad',
+            kind: 'image',
+            inlineUrl: 'javascript:alert(1)',
+            downloadUrl: 'https://api.codeandcafe.com/api/chat/attachments/bad/download',
+            fileName: 'x.png',
+            mimeType: 'image/png',
+            sizeBytes: 10,
+          },
+        ],
+        initialIndex: 0,
+      }),
+    ).toBeNull();
+    const parsedViewer = parseMediaViewerRequest({
+      items: [
+        {
+          id: 'm1',
+          kind: 'image',
+          inlineUrl: 'https://api.codeandcafe.com/api/chat/attachments/m1/download?inline=1&token=t',
+          downloadUrl: 'https://api.codeandcafe.com/api/chat/attachments/m1/download',
+          fileName: 'photo.jpg',
+          mimeType: 'image/jpeg',
+          sizeBytes: 1024,
+        },
+        {
+          id: 'm2',
+          kind: 'video',
+          inlineUrl: 'https://api.codeandcafe.com/api/chat/attachments/m2/download?inline=1&token=t',
+          downloadUrl: 'https://api.codeandcafe.com/api/chat/attachments/m2/download',
+          fileName: 'demo.mp4',
+          mimeType: 'video/mp4',
+          sizeBytes: 4096,
+        },
+      ],
+      initialIndex: 99,
+      locale: 'vi',
+    });
+    expect(parsedViewer?.items).toHaveLength(2);
+    expect(parsedViewer?.initialIndex).toBe(1);
+    expect(parsedViewer?.locale).toBe('vi');
 
     expect(EMOJI_CATEGORIES.map((c) => c.id)).toEqual([
       'smileys',
@@ -284,9 +356,34 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     );
     expect(androidShell).toContain("case 'file.pickAndUpload'");
     expect(androidShell).toContain("case 'file.download'");
+    expect(androidShell).toContain("case 'media.openViewer'");
+    expect(androidShell).toContain('MediaViewerOverlay');
+    expect(androidShell).toContain('Boolean(mediaViewerStateRef.current)');
     expect(androidShell).toContain('__cncFileUploadResult');
     expect(webPreviewShell).toContain("case 'file.pickAndUpload'");
     expect(webPreviewShell).toContain("case 'file.download'");
+    expect(webPreviewShell).toContain("case 'media.openViewer'");
+    expect(webPreviewShell).toContain('MediaViewerOverlay');
+    expect(webPreviewShell).toContain('Boolean(mediaViewerStateRef.current)');
+
+    // Verify zero em-dashes or en-dashes in Vietnamese locale strings and MediaViewerOverlay
+    const viLocaleText = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'src', 'locales', 'vi.json'),
+      'utf8',
+    );
+    const mediaOverlaySource = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'media', 'MediaViewerOverlay.tsx'),
+      'utf8',
+    );
+    expect(viLocaleText).not.toMatch(/[—–]/);
+    expect(mediaOverlaySource).not.toMatch(/[—–]/);
+    expect(mediaOverlaySource).toContain('<video');
+    expect(mediaOverlaySource).toContain('playsInline');
+    // Regression guard: cached images/videos must mark ready via complete/naturalWidth & readyState without post-commit effect clobbering
+    expect(mediaOverlaySource).toContain('el.complete && el.naturalWidth > 0');
+    expect(mediaOverlaySource).toContain('el.readyState >= 2');
+    expect(mediaOverlaySource).toContain('useLayoutEffect');
+    expect(mediaOverlaySource).not.toContain('setMediaLoaded(false)');
   });
 
   it('NewPostScreen uploads cover image via pickAndUploadFile bridge to /api/upload/images with 20 MB cap and applies S3 filePath', async () => {
@@ -349,7 +446,7 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     });
   });
 
-  it('ChatScreen uploads & renders inline image and file card attachments, breaks bursts, downloads via bridge, and lists Shared Files in info sheet', async () => {
+  it('ChatScreen renders clean photo & video cards opening media.openViewer, triggers file.download ONLY for non-media files, and splits Shared Photos & Videos vs Shared Files', async () => {
     const bridgeCalls: Array<{ name: string; data: Record<string, unknown> }> = [];
     getNativeModulesHolder().NativeModules = {
       bridge: {
@@ -395,7 +492,7 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
             });
             return;
           }
-          if (name === 'file.download') {
+          if (name === 'file.download' || name === 'media.openViewer') {
             cb?.({ ok: true });
             return;
           }
@@ -418,11 +515,27 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
             downloadUrl: '/api/chat/attachments/att-img-1/download',
           },
         ],
+        reactions: [{ emoji: '😂', count: 1, userIds: [PEER_USER_ID], reactedByMe: false }],
         createdAt: '2026-12-15T10:01:00.000Z',
       }),
       makeMessage({
+        id: 'msg-vid-1',
+        content: '',
+        attachments: [
+          {
+            id: 'att-vid-1',
+            fileName: 'demo-reel.mp4',
+            mimeType: 'video/mp4',
+            sizeBytes: 4_404_019,
+            kind: 'video',
+            downloadUrl: '/api/chat/attachments/att-vid-1/download',
+          },
+        ],
+        createdAt: '2026-12-15T10:01:05.000Z',
+      }),
+      makeMessage({
         id: 'msg-text-2',
-        content: 'Right after the photo',
+        content: 'Right after the media',
         createdAt: '2026-12-15T10:01:10.000Z',
       }),
     ];
@@ -455,20 +568,55 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
 
     await waitFor(() => {
       expect(container.querySelector('.chat-attachment-image')).not.toBeNull();
+      expect(container.querySelector('.chat-att-video-card')).not.toBeNull();
     });
 
-    // Inline image uses ?inline=1&token=<jwt>
+    // Inline image uses ?inline=1&token=<jwt> and has ZERO footer caption/download strip
     const imgEl = container.querySelector('.chat-attachment-image')!;
     expect(imgEl.getAttribute('src')).toBe(
       'https://api.codeandcafe.com/api/chat/attachments/att-img-1/download?inline=1&token=jwt-s3-chat',
     );
+    expect(container.querySelector('.chat-attachment-image-caption')).toBeNull();
+    expect(container.querySelector('.chat-att-image-footer')).toBeNull();
 
-    // Burst must break between attachment message and subsequent message from same sender within 10s
+    // Video card shows top-left VIDEO · size badge and centered Play orb
+    expect(container.querySelector('.chat-att-video-play-orb')).not.toBeNull();
+    expect(getByText('VIDEO · 4.2 MB')).toBeTruthy();
+
+    // Burst must break between attachment messages and subsequent message from same sender within 10s
     const msgRows = container.querySelectorAll('.chat-msg-row');
-    expect(msgRows).toHaveLength(2);
-    expect(msgRows[1].classList.contains('chat-msg-row--group-start')).toBe(true);
+    expect(msgRows).toHaveLength(3);
+    expect(msgRows[2].classList.contains('chat-msg-row--group-start')).toBe(true);
 
-    // Type caption, tap attach button -> uploads with extraFields.content & renders .chat-file-card
+    // Tapping photo card opens media.openViewer (index 0) and does NOT call file.download
+    fireEvent.tap(container.querySelector('.chat-attachment-image-wrap')!);
+    await waitFor(() => {
+      const openCalls = bridgeCalls.filter((c) => c.name === 'media.openViewer');
+      expect(openCalls).toHaveLength(1);
+      expect(openCalls[0].data.initialIndex).toBe(0);
+      const items = openCalls[0].data.items as Array<Record<string, unknown>>;
+      expect(items).toHaveLength(2);
+      expect(items[0].kind).toBe('image');
+      expect(items[0].inlineUrl).toBe(
+        'https://api.codeandcafe.com/api/chat/attachments/att-img-1/download?inline=1&token=jwt-s3-chat',
+      );
+      expect(items[0].downloadUrl).toBe(
+        'https://api.codeandcafe.com/api/chat/attachments/att-img-1/download',
+      );
+      expect(items[1].kind).toBe('video');
+    });
+    expect(bridgeCalls.filter((c) => c.name === 'file.download')).toHaveLength(0);
+
+    // Tapping video card opens media.openViewer (index 1) and does NOT call file.download
+    fireEvent.tap(container.querySelector('.chat-att-video-card')!);
+    await waitFor(() => {
+      const openCalls = bridgeCalls.filter((c) => c.name === 'media.openViewer');
+      expect(openCalls).toHaveLength(2);
+      expect(openCalls[1].data.initialIndex).toBe(1);
+    });
+    expect(bridgeCalls.filter((c) => c.name === 'file.download')).toHaveLength(0);
+
+    // Type caption, tap attach button -> uploads with 50 MB cap, image/video/all accept, extraFields.content & renders .chat-att-file-card
     const inputEl = container.querySelector('#chat-message-input')!;
     triggerLynxBindEvent(inputEl, 'input', { value: 'See attached spec' });
     fireEvent.tap(container.querySelector('.chat-composer-attach-btn')!);
@@ -483,22 +631,51 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     expect(uploadCall?.data.uploadUrl).toBe(
       `https://api.codeandcafe.com/api/chat/conversations/${CONV_ID}/attachments`,
     );
+    expect(uploadCall?.data.accept).toBe('image/*,video/*,*/*');
+    expect(uploadCall?.data.maxSizeBytes).toBe(52_428_800);
     expect(uploadCall?.data.extraFields).toEqual({ content: 'See attached spec' });
 
-    // Tap download button on file card -> delegates to file.download with Authorization token (no ?token= in URL)
-    fireEvent.tap(container.querySelector('.chat-file-download-btn')!);
+    // Tap non-media file card -> triggers direct file.download with Authorization token (no ?token= in URL)
+    fireEvent.tap(container.querySelector('.chat-att-file-card')!);
     await waitFor(() => {
-      const dlCall = bridgeCalls.find((c) => c.name === 'file.download');
-      expect(dlCall).toBeDefined();
-      expect(dlCall?.data.url).toBe('https://api.codeandcafe.com/api/chat/attachments/att-pdf-2/download');
-      expect(dlCall?.data.filename).toBe('architecture.pdf');
-      expect(dlCall?.data.token).toBe('jwt-s3-chat');
+      const dlCalls = bridgeCalls.filter((c) => c.name === 'file.download');
+      expect(dlCalls).toHaveLength(1);
+      expect(dlCalls[0].data.url).toBe('https://api.codeandcafe.com/api/chat/attachments/att-pdf-2/download');
+      expect(dlCalls[0].data.filename).toBe('architecture.pdf');
+      expect(dlCalls[0].data.token).toBe('jwt-s3-chat');
     });
 
-    // Open Chat Info Sheet -> shows Shared Files & Media (2)
+    // Open Chat Info Sheet via More popover -> shows Shared Photos & Videos (2) + Shared Files (1)
+    fireEvent.tap(container.querySelector('.chat-thread-more-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.chat-header-more-popover')).not.toBeNull();
+      expect(container.querySelector('.chat-thread-info-btn')).not.toBeNull();
+    });
     fireEvent.tap(container.querySelector('.chat-thread-info-btn')!);
     await waitFor(() => {
-      expect(getByText('Shared Files & Media (2)')).toBeTruthy();
+      expect(getByText('Shared Photos & Videos (2)')).toBeTruthy();
+      expect(getByText('Shared Files (1)')).toBeTruthy();
+    });
+
+    // Tapping video tile in Shared Photos & Videos opens media.openViewer (newest-first index 0 is att-vid-1)
+    const videoTile = container.querySelector('.chat-shared-media-tile--video')!;
+    expect(videoTile).not.toBeNull();
+    fireEvent.tap(videoTile);
+    await waitFor(() => {
+      const openCalls = bridgeCalls.filter((c) => c.name === 'media.openViewer');
+      expect(openCalls).toHaveLength(3);
+      expect(openCalls[2].data.initialIndex).toBe(0);
+      const items = openCalls[2].data.items as Array<Record<string, unknown>>;
+      expect(items[0].id).toBe('att-vid-1');
+    });
+
+    // Tapping non-media file row in Shared Files triggers direct file.download
+    const sharedFileRow = container.querySelector('.chat-shared-sheet-row')!;
+    fireEvent.tap(sharedFileRow);
+    await waitFor(() => {
+      const dlCalls = bridgeCalls.filter((c) => c.name === 'file.download');
+      expect(dlCalls).toHaveLength(2);
+      expect(dlCalls[1].data.filename).toBe('architecture.pdf');
     });
   });
 
@@ -661,5 +838,234 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       expect(pills).toHaveLength(2);
       expect(pills[1].textContent).toContain('❤️');
     });
+  });
+
+  it('renders clean 4-piece header, overlapping reactions, Capybara Sticker tab, borderless stickers, 1.5s anti-spam cooldown, and 429 handling', async () => {
+    const { resetChatStickerStateForTest } = await import('../lib/chatStickers');
+    resetChatStickerStateForTest();
+
+    let stickerFetchCount = 0;
+    const sentStickers: Array<{ stickerPackId?: string; stickerId?: string }> = [];
+    let return429Next = false;
+
+    const stickerCatalogPayload = {
+      packs: [
+        {
+          id: 'capybara',
+          name: 'Capybara Chill',
+          iconUrl: 'https://s3.codeandcafe.com/cnc-blog/stickers/capybara/hi.webp',
+          stickers: [
+            {
+              id: 'hi',
+              packId: 'capybara',
+              url: 'https://s3.codeandcafe.com/cnc-blog/stickers/capybara/hi.webp',
+              label: { vi: 'Xin chào', en: 'Hi!', ja: 'やあ！' },
+              keywords: ['hi', 'hello'],
+              width: 512,
+              height: 512,
+            },
+            {
+              id: 'coffee',
+              packId: 'capybara',
+              url: 'https://s3.codeandcafe.com/cnc-blog/stickers/capybara/coffee.webp',
+              label: { vi: 'Cà phê code', en: 'Coffee & Code', ja: 'コーヒータイム' },
+              keywords: ['coffee', 'cafe', 'code', 'work', 'ca phe'],
+              width: 512,
+              height: 512,
+            },
+          ],
+        },
+      ],
+    };
+
+    const existingStickerMsg = makeMessage({
+      id: 'msg-sticker-0',
+      content: '',
+      sticker: {
+        packId: 'capybara',
+        id: 'coffee',
+        url: 'https://s3.codeandcafe.com/cnc-blog/stickers/capybara/coffee.webp',
+        label: { vi: 'Cà phê code', en: 'Coffee & Code', ja: 'コーヒータイム' },
+        width: 512,
+        height: 512,
+      },
+      reactions: [{ emoji: '😂', count: 1, userIds: [PEER_USER_ID], reactedByMe: false }],
+    });
+
+    globalThis.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/api/chat/stickers')) {
+        stickerFetchCount += 1;
+        return Promise.resolve(new Response(JSON.stringify(stickerCatalogPayload), { status: 200 }));
+      }
+      if (url.includes('/api/chat/conversations?')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              totalUnread: 0,
+              conversations: [{ ...MOCK_CONV, lastMessagePreview: 'Nhãn dán: Xin chào' }],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes(`/api/chat/conversations/${CONV_ID}/messages`) && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body ?? '{}')) as {
+          stickerPackId?: string;
+          stickerId?: string;
+        };
+        sentStickers.push(body);
+        if (return429Next) {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                error: 'STICKER_RATE_LIMITED',
+                message: 'Bạn gửi sticker hơi nhanh, chờ một chút nhé',
+                retryAfterMs: 1500,
+              }),
+              { status: 429 },
+            ),
+          );
+        }
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              message: makeMessage({
+                id: `msg-stk-${sentStickers.length}`,
+                sender: {
+                  id: SELF_USER_ID,
+                  username: 'hieulm',
+                  fullName: 'Hiếu Lương Minh',
+                  avatarUrl: '',
+                },
+                content: '',
+                sticker: {
+                  packId: body.stickerPackId || 'capybara',
+                  id: body.stickerId || 'hi',
+                  url: `https://s3.codeandcafe.com/cnc-blog/stickers/capybara/${body.stickerId || 'hi'}.webp`,
+                  label: { vi: 'Xin chào', en: 'Hi!', ja: 'やあ！' },
+                  width: 512,
+                  height: 512,
+                },
+              }),
+              conversation: { ...MOCK_CONV, lastMessagePreview: 'Nhãn dán: Xin chào' },
+            }),
+            { status: 201 },
+          ),
+        );
+      }
+      if (url.includes(`/api/chat/conversations/${CONV_ID}/messages`)) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ conversation: MOCK_CONV, messages: [existingStickerMsg] }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ unreadCount: 0, notifications: [] }), { status: 200 }),
+      );
+    }) as unknown as typeof fetch;
+
+    const { container, getByText } = render(
+      <AppProvider initialLocale="en" initialRoute={{ name: 'chat', conversationId: CONV_ID }}>
+        <SignedInChatHarness initialConversationId={CONV_ID} />
+      </AppProvider>,
+    );
+
+    await waitFor(() => {
+      expect(container.querySelector('.chat-sticker-wrap')).not.toBeNull();
+    });
+
+    // 1. Clean 4-piece header: Back orb + expanded identity pill + unified call capsule + More orb
+    const headerRow = container.querySelector('.chat-thread-header-row')!;
+    expect(headerRow.querySelector('.chat-thread-back')).not.toBeNull();
+    expect(headerRow.querySelector('.chat-thread-identity')).not.toBeNull();
+    expect(headerRow.querySelector('.chat-header-call-capsule')).not.toBeNull();
+    expect(headerRow.querySelector('.chat-header-call-divider')).not.toBeNull();
+    expect(headerRow.querySelector('.chat-thread-more-btn')).not.toBeNull();
+
+    // 2. Borderless sticker rendered directly with overlapping reaction tucked inside .chat-msg-body-wrap
+    const stickerImg = container.querySelector('.chat-sticker-image');
+    expect(stickerImg?.getAttribute('src')).toBe(
+      'https://s3.codeandcafe.com/cnc-blog/stickers/capybara/coffee.webp',
+    );
+    const bodyWrap = container.querySelector('.chat-msg-body-wrap');
+    expect(bodyWrap?.querySelector('.chat-reactions-row')).not.toBeNull();
+    expect(container.querySelector('.chat-msg-row--has-reactions')).not.toBeNull();
+
+    // Verify overlapping reaction CSS & subtle trigger CSS invariants in ChatScreen.scss
+    const chatScss = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'src', 'screens', 'ChatScreen.scss'),
+      'utf8',
+    );
+    expect(chatScss).toContain('margin-top: -11px;');
+    expect(chatScss).toContain('border: 2px solid var(--canvas-bg);');
+    expect(chatScss).toContain('.theme-dark .chat-reaction-pill--active');
+
+    // Verify fallback Capybara pack aligns 1:1 with backend labels before /api/chat/stickers loads
+    const { FALLBACK_CAPYBARA_PACK, localizeStickerPreview } = await import('../lib/chatStickers');
+    expect(
+      localizeStickerPreview('Nhãn dán: Cà phê code', 'en', [FALLBACK_CAPYBARA_PACK], (l) => `Sticker: ${l}`),
+    ).toBe('Sticker: Coffee & Code');
+    expect(
+      localizeStickerPreview('Nhãn dán: Quẩy lên', 'ja', [FALLBACK_CAPYBARA_PACK], (l) => `スタンプ: ${l}`),
+    ).toBe('スタンプ: やったー！');
+
+    // 3. Open Emoji/Sticker sheet -> switch to Sticker tab -> fetches /api/chat/stickers once & sends Capybara sticker
+    fireEvent.tap(container.querySelector('.chat-composer-emoji-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.chat-sticker-tab-btn')).not.toBeNull();
+    });
+    fireEvent.tap(container.querySelector('.chat-sticker-tab-btn')!);
+
+    await waitFor(() => {
+      expect(stickerFetchCount).toBe(1);
+      expect(getByText('Capybara Chill')).toBeTruthy();
+      expect(getByText('Hi!')).toBeTruthy();
+    });
+
+    // Send first sticker -> succeeds & immediately activates 1.5s visual cooldown
+    fireEvent.tap(getByText('Hi!'));
+    await waitFor(() => {
+      expect(sentStickers).toEqual([{ stickerPackId: 'capybara', stickerId: 'hi' }]);
+      expect(container.querySelector('.chat-sticker-grid--cooldown')).not.toBeNull();
+    });
+
+    // Immediate second tap during 1.5s cooldown is blocked client-side (zero duplicate POST)
+    fireEvent.tap(getByText('Coffee & Code'));
+    expect(sentStickers).toHaveLength(1);
+
+    // After cooldown expires, a server 429 STICKER_RATE_LIMITED response shows localized rate-limit notice
+    return429Next = true;
+    await new Promise((resolve) => setTimeout(resolve, 1600));
+    fireEvent.tap(getByText('Coffee & Code'));
+    await waitFor(() => {
+      expect(sentStickers).toHaveLength(2);
+      expect(getByText('You are sending stickers too fast. Please wait a moment.')).toBeTruthy();
+      expect(container.querySelector('.chat-sticker-grid--cooldown')).not.toBeNull();
+    });
+
+    // Return to conversation list -> localized sticker preview renders in English ("Sticker: Hi!")
+    fireEvent.tap(container.querySelector('.chat-sheet-close-btn')!);
+    fireEvent.tap(container.querySelector('.chat-thread-back')!);
+    await waitFor(() => {
+      expect(getByText('Sticker: Hi!')).toBeTruthy();
+    });
+
+    // Verify NavIcon renders more-horizontal & sticker icons with resolved hex color
+    for (const iconName of ['more-horizontal', 'sticker'] as const) {
+      const iconView = render(
+        <AppProvider initialTheme="dark" initialLocale="vi">
+          <NavIcon name={iconName} size={18} color="var(--color-01)" />
+        </AppProvider>,
+      );
+      const src = iconView.container.querySelector('image')?.getAttribute('src') ?? '';
+      const svg = decodeURIComponent(src.slice('data:image/svg+xml,'.length));
+      expect(svg).toContain('#f5f5f7');
+      expect(svg).not.toContain('currentColor');
+      iconView.unmount();
+    }
+
+    resetChatStickerStateForTest();
   });
 });

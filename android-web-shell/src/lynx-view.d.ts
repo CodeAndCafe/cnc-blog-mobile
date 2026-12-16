@@ -26,6 +26,7 @@ export interface NativeAndroidBridge {
   setCallAudioMode?: (active: boolean, speakerOn: boolean) => boolean;
   setSpeakerphone?: (enabled: boolean) => boolean;
   setKeepScreenOn?: (enabled: boolean) => boolean;
+  setIncomingCallAlert?: (active: boolean) => boolean;
   openCallInMainApp?: (payloadJson: string) => boolean;
   pickAndUploadFile?: (requestJson: string) => boolean;
   downloadFile?: (requestJson: string) => boolean;
@@ -65,6 +66,7 @@ declare global {
     __cncBubbleStatusChanged?: (statusJson: string) => void;
     __cncCallPermissionsResult?: (statusJson: string) => void;
     __cncCallAction?: (payloadJson: string) => void;
+    __cncAppResumed?: () => void;
     __cncFileUploadResult?: (payloadJson: string) => void;
   }
 }

@@ -465,7 +465,7 @@ export interface ISharedPostPreview {
   authorFullName: string;
 }
 
-export type ChatAttachmentKind = 'image' | 'video' | 'audio' | 'file';
+export type ChatAttachmentKind = 'image' | 'video' | 'file';
 
 export interface IChatAttachment {
   id: string;
@@ -476,11 +476,60 @@ export interface IChatAttachment {
   downloadUrl: string;
 }
 
+export interface MediaViewerItem {
+  id: string;
+  kind: 'image' | 'video';
+  inlineUrl: string;
+  downloadUrl: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  token?: string;
+}
+
+export interface OpenMediaViewerRequest {
+  items: MediaViewerItem[];
+  initialIndex: number;
+  locale?: LanguageCode;
+}
+
+export interface OpenMediaViewerResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface IChatReactionSummary {
   emoji: string;
   count: number;
   userIds: string[];
   reactedByMe: boolean;
+}
+
+export interface IChatStickerLabel {
+  vi: string;
+  en: string;
+  ja: string;
+}
+
+export interface IChatSticker {
+  packId: string;
+  id: string;
+  url: string;
+  label: IChatStickerLabel;
+  keywords?: string[];
+  width: number;
+  height: number;
+}
+
+export interface IChatStickerPack {
+  id: string;
+  name: string;
+  iconUrl: string;
+  stickers: IChatSticker[];
+}
+
+export interface IChatStickerCatalogResponse {
+  packs: IChatStickerPack[];
 }
 
 export interface IChatMessage {
@@ -491,6 +540,7 @@ export interface IChatMessage {
   sharedPost?: ISharedPostPreview | null;
   attachments?: IChatAttachment[];
   reactions?: IChatReactionSummary[];
+  sticker?: IChatSticker | null;
   createdAt: string;
 }
 
@@ -606,6 +656,8 @@ export interface IChatMessagesResponse {
 export interface ISendChatMessagePayload {
   content?: string;
   sharedPostRef?: string;
+  stickerPackId?: string;
+  stickerId?: string;
 }
 
 export interface ISendChatMessageResponse {

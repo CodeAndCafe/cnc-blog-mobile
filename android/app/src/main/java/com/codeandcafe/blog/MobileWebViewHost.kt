@@ -70,6 +70,7 @@ class MobileWebViewHost(
     private val onSetCallAudioMode: (Boolean, Boolean) -> Boolean = { _, _ -> false },
     private val onSetSpeakerphone: (Boolean) -> Boolean = { false },
     private val onSetKeepScreenOn: (Boolean) -> Boolean = { false },
+    private val onSetIncomingCallAlert: (Boolean) -> Boolean = { false },
     private val onOpenCallInMainApp: (String) -> Boolean = { false },
     private val onPickAndUploadFile: (String) -> Boolean = { false },
     private val onShowFileChooser: (ValueCallback<Array<Uri>>, Array<String>) -> Boolean = { _, _ -> false },
@@ -342,6 +343,7 @@ class MobileWebViewHost(
             onSetCallAudioMode = onSetCallAudioMode,
             onSetSpeakerphone = onSetSpeakerphone,
             onSetKeepScreenOn = onSetKeepScreenOn,
+            onSetIncomingCallAlert = onSetIncomingCallAlert,
             onOpenCallInMainApp = onOpenCallInMainApp,
             onPickAndUploadFile = onPickAndUploadFile,
             onDownloadFile = { requestJson ->
@@ -565,6 +567,16 @@ class MobileWebViewHost(
         val current = webView ?: return false
         current.evaluateJavascript("window.__cncAndroidBack && window.__cncAndroidBack()", null)
         return true
+    }
+
+    fun dispatchAppResumed() {
+        activity.runOnUiThread {
+            if (!pageFinished || webView == null) return@runOnUiThread
+            webView?.evaluateJavascript(
+                "window.__cncAppResumed && window.__cncAppResumed()",
+                null,
+            )
+        }
     }
 
     fun dispatchSsoSession(token: String, userId: String) {
@@ -850,12 +862,16 @@ class MobileWebViewHost(
 
     private fun handleSetSystemBubbleEnabled(enabled: Boolean): Boolean {
         vault.setSystemBubbleEnabled(enabled)
-        if (enabled) {
-            if (vault.hasAuthSession() && bubbleManager.isBubblesSupported()) {
-                ChatBubbleSseService.startServiceIfEligible(activity)
-            }
-        } else {
+        // Keep the background SSE service alive while logged in so incoming calls always arrive
+        // even when chat bubbles are disabled; only logout stops the SSE service.
+        if (vault.hasAuthSession()) {
+            ChatBubbleSseService.startServiceIfEligible(activity)
+        } else if (ChatBubbleSseService.isRunning.get()) {
             ChatBubbleSseService.stopAndClear(activity)
+        }
+        if (!enabled) {
+            bubbleManager.dismissAllBubbles()
+            BubbleChatActivity.finishAllActive()
         }
         dispatchBubbleStatusWithServiceSync()
         return true
@@ -865,7 +881,10 @@ class MobileWebViewHost(
         if (!hasSession) {
             ChatBubbleSseService.stopAndClear(activity)
             bubbleManager.dismissAllBubbles()
-        } else if (vault.isSystemBubbleEnabled() && bubbleManager.isBubblesSupported()) {
+            val callNotifManager = CallNotificationManager(activity)
+            callNotifManager.cancelIncomingCall(null)
+            callNotifManager.cancelOngoingCall()
+        } else {
             ChatBubbleSseService.startServiceIfEligible(activity)
         }
         dispatchBubbleStatusWithServiceSync()

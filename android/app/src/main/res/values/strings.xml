@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Code &amp; Cafe</string>
-    <string name="sso_dialog_title">Sign in · Code &amp; Cafe</string>
+    <string name="sso_dialog_title">CNC SSO · Code &amp; Cafe</string>
     <string name="sso_close_desc">Close sign-in window</string>
     <string name="error_title">Unable to load Code &amp; Cafe</string>
     <string name="error_webview_unavailable">Android System WebView is unavailable or disabled on this device. Please enable or update Android System WebView and try again.</string>
@@ -12,14 +12,20 @@
     <string name="chat_bubble_default_sender">Code &amp; Cafe</string>
     <string name="chat_bubble_default_title">Chat</string>
     <string name="chat_bubble_self_name">You</string>
-    <string name="chat_bubble_service_channel_name">Chat Bubble Background Sync</string>
-    <string name="chat_bubble_service_channel_description">Keeps Android chat bubbles updated when the app is in the background</string>
-    <string name="chat_bubble_service_notif_title">Code &amp; Cafe · Chat Bubbles</string>
-    <string name="chat_bubble_service_notif_text">Listening for new chat messages in the background</string>
+    <string name="chat_bubble_service_channel_name">Background Calls &amp; Messages</string>
+    <string name="chat_bubble_service_channel_description">Keeps incoming calls and chat bubbles connected when the app is in the background</string>
+    <string name="chat_bubble_service_notif_title">Code &amp; Cafe</string>
+    <string name="chat_bubble_service_notif_text">Listening for incoming calls and messages</string>
     <string name="call_incoming_channel_name">Incoming Calls</string>
     <string name="call_incoming_channel_description">Incoming audio and video calls from Code &amp; Cafe</string>
     <string name="call_incoming_audio_text">Incoming audio call</string>
     <string name="call_incoming_video_text">Incoming video call</string>
     <string name="call_incoming_default_caller">Code &amp; Cafe</string>
     <string name="call_incoming_action_answer">Answer</string>
+    <string name="call_incoming_action_decline">Decline</string>
+    <string name="call_active_channel_name">Active Calls</string>
+    <string name="call_active_channel_description">Shows ongoing audio and video calls to keep call audio connected</string>
+    <string name="call_active_default_title">Code &amp; Cafe Call</string>
+    <string name="call_active_audio_text">Ongoing audio call · Tap to return</string>
+    <string name="call_active_video_text">Ongoing video call · Tap to return</string>
 </resources>

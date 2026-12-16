@@ -793,16 +793,101 @@ describe('LiveKit Calling API, CallContext, Bubble Handoff & Mobile UI', () => {
     const webPreview = readProjectFile('web-preview', 'src', 'App.tsx');
     for (const hostCode of [androidShell, webPreview]) {
       expect(hostCode).toContain('LiveKitCallOverlay');
+      expect(hostCode).toContain("case 'call.ready':");
+      expect(hostCode).toContain("case 'call.setIncomingAlert':");
       expect(hostCode).toContain("case 'call.joinSession':");
       expect(hostCode).toContain("case 'call.endSession':");
       expect(hostCode).toContain("case 'call.updateState':");
       expect(hostCode).toContain("case 'call.openInMainApp':");
+      expect(hostCode).toContain('callReadyRef');
       expect(hostCode).toContain('__cncCallPermissionsResult');
       expect(hostCode).toContain('__cncCallAction');
+      expect(hostCode).toContain('__cncAppResumed');
       expect(hostCode).toContain("sendGlobalEvent('callDeepLink'");
       expect(hostCode).toContain("sendGlobalEvent('callSessionState'");
       expect(hostCode).toContain("sendGlobalEvent('callActionRequested'");
+      expect(hostCode).toContain("sendGlobalEvent('appResumed'");
     }
+
+    // Verify Android native call reliability & incoming notification contracts
+    const manifestXml = readProjectFile('android', 'app', 'src', 'main', 'AndroidManifest.xml');
+    const stringsXml = readProjectFile('android', 'app', 'src', 'main', 'res', 'values', 'strings.xml');
+    const callNotifKt = readProjectFile(
+      'android',
+      'app',
+      'src',
+      'main',
+      'java',
+      'com',
+      'codeandcafe',
+      'blog',
+      'CallNotificationManager.kt',
+    );
+    const callReceiverKt = readProjectFile(
+      'android',
+      'app',
+      'src',
+      'main',
+      'java',
+      'com',
+      'codeandcafe',
+      'blog',
+      'CallNotificationActionReceiver.kt',
+    );
+    const callAudioKt = readProjectFile(
+      'android',
+      'app',
+      'src',
+      'main',
+      'java',
+      'com',
+      'codeandcafe',
+      'blog',
+      'CallAudioManager.kt',
+    );
+    const mainActivityKt = readProjectFile(
+      'android',
+      'app',
+      'src',
+      'main',
+      'java',
+      'com',
+      'codeandcafe',
+      'blog',
+      'MainActivity.kt',
+    );
+    const bridgeKt = readProjectFile(
+      'android',
+      'app',
+      'src',
+      'main',
+      'java',
+      'com',
+      'codeandcafe',
+      'blog',
+      'bridge',
+      'AndroidBridge.kt',
+    );
+    expect(manifestXml).toContain('android.permission.USE_FULL_SCREEN_INTENT');
+    expect(manifestXml).toContain('android.permission.VIBRATE');
+    expect(manifestXml).toContain('android:name=".CallNotificationActionReceiver"');
+    expect(stringsXml).toContain('call_incoming_action_decline');
+    expect(stringsXml).not.toMatch(/[—–]/);
+    expect(callNotifKt).toContain('Notification.FLAG_INSISTENT');
+    expect(callNotifKt).toContain('setFullScreenIntent');
+    expect(callNotifKt).toContain('fun showOngoingCall(');
+    expect(callNotifKt).toContain('fun cancelOngoingCall()');
+    expect(callReceiverKt).toContain('goAsync()');
+    expect(callReceiverKt).toContain('/decline');
+    expect(callAudioKt).toContain('fun setIncomingCallAlert(');
+    expect(callAudioKt).toContain('RINGER_MODE_NORMAL');
+    expect(callAudioKt).toContain('RINGER_MODE_VIBRATE');
+    expect(callAudioKt).toContain('RINGER_MODE_SILENT');
+    expect(mainActivityKt).toContain('isCallSessionActive');
+    expect(mainActivityKt).toContain('isRequestingCallPermissions');
+    expect(mainActivityKt).toContain('setShowWhenLocked');
+    expect(mainActivityKt).toContain('dispatchAppResumed');
+    expect(bridgeKt).toContain('fun setIncomingCallAlert(');
 
     // Verify i18n parity & zero em/en dashes across call keys
     const viJson = JSON.parse(readProjectFile('src', 'locales', 'vi.json')) as {
@@ -989,13 +1074,280 @@ describe('LiveKit Calling API, CallContext, Bubble Handoff & Mobile UI', () => {
       ).toBe(true);
     });
 
-    // 5. Regression guard for LiveKitCallOverlay stale-phase ref lifecycle:
+    // 5. Regression guard for LiveKitCallOverlay stale-phase ref lifecycle, adaptive quality, and Fit/Fill framing:
     //    Ensure phaseRef is updated synchronously via updatePhase and minimized-sync skips new callId mounts
     const overlaySrc = readProjectFile('android-web-shell', 'src', 'call', 'LiveKitCallOverlay.tsx');
+    const overlayCss = readProjectFile('android-web-shell', 'src', 'call', 'LiveKitCallOverlay.css');
     expect(overlaySrc).toContain('phaseRef.current = next;');
     expect(overlaySrc).toContain('lastSyncedMinimizedRef');
     expect(overlaySrc).toContain('if (!prev || prev.callId !== callId)');
+    expect(overlaySrc).toContain('if (!hasConnected) return;');
     // setPhase should only be called inside updatePhase (so phaseRef.current always updates synchronously)
     expect(overlaySrc.match(/\bsetPhase\(/g) ?? []).toHaveLength(1);
+    // Mobile-safe hardware H.264 adaptive quality, fallback ladder & smart Fit/Fill framing contracts
+    expect(overlaySrc).toContain("pixelDensity: 'screen'");
+    expect(overlaySrc).toContain('dynacast: true');
+    expect(overlaySrc).toContain('VideoPresets.h720');
+    expect(overlaySrc).toContain('VideoPresets.h540');
+    expect(overlaySrc).toContain("videoCodec: 'h264'");
+    expect(overlaySrc).toContain("degradationPreference: 'balanced'");
+    expect(overlaySrc).toContain('enableCameraWithFallback');
+    expect(overlaySrc).toContain('Promise.allSettled');
+    expect(overlaySrc).toContain('DisconnectReason.DUPLICATE_IDENTITY');
+    expect(overlaySrc).toContain('isOutgoingCallInitiator');
+    expect(overlaySrc).toContain('maxRetries: 4');
+    expect(overlaySrc).toContain('peerConnectionTimeout: 20_000');
+    expect(overlaySrc).toContain('websocketTimeout: 15_000');
+    expect(overlaySrc).toContain('simulcast: true');
+    expect(overlaySrc).toContain('dtx: true');
+    expect(overlaySrc).toContain('red: true');
+    expect(overlaySrc).toContain('backupCodec: true');
+    expect(overlaySrc).toContain('onLoadedMetadata');
+    expect(overlaySrc).toContain('onResize');
+    expect(overlaySrc).toContain('shouldUseContainForAspect');
+    expect(overlaySrc).toContain('lk-fit-toggle-btn');
+    expect(overlayCss).toContain('aspect-ratio: 3 / 4');
+    expect(overlayCss).toContain('object-fit: contain');
+    expect(overlayCss).toContain('.lk-overlay-root--light .lk-icon-orb {');
+    expect(overlayCss.match(/^\.lk-icon-orb\s*\{/gm) ?? []).toHaveLength(1);
+    expect(overlayCss.match(/^\.lk-fit-toggle-btn\s*\{/gm) ?? []).toHaveLength(1);
+    // Zero em/en dashes in LiveKitCallOverlay Vietnamese UI copy
+    expect(overlaySrc).not.toMatch(/[—–]/);
+  });
+
+  it('auto-reconnects subscribeChatStream after fatal CLOSED with backoff, calls onResync during fallback polling, and supports immediate reconnect()', async () => {
+    vi.useFakeTimers();
+    try {
+      class ReconnectMockEventSource extends MockEventSource {
+        static created: ReconnectMockEventSource[] = [];
+        readyState = 0;
+        constructor(url: string) {
+          super(url);
+          ReconnectMockEventSource.created.push(this);
+        }
+        triggerClosedError(): void {
+          this.readyState = 2;
+          this.onerror?.(new Event('error'));
+        }
+        triggerOpen(): void {
+          this.readyState = 1;
+          this.onopen?.(new Event('open'));
+        }
+      }
+      ReconnectMockEventSource.created = [];
+      (globalThis as unknown as { EventSource?: unknown }).EventSource = ReconnectMockEventSource;
+
+      const onResync = vi.fn();
+      const statuses: boolean[] = [];
+      globalThis.fetch = vi.fn().mockImplementation((url: string) => {
+        if (url.includes('/api/chat/conversations?')) {
+          return Promise.resolve(
+            new Response(JSON.stringify({ totalUnread: 0, conversations: [] }), { status: 200 }),
+          );
+        }
+        return Promise.resolve(new Response('{}', { status: 200 }));
+      }) as unknown as typeof fetch;
+
+      const sub = subscribeChatStream(
+        'jwt-reconnect-test',
+        () => {},
+        (connected) => statuses.push(connected),
+        undefined,
+        onResync,
+      );
+
+      expect(ReconnectMockEventSource.created).toHaveLength(1);
+      const first = ReconnectMockEventSource.created[0];
+      first.triggerClosedError();
+
+      // Flush immediate fallback poll async microtasks -> triggers onResync for active calls
+      await vi.advanceTimersByTimeAsync(0);
+      expect(first.closed).toBe(true);
+      expect(onResync).toHaveBeenCalledTimes(1);
+
+      // Exponential backoff reconnect #1 at 1500ms
+      vi.advanceTimersByTime(1499);
+      expect(ReconnectMockEventSource.created).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(ReconnectMockEventSource.created).toHaveLength(2);
+
+      // Fail again -> backoff #2 at 3000ms
+      const second = ReconnectMockEventSource.created[1];
+      second.triggerClosedError();
+      vi.advanceTimersByTime(2999);
+      expect(ReconnectMockEventSource.created).toHaveLength(2);
+      vi.advanceTimersByTime(1);
+      expect(ReconnectMockEventSource.created).toHaveLength(3);
+
+      // Immediate reconnect() when closed creates a fresh EventSource right away
+      const third = ReconnectMockEventSource.created[2];
+      third.triggerClosedError();
+      sub.reconnect();
+      expect(ReconnectMockEventSource.created).toHaveLength(4);
+
+      // Once open, reconnect() is a no-op
+      const fourth = ReconnectMockEventSource.created[3];
+      fourth.triggerOpen();
+      sub.reconnect();
+      expect(ReconnectMockEventSource.created).toHaveLength(4);
+      expect(statuses[statuses.length - 1]).toBe(true);
+
+      sub();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('emits call.ready, toggles call.setIncomingAlert, auto-dismisses incoming sheet after timeout, clears stale dismissal on callDeepLink, and resyncs on appResumed', async () => {
+    const bridgeCalls: Array<{ name: string; data: Record<string, unknown> }> = [];
+    (globalThis as unknown as { NativeModules?: unknown }).NativeModules = {
+      bridge: {
+        call: vi.fn((name: string, data: Record<string, unknown>, cb?: (res: unknown) => void) => {
+          bridgeCalls.push({ name, data });
+          cb?.({ ok: true });
+        }),
+      },
+    };
+
+    const incomingCall = makeCall({
+      id: CALL_ID_1,
+      startedAt: new Date(Date.now() - 44_500).toISOString(),
+    });
+    let activeCallsFetchCount = 0;
+
+    const fetchMock = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.includes('/api/users/profile')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ id: SELF_USER_ID, username: 'hieulm', email: 'hieulm@cnc.dev' }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/posts?')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ posts: [], totalPosts: 0, totalPage: 1, currentPage: 1 }), {
+            status: 200,
+          }),
+        );
+      }
+      if (url.includes('/api/categories') || url.includes('/api/notifications')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ notifications: [], unreadCount: 0 }), { status: 200 }),
+        );
+      }
+      if (url.includes('/api/chat/conversations?')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ totalUnread: 0, conversations: [makeDirectConversation()] }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes(`/api/chat/conversations/${CONV_DIRECT_ID}/messages`)) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ conversation: makeDirectConversation(), messages: [] }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes(`/api/chat/conversations/${CONV_DIRECT_ID}/call/active`)) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              call: makeCall({ id: CALL_ID_1, startedAt: new Date().toISOString() }),
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/chat/calls/config')) {
+        return Promise.resolve(new Response(JSON.stringify({ configured: true }), { status: 200 }));
+      }
+      if (url.includes('/api/chat/calls/active')) {
+        activeCallsFetchCount += 1;
+        return Promise.resolve(new Response(JSON.stringify({ calls: [] }), { status: 200 }));
+      }
+      if (url.includes(`/api/chat/calls/${CALL_ID_1}/decline`) && method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ call: { ...incomingCall, status: 'declined', endReason: 'declined' } }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    getLynxObj().__globalProps = {
+      apiBaseUrl: 'http://localhost:3001',
+      token: 'jwt-call-test',
+      userId: SELF_USER_ID,
+      locale: 'vi',
+    };
+
+    const { container } = render(<App />);
+
+    await waitFor(() => {
+      expect(bridgeCalls.some((c) => c.name === 'call.ready' && c.data.ready === true)).toBe(true);
+      expect(MockEventSource.instances.some((es) => es.url.includes('/api/chat/stream'))).toBe(true);
+    });
+
+    const chatEs = MockEventSource.instances.find((es) => es.url.includes('/api/chat/stream'))!;
+
+    // 1. Incoming call triggers call.setIncomingAlert({ active: true })
+    act(() => {
+      chatEs.emit('chat', {
+        kind: 'call_started',
+        totalUnread: 0,
+        conversationId: CONV_DIRECT_ID,
+        call: incomingCall,
+      });
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('.incoming-call-sheet-card')).not.toBeNull();
+      expect(
+        bridgeCalls.some((c) => c.name === 'call.setIncomingAlert' && c.data.active === true),
+      ).toBe(true);
+    });
+
+    // 2. Client-side 45s ring timeout auto-dismisses sheet & turns off incoming alert
+    await waitFor(
+      () => {
+        expect(container.querySelector('.incoming-call-sheet-card')).toBeNull();
+        expect(
+          bridgeCalls.some((c) => c.name === 'call.setIncomingAlert' && c.data.active === false),
+        ).toBe(true);
+      },
+      { timeout: 3000 },
+    );
+
+    // 3. Tapping Android notification later (callDeepLink 'incoming') clears stale dismissal and shows sheet
+    const emitter = (
+      getLynxObj().getJSModule as (name: string) => { emit?: (evt: string, data?: unknown) => void }
+    )('GlobalEventEmitter');
+    act(() => {
+      emitter.emit?.('callDeepLink', [
+        { conversationId: CONV_DIRECT_ID, callId: CALL_ID_1, callType: 'video', action: 'incoming' },
+      ]);
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('.incoming-call-sheet-card')).not.toBeNull();
+    });
+
+    // 4. appResumed event triggers immediate active-call resync
+    const prevFetchCount = activeCallsFetchCount;
+    act(() => {
+      emitter.emit?.('appResumed', [{ ts: Date.now() }]);
+    });
+
+    await waitFor(() => {
+      expect(activeCallsFetchCount).toBeGreaterThan(prevFetchCount);
+    });
   });
 });

@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DisconnectReason,
   LocalVideoTrack,
   Participant,
   RemoteParticipant,
   Room,
   RoomEvent,
   Track,
+  VideoPresets,
   type AudioTrack,
+  type RoomConnectOptions,
+  type VideoCaptureOptions,
   type VideoTrack,
 } from 'livekit-client';
 
@@ -34,6 +38,112 @@ export interface LiveKitCallOverlayProps {
 }
 
 type OverlayPhase = 'connecting' | 'connected' | 'reconnecting' | 'error';
+type VideoFitMode = 'auto' | 'contain' | 'cover';
+type ResolvedVideoFit = 'contain' | 'cover';
+
+interface VideoDimensionsSnapshot {
+  width: number;
+  height: number;
+  resolvedFit: ResolvedVideoFit;
+}
+
+const MAX_VIDEO_BITRATE_BPS = 1_800_000;
+const TARGET_VIDEO_FPS = 30;
+const ORIENTATION_LANDSCAPE_RATIO = 1.08;
+const ORIENTATION_PORTRAIT_RATIO = 0.92;
+const MAX_COMFORTABLE_CROP_FACTOR = 1.45;
+
+const LIVEKIT_CONNECT_OPTIONS: RoomConnectOptions = {
+  autoSubscribe: true,
+  maxRetries: 4,
+  peerConnectionTimeout: 20_000,
+  websocketTimeout: 15_000,
+};
+
+function getOptimalCameraCaptureOptions(
+  facingMode: 'user' | 'environment',
+): VideoCaptureOptions {
+  return {
+    facingMode,
+    resolution: {
+      width: VideoPresets.h720.width,
+      height: VideoPresets.h720.height,
+      frameRate: TARGET_VIDEO_FPS,
+    },
+  };
+}
+
+function getCameraCaptureFallbackChain(
+  facingMode: 'user' | 'environment',
+): VideoCaptureOptions[] {
+  return [
+    getOptimalCameraCaptureOptions(facingMode),
+    {
+      facingMode,
+      resolution: {
+        width: VideoPresets.h540.width,
+        height: VideoPresets.h540.height,
+        frameRate: TARGET_VIDEO_FPS,
+      },
+    },
+    { facingMode },
+  ];
+}
+
+function isMediaPermissionError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') {
+    return false;
+  }
+  const name = typeof (err as { name?: unknown }).name === 'string' ? (err as { name: string }).name : '';
+  return name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError';
+}
+
+async function enableCameraWithFallback(
+  room: Room,
+  facingMode: 'user' | 'environment',
+): Promise<{ ok: boolean; permissionDenied: boolean }> {
+  const attempts = getCameraCaptureFallbackChain(facingMode);
+  for (const options of attempts) {
+    try {
+      await room.localParticipant.setCameraEnabled(true, options);
+      if (room.localParticipant.isCameraEnabled) {
+        return { ok: true, permissionDenied: false };
+      }
+    } catch (err: unknown) {
+      if (isMediaPermissionError(err)) {
+        return { ok: false, permissionDenied: true };
+      }
+    }
+  }
+  return { ok: false, permissionDenied: false };
+}
+
+function isOutgoingCallInitiator(session: CallJoinSessionPayload | null): boolean {
+  return Boolean(session?.currentUserId && session.call.initiator.id === session.currentUserId);
+}
+
+function shouldUseContainForAspect(
+  videoWidth: number,
+  videoHeight: number,
+  containerWidth: number,
+  containerHeight: number,
+): boolean {
+  if (videoWidth <= 0 || videoHeight <= 0 || containerWidth <= 0 || containerHeight <= 0) {
+    return true;
+  }
+  const videoRatio = videoWidth / videoHeight;
+  const containerRatio = containerWidth / containerHeight;
+  const videoIsLandscape = videoRatio > ORIENTATION_LANDSCAPE_RATIO;
+  const videoIsPortrait = videoRatio < ORIENTATION_PORTRAIT_RATIO;
+  const containerIsLandscape = containerRatio > ORIENTATION_LANDSCAPE_RATIO;
+  const containerIsPortrait = containerRatio < ORIENTATION_PORTRAIT_RATIO;
+
+  if ((videoIsLandscape && containerIsPortrait) || (videoIsPortrait && containerIsLandscape)) {
+    return true;
+  }
+  const cropFactor = Math.max(videoRatio / containerRatio, containerRatio / videoRatio);
+  return cropFactor > MAX_COMFORTABLE_CROP_FACTOR;
+}
 
 interface ParticipantViewModel {
   sid: string;
@@ -72,6 +182,10 @@ interface CallStrings {
   leaveCall: string;
   endForAll: string;
   screenShareSuffix: string;
+  fitModeLabel: string;
+  fillModeLabel: string;
+  switchToFill: string;
+  switchToFit: string;
 }
 
 const CALL_STRINGS: Record<CallLocaleCode, CallStrings> = {
@@ -98,6 +212,10 @@ const CALL_STRINGS: Record<CallLocaleCode, CallStrings> = {
     leaveCall: 'Rời cuộc gọi',
     endForAll: 'Kết thúc cho tất cả',
     screenShareSuffix: 'đang chia sẻ màn hình',
+    fitModeLabel: 'Vừa khung',
+    fillModeLabel: 'Lấp đầy',
+    switchToFill: 'Chuyển sang chế độ lấp đầy khung hình',
+    switchToFit: 'Chuyển sang chế độ vừa khung hình',
   },
   en: {
     connecting: 'Connecting...',
@@ -122,6 +240,10 @@ const CALL_STRINGS: Record<CallLocaleCode, CallStrings> = {
     leaveCall: 'Leave call',
     endForAll: 'End for all',
     screenShareSuffix: 'sharing screen',
+    fitModeLabel: 'Fit',
+    fillModeLabel: 'Fill',
+    switchToFill: 'Switch video to Fill',
+    switchToFit: 'Switch video to Fit',
   },
   ja: {
     connecting: '接続中...',
@@ -146,6 +268,10 @@ const CALL_STRINGS: Record<CallLocaleCode, CallStrings> = {
     leaveCall: '通話を退出',
     endForAll: '全員の通話を終了',
     screenShareSuffix: '画面共有中',
+    fitModeLabel: '全体表示',
+    fillModeLabel: '画面いっぱい',
+    switchToFill: '映像を画面いっぱいに切替',
+    switchToFit: '映像を全体表示に切替',
   },
 };
 
@@ -250,38 +376,128 @@ function VideoElement({
   muted,
   mirrored,
   contain,
+  fitMode = 'auto',
   className,
+  onDimensionsChange,
 }: {
   track: VideoTrack;
   muted: boolean;
   mirrored?: boolean;
   contain?: boolean;
+  fitMode?: VideoFitMode;
   className?: string;
+  onDimensionsChange?: (dims: VideoDimensionsSnapshot) => void;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [videoDims, setVideoDims] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
+  const [tileDims, setTileDims] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 390,
+    height: typeof window !== 'undefined' ? window.innerHeight : 844,
+  }));
+
+  const syncVideoMetrics = useCallback(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    const vw = el.videoWidth || 0;
+    const vh = el.videoHeight || 0;
+    if (vw > 0 && vh > 0) {
+      setVideoDims((prev) =>
+        prev.width === vw && prev.height === vh ? prev : { width: vw, height: vh },
+      );
+    }
+    const cw = el.clientWidth || el.parentElement?.clientWidth || 0;
+    const ch = el.clientHeight || el.parentElement?.clientHeight || 0;
+    if (cw > 0 && ch > 0) {
+      setTileDims((prev) =>
+        prev.width === cw && prev.height === ch ? prev : { width: cw, height: ch },
+      );
+    }
+  }, []);
 
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
     track.attach(el);
+    syncVideoMetrics();
+
+    let observer: ResizeObserver | null = null;
+    const observeTarget = el.parentElement ?? el;
+    if (typeof ResizeObserver === 'function') {
+      try {
+        observer = new ResizeObserver((entries) => {
+          const rect = entries[0]?.contentRect;
+          if (rect && rect.width > 0 && rect.height > 0) {
+            const cw = Math.round(rect.width);
+            const ch = Math.round(rect.height);
+            setTileDims((prev) =>
+              prev.width === cw && prev.height === ch ? prev : { width: cw, height: ch },
+            );
+          }
+        });
+        observer.observe(observeTarget);
+      } catch {
+        observer = null;
+      }
+    }
+
     return () => {
+      observer?.disconnect();
       try {
         track.detach(el);
       } catch {
         // Ignore detach errors after track stop
       }
     };
-  }, [track]);
+  }, [track, syncVideoMetrics]);
+
+  const resolvedFit: ResolvedVideoFit = useMemo(() => {
+    if (contain || fitMode === 'contain') {
+      return 'contain';
+    }
+    if (fitMode === 'cover') {
+      return 'cover';
+    }
+    return shouldUseContainForAspect(
+      videoDims.width,
+      videoDims.height,
+      tileDims.width,
+      tileDims.height,
+    )
+      ? 'contain'
+      : 'cover';
+  }, [contain, fitMode, videoDims.width, videoDims.height, tileDims.width, tileDims.height]);
+
+  useEffect(() => {
+    onDimensionsChange?.({
+      width: videoDims.width,
+      height: videoDims.height,
+      resolvedFit,
+    });
+  }, [onDimensionsChange, videoDims.width, videoDims.height, resolvedFit]);
 
   const cls = [
     className || 'lk-tile-video',
     mirrored ? 'lk-tile-video--mirrored' : '',
-    contain ? 'lk-tile-video--contain' : '',
+    resolvedFit === 'contain' ? 'lk-tile-video--contain' : '',
   ]
     .filter(Boolean)
     .join(' ');
 
-  return <video ref={videoRef} className={cls} autoPlay playsInline muted={muted} />;
+  return (
+    <video
+      ref={videoRef}
+      className={cls}
+      autoPlay
+      playsInline
+      muted={muted}
+      onLoadedMetadata={syncVideoMetrics}
+      onLoadedData={syncVideoMetrics}
+      onResize={syncVideoMetrics}
+    />
+  );
 }
 
 function RemoteAudioElement({ track }: { track: AudioTrack }) {
@@ -309,18 +525,36 @@ function ParticipantTile({
   mirrored,
   compact,
   waitingSub,
+  fitMode = 'auto',
+  onVideoDimensionsChange,
 }: {
   model: ParticipantViewModel;
   mirrored?: boolean;
   compact?: boolean;
   waitingSub?: string;
+  fitMode?: VideoFitMode;
+  onVideoDimensionsChange?: (dims: VideoDimensionsSnapshot) => void;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
 
+  const tileClassName = [
+    'lk-tile',
+    model.isSpeaking ? 'lk-tile--speaking' : '',
+    model.cameraTrack ? 'lk-tile--video' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
-    <div className={model.isSpeaking ? 'lk-tile lk-tile--speaking' : 'lk-tile'}>
+    <div className={tileClassName}>
       {model.cameraTrack ? (
-        <VideoElement track={model.cameraTrack} muted={model.isLocal} mirrored={mirrored} />
+        <VideoElement
+          track={model.cameraTrack}
+          muted={model.isLocal}
+          mirrored={mirrored}
+          fitMode={fitMode}
+          onDimensionsChange={onVideoDimensionsChange}
+        />
       ) : (
         <div className="lk-tile-placeholder">
           {model.avatarUrl && !imgFailed ? (
@@ -382,6 +616,11 @@ export function LiveKitCallOverlay({
   const [camEnabled, setCamEnabled] = useState<boolean>(false);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('user');
   const [speakerOn, setSpeakerOn] = useState<boolean>(false);
+  const speakerOnRef = useRef<boolean>(speakerOn);
+  speakerOnRef.current = speakerOn;
+  const [videoFitMode, setVideoFitMode] = useState<VideoFitMode>('auto');
+  const [primaryResolvedFit, setPrimaryResolvedFit] = useState<ResolvedVideoFit>('contain');
+  const [localPipLandscape, setLocalPipLandscape] = useState<boolean>(false);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [renderTick, setRenderTick] = useState<number>(0);
   const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(() => new Set());
@@ -421,6 +660,11 @@ export function LiveKitCallOverlay({
     stopCallTone();
     const bridge = getAndroidBridgeRef.current?.();
     try {
+      bridge?.setIncomingCallAlert?.(false);
+    } catch {
+      // Ignore native incoming alert cleanup errors
+    }
+    try {
       bridge?.setCallAudioMode?.(false, false);
     } catch {
       // Ignore native audio reset errors
@@ -457,7 +701,11 @@ export function LiveKitCallOverlay({
     setMicEnabled(true);
     setCamEnabled(activeSession.initialVideo);
     setFacingMode('user');
+    speakerOnRef.current = defaultSpeaker;
     setSpeakerOn(defaultSpeaker);
+    setVideoFitMode('auto');
+    setPrimaryResolvedFit('contain');
+    setLocalPipLandscape(false);
     setElapsedSec(0);
     setActiveSpeakerIds(new Set());
     lastSyncedMinimizedRef.current = { callId, minimized: minimizedRef.current };
@@ -515,12 +763,33 @@ export function LiveKitCallOverlay({
         // Ignore if native wake-lock bridge unavailable
       }
 
-      // 3. Instantiate and wire LiveKit Room
+      // 3. Instantiate and wire LiveKit Room with hardware H.264, mobile-safe bitrate & simulcast
       const room = new Room({
-        adaptiveStream: true,
+        adaptiveStream: {
+          pixelDensity: 'screen',
+        },
         dynacast: true,
-        videoCaptureDefaults: {
-          facingMode: 'user',
+        audioCaptureDefaults: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        videoCaptureDefaults: getOptimalCameraCaptureOptions('user'),
+        publishDefaults: {
+          videoCodec: 'h264',
+          backupCodec: true,
+          simulcast: true,
+          videoEncoding: {
+            maxBitrate: MAX_VIDEO_BITRATE_BPS,
+            maxFramerate: TARGET_VIDEO_FPS,
+          },
+          videoSimulcastLayers: [
+            VideoPresets.h180,
+            VideoPresets.h360,
+          ],
+          dtx: true,
+          red: true,
+          degradationPreference: 'balanced',
         },
       });
       roomRef.current = room;
@@ -539,6 +808,18 @@ export function LiveKitCallOverlay({
         bumpSnapshot();
       };
 
+      const maybeStartOutgoingRingback = () => {
+        if (
+          room.remoteParticipants.size === 0 &&
+          sessionRef.current?.call.status === 'ringing' &&
+          isOutgoingCallInitiator(sessionRef.current)
+        ) {
+          startOutgoingRingback();
+        } else {
+          stopCallTone();
+        }
+      };
+
       room
         .on(RoomEvent.Connected, () => {
           if (cancelled) return;
@@ -548,14 +829,7 @@ export function LiveKitCallOverlay({
             phase: 'connected',
             minimized: minimizedRef.current,
           });
-          if (
-            room.remoteParticipants.size === 0 &&
-            sessionRef.current?.call.status === 'ringing'
-          ) {
-            startOutgoingRingback();
-          } else {
-            stopCallTone();
-          }
+          maybeStartOutgoingRingback();
           bumpSnapshot();
         })
         .on(RoomEvent.Reconnecting, () => {
@@ -577,11 +851,22 @@ export function LiveKitCallOverlay({
           });
           bumpSnapshot();
         })
-        .on(RoomEvent.Disconnected, () => {
+        .on(RoomEvent.Disconnected, (reason?: DisconnectReason) => {
           if (!hasConnected) return;
           stopCallTone();
           if (cancelled) return;
           releaseNativeHardware();
+          const isDuplicateIdentity = reason === DisconnectReason.DUPLICATE_IDENTITY;
+          const isServerEnded =
+            reason === DisconnectReason.ROOM_DELETED ||
+            reason === DisconnectReason.PARTICIPANT_REMOVED ||
+            reason === DisconnectReason.ROOM_CLOSED;
+          if (!userTerminatedRef.current && !isDuplicateIdentity && !isServerEnded) {
+            onActionRequestedRef.current({
+              action: 'leave',
+              callId,
+            });
+          }
           onSessionStateRef.current({
             callId,
             phase: 'ended',
@@ -603,7 +888,11 @@ export function LiveKitCallOverlay({
         .on(RoomEvent.ConnectionQualityChanged, bumpSnapshot);
 
       try {
-        await room.connect(activeSession.livekitUrl, activeSession.token);
+        await room.connect(
+          activeSession.livekitUrl,
+          activeSession.token,
+          LIVEKIT_CONNECT_OPTIONS,
+        );
         hasConnected = true;
         if (cancelled) {
           room.removeAllListeners();
@@ -612,46 +901,56 @@ export function LiveKitCallOverlay({
         }
         void room.startAudio().catch(() => {});
 
-        try {
-          await room.localParticipant.setMicrophoneEnabled(true);
-          if (!cancelled) {
-            setMicEnabled(room.localParticipant.isMicrophoneEnabled);
-          }
-        } catch {
-          if (!cancelled) {
-            setMicEnabled(false);
-          }
-        }
+        // Transition immediately to connected so remote audio/video plays without waiting for local capture
+        updatePhase('connected');
+        onSessionStateRef.current({
+          callId,
+          phase: 'connected',
+          minimized: minimizedRef.current,
+        });
+        maybeStartOutgoingRingback();
+        bumpSnapshot();
 
-        if (allowVideo) {
+        const enableMicTask = (async () => {
           try {
-            await room.localParticipant.setCameraEnabled(true, { facingMode: 'user' });
+            await room.localParticipant.setMicrophoneEnabled(true);
             if (!cancelled) {
-              setCamEnabled(room.localParticipant.isCameraEnabled);
+              setMicEnabled(room.localParticipant.isMicrophoneEnabled);
+              // Re-apply speaker/earpiece route right after WebView getUserMedia
+              // so Chromium audio capture cannot clobber Android AudioManager routing.
+              try {
+                bridge?.setSpeakerphone?.(speakerOnRef.current);
+              } catch {
+                // Ignore native audio route errors
+              }
             }
           } catch {
             if (!cancelled) {
-              setCamEnabled(false);
-              setNoticeText(stringsForSession.cameraPermissionFallback);
+              setMicEnabled(false);
             }
           }
-        } else {
-          setCamEnabled(false);
-        }
+        })();
 
+        const enableCamTask = allowVideo
+          ? (async () => {
+              const result = await enableCameraWithFallback(room, 'user');
+              if (!cancelled) {
+                if (result.ok) {
+                  setCamEnabled(room.localParticipant.isCameraEnabled);
+                } else {
+                  setCamEnabled(false);
+                  setNoticeText(stringsForSession.cameraPermissionFallback);
+                }
+              }
+            })()
+          : Promise.resolve().then(() => {
+              if (!cancelled) {
+                setCamEnabled(false);
+              }
+            });
+
+        await Promise.allSettled([enableMicTask, enableCamTask]);
         if (!cancelled) {
-          updatePhase('connected');
-          onSessionStateRef.current({
-            callId,
-            phase: 'connected',
-            minimized: minimizedRef.current,
-          });
-          if (
-            room.remoteParticipants.size === 0 &&
-            sessionRef.current?.call.status === 'ringing'
-          ) {
-            startOutgoingRingback();
-          }
           bumpSnapshot();
         }
       } catch (err: unknown) {
@@ -775,9 +1074,19 @@ export function LiveKitCallOverlay({
         setNoticeText(strings.cameraPermissionFallback);
         return;
       }
+      const result = await enableCameraWithFallback(room, facingMode);
+      if (result.ok) {
+        setCamEnabled(room.localParticipant.isCameraEnabled);
+        setNoticeText(null);
+        setRenderTick((t) => t + 1);
+      } else {
+        setCamEnabled(false);
+        setNoticeText(strings.cameraPermissionFallback);
+      }
+      return;
     }
     try {
-      await room.localParticipant.setCameraEnabled(next, { facingMode });
+      await room.localParticipant.setCameraEnabled(false);
       setCamEnabled(room.localParticipant.isCameraEnabled);
       setNoticeText(null);
       setRenderTick((t) => t + 1);
@@ -791,23 +1100,54 @@ export function LiveKitCallOverlay({
     if (!room || !camEnabled) return;
     const nextFacing: 'user' | 'environment' =
       facingMode === 'user' ? 'environment' : 'user';
-    try {
-      const camPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
-      const track = camPub?.track;
-      if (track instanceof LocalVideoTrack) {
-        await track.restartTrack({ facingMode: nextFacing });
-      } else {
-        await room.localParticipant.setCameraEnabled(true, { facingMode: nextFacing });
+    const camPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+    const track = camPub?.track;
+    if (track instanceof LocalVideoTrack) {
+      for (const options of getCameraCaptureFallbackChain(nextFacing)) {
+        try {
+          await track.restartTrack(options);
+          setFacingMode(nextFacing);
+          setRenderTick((t) => t + 1);
+          return;
+        } catch (err: unknown) {
+          if (isMediaPermissionError(err)) {
+            return;
+          }
+        }
       }
+      return;
+    }
+    const result = await enableCameraWithFallback(room, nextFacing);
+    if (result.ok) {
       setFacingMode(nextFacing);
       setRenderTick((t) => t + 1);
-    } catch {
-      // Ignore on single-camera devices
     }
   }, [camEnabled, facingMode]);
 
+  const handlePrimaryVideoDimensions = useCallback((dims: VideoDimensionsSnapshot) => {
+    setPrimaryResolvedFit((prev) => (prev === dims.resolvedFit ? prev : dims.resolvedFit));
+  }, []);
+
+  const handleLocalPipDimensions = useCallback((dims: VideoDimensionsSnapshot) => {
+    if (dims.width > 0 && dims.height > 0) {
+      const isLandscape = dims.width > dims.height * ORIENTATION_LANDSCAPE_RATIO;
+      setLocalPipLandscape((prev) => (prev === isLandscape ? prev : isLandscape));
+    }
+  }, []);
+
+  const effectiveActiveFit: ResolvedVideoFit =
+    videoFitMode === 'auto' ? primaryResolvedFit : videoFitMode;
+
+  const handleToggleVideoFit = useCallback(() => {
+    setVideoFitMode((prev) => {
+      const current = prev === 'auto' ? primaryResolvedFit : prev;
+      return current === 'contain' ? 'cover' : 'contain';
+    });
+  }, [primaryResolvedFit]);
+
   const handleToggleSpeaker = useCallback(() => {
     const next = !speakerOn;
+    speakerOnRef.current = next;
     setSpeakerOn(next);
     const bridge = getAndroidBridgeRef.current?.();
     try {
@@ -1071,6 +1411,11 @@ export function LiveKitCallOverlay({
             ? 'lk-grid lk-grid--6'
             : 'lk-grid lk-grid--9';
 
+  const hasActiveVideoTrack = Boolean(
+    !screenShareModel &&
+      (primaryRemote?.cameraTrack || allModels.some((m) => Boolean(m.cameraTrack))),
+  );
+
   return (
     <div className={rootClassName} role="dialog" aria-modal="true" aria-label={title}>
       {audioSink}
@@ -1103,22 +1448,58 @@ export function LiveKitCallOverlay({
           </div>
         </div>
 
-        <button
-          type="button"
-          className="lk-icon-orb"
-          aria-label={strings.flipCamera}
-          disabled={!camEnabled}
-          style={{ opacity: camEnabled ? 1 : 0.4 }}
-          onClick={() => void handleFlipCamera()}
-        >
-          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5" />
-            <path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5" />
-            <circle cx="12" cy="12" r="3" />
-            <path d="M18 22l-3-3 3-3" />
-            <path d="M6 2l3 3-3 3" />
-          </svg>
-        </button>
+        <div className="lk-topbar-actions">
+          {hasActiveVideoTrack && (
+            <button
+              type="button"
+              className={
+                effectiveActiveFit === 'contain'
+                  ? 'lk-fit-toggle-btn lk-fit-toggle-btn--fit'
+                  : 'lk-fit-toggle-btn lk-fit-toggle-btn--fill'
+              }
+              aria-label={
+                effectiveActiveFit === 'contain' ? strings.switchToFill : strings.switchToFit
+              }
+              onClick={handleToggleVideoFit}
+            >
+              {effectiveActiveFit === 'contain' ? (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M15 3h6v6" />
+                  <path d="M9 21H3v-6" />
+                  <path d="M21 3l-6 6" />
+                  <path d="M3 21l6-6" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M4 14h6v6" />
+                  <path d="M20 10h-6V4" />
+                  <path d="M14 10l7-7" />
+                  <path d="M3 21l7-7" />
+                </svg>
+              )}
+              <span>
+                {effectiveActiveFit === 'contain' ? strings.fitModeLabel : strings.fillModeLabel}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            className="lk-icon-orb"
+            aria-label={strings.flipCamera}
+            disabled={!camEnabled}
+            style={{ opacity: camEnabled ? 1 : 0.4 }}
+            onClick={() => void handleFlipCamera()}
+          >
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5" />
+              <path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5" />
+              <circle cx="12" cy="12" r="3" />
+              <path d="M18 22l-3-3 3-3" />
+              <path d="M6 2l3 3-3 3" />
+            </svg>
+          </button>
+        </div>
       </div>
 
       {errorText && (
@@ -1180,25 +1561,35 @@ export function LiveKitCallOverlay({
             <ParticipantTile
               model={primaryRemote ?? waitingPeerModel}
               waitingSub={primaryRemote ? undefined : strings.waitingAnswer}
+              fitMode={videoFitMode}
+              onVideoDimensionsChange={handlePrimaryVideoDimensions}
             />
             {localModel && (
-              <div className="lk-local-pip">
+              <div
+                className={
+                  localPipLandscape ? 'lk-local-pip lk-local-pip--landscape' : 'lk-local-pip'
+                }
+              >
                 <ParticipantTile
                   model={localModel}
                   compact
                   mirrored={facingMode === 'user'}
+                  fitMode="contain"
+                  onVideoDimensionsChange={handleLocalPipDimensions}
                 />
               </div>
             )}
           </div>
         ) : (
           <div className={gridClass}>
-            {gridTiles.map((m) => (
+            {gridTiles.map((m, idx) => (
               <ParticipantTile
                 key={m.sid}
                 model={m}
                 compact={gridTiles.length > 4}
                 mirrored={m.isLocal && facingMode === 'user'}
+                fitMode={videoFitMode}
+                onVideoDimensionsChange={idx === 0 ? handlePrimaryVideoDimensions : undefined}
               />
             ))}
           </div>

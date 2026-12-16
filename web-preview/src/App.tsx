@@ -13,11 +13,21 @@ import {
 } from '../../android-web-shell/src/call/callBridgeTypes';
 import { LiveKitCallOverlay } from '../../android-web-shell/src/call/LiveKitCallOverlay';
 import {
+  startIncomingRingtone,
+  stopCallTone,
+} from '../../android-web-shell/src/call/callRingtone';
+import {
   downloadFileInBrowser,
   parseFileDownloadRequest,
   parseFilePickAndUploadRequest,
   pickAndUploadFileInBrowser,
 } from '../../android-web-shell/src/file/fileBridgeHelper';
+import {
+  parseMediaViewerRequest,
+  type MediaViewerItem,
+  type MediaViewerState,
+} from '../../android-web-shell/src/media/mediaBridgeTypes';
+import { MediaViewerOverlay } from '../../android-web-shell/src/media/MediaViewerOverlay';
 
 type ViewportMode = 'mobile' | 'fullscreen';
 type BundleStatus = 'loading' | 'ready' | 'error';
@@ -145,6 +155,7 @@ declare global {
     __cncBubbleStatusChanged?: (statusJson: string) => void;
     __cncCallPermissionsResult?: (statusJson: string) => void;
     __cncCallAction?: (payloadJson: string) => void;
+    __cncAppResumed?: () => void;
   }
 }
 
@@ -461,6 +472,7 @@ export function App() {
   isBubbleRef.current = initialProps.isBubble;
   const themePreferenceRef = useRef<ThemePreference>(initialProps.themePreference);
   const systemThemeRef = useRef<ThemeMode>(initialProps.systemTheme);
+  const activeLocaleRef = useRef<LocaleCode>(initialProps.locale);
   const mockBubbleStatusRef = useRef<NativeChatBubbleStatus>(bootConfig.initialBubbleStatus);
   const mockSystemEnabledRef = useRef<boolean>(initialProps.systemBubbleEnabled);
   const mockAndroidBubbleEnabledRef = useRef<boolean>(bootConfig.mockAndroidBubble !== 'none');
@@ -470,6 +482,8 @@ export function App() {
   });
   const lastViewportHeightRef = useRef<number>(0);
   const lynxReadyRef = useRef<boolean>(false);
+  const callReadyRef = useRef<boolean>(false);
+  const lastAppResumedEmitRef = useRef<number>(0);
   const pendingOpenConversationRef = useRef<string | null>(null);
   const pendingCloseChatThreadRef = useRef<boolean>(false);
   const pendingBubbleStatusRef = useRef<NativeChatBubbleStatus | null>(null);
@@ -481,19 +495,25 @@ export function App() {
   callSessionRef.current = callSession;
   const callMinimizedRef = useRef<boolean>(callMinimized);
   callMinimizedRef.current = callMinimized;
+  const [mediaViewerState, setMediaViewerState] = useState<MediaViewerState | null>(null);
+  const mediaViewerStateRef = useRef<MediaViewerState | null>(mediaViewerState);
+  mediaViewerStateRef.current = mediaViewerState;
 
   const syncPreviewCanGoBack = useCallback(() => {
-    const overlayBlocksBack = Boolean(callSessionRef.current) && !callMinimizedRef.current;
+    const overlayBlocksBack =
+      (Boolean(callSessionRef.current) && !callMinimizedRef.current) ||
+      Boolean(mediaViewerStateRef.current);
     setCanGoBack(lynxCanGoBackRef.current || overlayBlocksBack);
   }, []);
 
   useEffect(() => {
     syncPreviewCanGoBack();
-  }, [callSession, callMinimized, syncPreviewCanGoBack]);
+  }, [callSession, callMinimized, mediaViewerState, syncPreviewCanGoBack]);
 
   useLayoutEffect(() => {
     themePreferenceRef.current = initialProps.themePreference;
     systemThemeRef.current = initialProps.systemTheme;
+    activeLocaleRef.current = initialProps.locale;
     mockBubbleStatusRef.current = { ...bootConfig.initialBubbleStatus };
     mockSystemEnabledRef.current = initialProps.systemBubbleEnabled;
     mockAndroidBubbleEnabledRef.current = bootConfig.mockAndroidBubble !== 'none';
@@ -507,6 +527,7 @@ export function App() {
     initialProps.themePreference,
     initialProps.themePreset,
     initialProps.systemTheme,
+    initialProps.locale,
   ]);
 
   const handleNativeModulesCall = useCallback(
@@ -525,6 +546,8 @@ export function App() {
               setViewportTheme(resolveTheme(pref, systemThemeRef.current));
             } else if (key === 'themePreset') {
               setViewportPreset(normalizeThemePreset(value));
+            } else if (key === 'locale') {
+              activeLocaleRef.current = normalizeLocale(value);
             }
           }
           return { ok: true };
@@ -724,11 +747,30 @@ export function App() {
           };
         case 'chat.closeBubble':
           return { closed: mockAndroidBubbleEnabledRef.current };
+        case 'call.ready': {
+          callReadyRef.current = true;
+          if (pendingCallActionRef.current && lynxViewRef.current) {
+            const queuedCallAction = pendingCallActionRef.current;
+            pendingCallActionRef.current = null;
+            lynxViewRef.current.sendGlobalEvent('callDeepLink', [queuedCallAction]);
+          }
+          return { ok: true };
+        }
+        case 'call.setIncomingAlert': {
+          const active = Boolean(data?.active);
+          if (active) {
+            startIncomingRingtone();
+          } else {
+            stopCallTone();
+          }
+          return { ok: true };
+        }
         case 'call.joinSession': {
           const parsed = parseCallJoinSessionPayload(data);
           if (!parsed) {
             return { ok: false };
           }
+          stopCallTone();
           const enriched: CallJoinSessionPayload = {
             ...parsed,
             theme: parsed.theme ?? viewportThemeRef.current,
@@ -743,6 +785,7 @@ export function App() {
         }
         case 'call.endSession': {
           const targetId = typeof data?.callId === 'string' ? data.callId.trim() : '';
+          stopCallTone();
           if (!targetId || callSessionRef.current?.call.id === targetId) {
             callSessionRef.current = null;
             callMinimizedRef.current = false;
@@ -760,6 +803,7 @@ export function App() {
           }
           if (callSessionRef.current?.call.id === incomingCall.id) {
             if (isTerminalCallStatus(incomingCall.status)) {
+              stopCallTone();
               callSessionRef.current = null;
               callMinimizedRef.current = false;
               setCallSession(null);
@@ -801,6 +845,16 @@ export function App() {
             return { ok: false, error: 'invalid_url' };
           }
           return downloadFileInBrowser(req);
+        }
+        case 'media.openViewer': {
+          const parsed = parseMediaViewerRequest(data, activeLocaleRef.current);
+          if (!parsed) {
+            return { ok: false, error: 'invalid_media' };
+          }
+          mediaViewerStateRef.current = parsed;
+          setMediaViewerState(parsed);
+          syncPreviewCanGoBack();
+          return { ok: true };
         }
         default:
           return undefined;
@@ -848,6 +902,12 @@ export function App() {
         syncPreviewCanGoBack();
         return;
       }
+      if (mediaViewerStateRef.current) {
+        mediaViewerStateRef.current = null;
+        setMediaViewerState(null);
+        syncPreviewCanGoBack();
+        return;
+      }
       lynxViewRef.current?.sendGlobalEvent('androidBack', []);
     };
     window.__cncCallPermissionsResult = (statusJson: string) => {
@@ -856,7 +916,7 @@ export function App() {
     window.__cncCallAction = (payloadJson: string) => {
       const parsed = parseCallDeepLinkPayload(payloadJson);
       if (!parsed) return;
-      if (lynxReadyRef.current && lynxViewRef.current) {
+      if (callReadyRef.current && lynxViewRef.current) {
         lynxViewRef.current.sendGlobalEvent('callDeepLink', [parsed]);
       } else {
         pendingCallActionRef.current = parsed;
@@ -1064,10 +1124,32 @@ export function App() {
       // Ignore matchMedia errors.
     }
 
+    const emitAppResumed = () => {
+      const now = Date.now();
+      if (now - lastAppResumedEmitRef.current < 1000) {
+        return;
+      }
+      lastAppResumedEmitRef.current = now;
+      if (lynxReadyRef.current && lynxViewRef.current) {
+        lynxViewRef.current.sendGlobalEvent('appResumed', [{ ts: now }]);
+      }
+    };
+    window.__cncAppResumed = emitAppResumed;
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        emitAppResumed();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', emitAppResumed);
+    window.addEventListener('online', emitAppResumed);
+
     return () => {
+      stopCallTone();
       delete window.__cncAndroidBack;
       delete window.__cncCallPermissionsResult;
       delete window.__cncCallAction;
+      delete window.__cncAppResumed;
       delete window.__cncSsoSession;
       delete window.__cncOpenConversation;
       delete window.__cncCloseChatThread;
@@ -1075,6 +1157,9 @@ export function App() {
       delete window.__cncSystemThemeChanged;
       delete window.__cncSafeAreaInsets;
       delete window.__cncImeInsets;
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', emitAppResumed);
+      window.removeEventListener('online', emitAppResumed);
       visualViewport?.removeEventListener?.('resize', handleHostViewportResize);
       window.removeEventListener('resize', handleHostViewportResize);
       hostResizeObserver?.disconnect();
@@ -1096,6 +1181,7 @@ export function App() {
     }
 
     lynxReadyRef.current = false;
+    callReadyRef.current = false;
     setStatus('loading');
     setStatusDetail('Loading /main.web.bundle…');
 
@@ -1121,11 +1207,6 @@ export function App() {
         const queuedStatus = pendingBubbleStatusRef.current;
         pendingBubbleStatusRef.current = null;
         lynxViewRef.current?.sendGlobalEvent('bubbleStatusChanged', [queuedStatus]);
-      }
-      if (pendingCallActionRef.current) {
-        const queuedCallAction = pendingCallActionRef.current;
-        pendingCallActionRef.current = null;
-        lynxViewRef.current?.sendGlobalEvent('callDeepLink', [queuedCallAction]);
       }
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
@@ -1218,6 +1299,25 @@ export function App() {
     syncPreviewCanGoBack();
   }, [syncPreviewCanGoBack]);
 
+  const handleCloseMediaViewer = useCallback(() => {
+    mediaViewerStateRef.current = null;
+    setMediaViewerState(null);
+    syncPreviewCanGoBack();
+  }, [syncPreviewCanGoBack]);
+
+  const handleDownloadMediaItem = useCallback(async (item: MediaViewerItem) => {
+    const req = parseFileDownloadRequest({
+      url: item.downloadUrl,
+      filename: item.fileName,
+      mimeType: item.mimeType,
+      token: item.token,
+    });
+    if (!req) {
+      return { ok: false, error: 'invalid_url' };
+    }
+    return downloadFileInBrowser(req);
+  }, []);
+
   const handleReload = () => {
     setReloadKey((k) => k + 1);
   };
@@ -1295,6 +1395,13 @@ export function App() {
                 height: '100%',
                 display: 'flex',
               }}
+            />
+
+            <MediaViewerOverlay
+              state={mediaViewerState}
+              onClose={handleCloseMediaViewer}
+              onDownload={handleDownloadMediaItem}
+              containerMode="contained"
             />
 
             <LiveKitCallOverlay

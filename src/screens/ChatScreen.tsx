@@ -10,10 +10,13 @@ import {
   getChatUsers,
   getEffectiveApiBaseUrl,
   getLynxRuntime,
+  isChatImageAttachment,
+  isChatVideoAttachment,
   normalizeChatAttachment,
   normalizeChatConversation,
   normalizeChatMessage,
   openDirectChat,
+  openMediaViewer,
   pickAndUploadFile,
   resolveChatAttachmentUrl,
   resolveMediaUrl,
@@ -30,6 +33,16 @@ import {
   recordRecentEmoji,
   type EmojiCategoryId,
 } from '../lib/emojiCatalog';
+import {
+  STICKER_COOLDOWN_MS,
+  getCachedStickerPacks,
+  getRecentStickerKeys,
+  getStickerLocalizedLabel,
+  loadChatStickerPacks,
+  localizeStickerPreview,
+  recordRecentSticker,
+  resolveRecentStickers,
+} from '../lib/chatStickers';
 import { useApp } from '../store/AppContext';
 import { useOptionalCall } from '../store/CallContext';
 import { useOptionalChatBubble } from '../store/ChatBubbleContext';
@@ -39,8 +52,11 @@ import type {
   IChatMessage,
   IChatParticipant,
   IChatReactionSummary,
+  IChatSticker,
+  IChatStickerPack,
   IChatUserDirectory,
   ISharedPostPreview,
+  MediaViewerItem,
 } from '../types/models';
 import { formatRelativeTime, getAuthorInitials, type TranslateFn } from '../utils/time';
 import './ChatScreen.scss';
@@ -69,7 +85,7 @@ function parseMessageTimestampMs(iso: string | undefined): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
-const MAX_CHAT_ATTACHMENT_BYTES = 26_214_400;
+const MAX_CHAT_ATTACHMENT_BYTES = 52_428_800;
 
 function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) {
@@ -156,6 +172,9 @@ function areMessagesInSameBurst(
     return false;
   }
   if ((a.attachments && a.attachments.length > 0) || (b.attachments && b.attachments.length > 0)) {
+    return false;
+  }
+  if (a.sticker || b.sticker) {
     return false;
   }
   const tA = parseMessageTimestampMs(a.createdAt);
@@ -447,6 +466,7 @@ function scrollMessagesToBottomImmediate(smooth = false, minScrollHeight = 0): v
 export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const {
     t,
+    locale,
     theme,
     auth,
     navigateAuth,
@@ -508,16 +528,32 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   );
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
-  // Emoji picker sheet & message reactions state
+  // Emoji & Capybara Sticker picker sheet + message reactions state
   const [emojiPickerOpen, setEmojiPickerOpen] = useState<boolean>(false);
+  const [pickerTab, setPickerTab] = useState<'emoji' | 'sticker'>('emoji');
   const [emojiCategory, setEmojiCategory] = useState<EmojiCategoryId>('smileys');
   const [recentEmojis, setRecentEmojis] = useState<string[]>(() => getRecentEmojis());
+  const [stickerPacks, setStickerPacks] = useState<IChatStickerPack[]>(() =>
+    getCachedStickerPacks(),
+  );
+  const [activeStickerPackId, setActiveStickerPackId] = useState<string>('capybara');
+  const [recentStickerKeys, setRecentStickerKeys] = useState<string[]>(() =>
+    getRecentStickerKeys(),
+  );
+  const [stickerCooldownRemainingMs, setStickerCooldownRemainingMs] = useState<number>(0);
+  const [stickerSending, setStickerSending] = useState<boolean>(false);
+  const [stickerFeedback, setStickerFeedback] = useState<string | null>(null);
   const [quickReactMessageId, setQuickReactMessageId] = useState<string | null>(null);
   const [reactionPickerMessageId, setReactionPickerMessageId] = useState<string | null>(null);
+  const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
 
   const sendingRef = useRef<Set<string>>(new Set());
   const uploadingRef = useRef<Set<string>>(new Set());
   const reactionInFlightRef = useRef<Set<string>>(new Set());
+  const stickerSendingRef = useRef<boolean>(false);
+  const stickerCooldownUntilRef = useRef<number>(0);
+  const stickerCooldownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stickerFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const selectedConversationIdRef = useRef<string | null>(selectedConversationId);
   selectedConversationIdRef.current = selectedConversationId;
   const messageDraftRef = useRef<string>(messageDraft);
@@ -904,8 +940,45 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         clearTimeout(bubbleFeedbackTimerRef.current);
         bubbleFeedbackTimerRef.current = null;
       }
+      if (stickerCooldownIntervalRef.current !== null) {
+        clearInterval(stickerCooldownIntervalRef.current);
+        stickerCooldownIntervalRef.current = null;
+      }
+      if (stickerFeedbackTimerRef.current !== null) {
+        clearTimeout(stickerFeedbackTimerRef.current);
+        stickerFeedbackTimerRef.current = null;
+      }
     };
   }, [clearScheduledRepins]);
+
+  const showStickerFeedback = useCallback((message: string) => {
+    if (stickerFeedbackTimerRef.current !== null) {
+      clearTimeout(stickerFeedbackTimerRef.current);
+    }
+    setStickerFeedback(message);
+    stickerFeedbackTimerRef.current = setTimeout(() => {
+      setStickerFeedback(null);
+      stickerFeedbackTimerRef.current = null;
+    }, MEMBER_FEEDBACK_DURATION_MS);
+  }, []);
+
+  const startStickerCooldown = useCallback((durationMs: number) => {
+    const safeMs = Math.max(250, Math.round(durationMs));
+    const until = Date.now() + safeMs;
+    stickerCooldownUntilRef.current = Math.max(stickerCooldownUntilRef.current, until);
+    setStickerCooldownRemainingMs(Math.max(0, stickerCooldownUntilRef.current - Date.now()));
+    if (stickerCooldownIntervalRef.current !== null) {
+      clearInterval(stickerCooldownIntervalRef.current);
+    }
+    stickerCooldownIntervalRef.current = setInterval(() => {
+      const remaining = Math.max(0, stickerCooldownUntilRef.current - Date.now());
+      setStickerCooldownRemainingMs(remaining);
+      if (remaining <= 0 && stickerCooldownIntervalRef.current !== null) {
+        clearInterval(stickerCooldownIntervalRef.current);
+        stickerCooldownIntervalRef.current = null;
+      }
+    }, 150);
+  }, []);
 
   const showBubbleFeedback = useCallback((message: string) => {
     if (bubbleFeedbackTimerRef.current !== null) {
@@ -936,6 +1009,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   }, []);
 
   const handleOpenChatInfo = useCallback(() => {
+    setMoreMenuOpen(false);
     setChatInfoOpen(true);
   }, []);
 
@@ -1045,11 +1119,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     };
   }, [closeChatInfoSheet, isBubbleMode]);
 
-  // Android back handler for ALL sheets (emojiPickerOpen, reactionPickerMessageId, quickReactMessageId, newGroupOpen, chatInfoOpen, addMembersOpen) and thread exit.
+  // Android back handler for ALL sheets (moreMenuOpen, emojiPickerOpen, reactionPickerMessageId, quickReactMessageId, newGroupOpen, chatInfoOpen, addMembersOpen) and thread exit.
   // In Android OS Bubble mode, only intercept Back while an overlay sheet is open so Back at the
   // root chat thread lets Android SystemUI natively collapse the bubble instead of navigating away.
   useEffect(() => {
     const hasSheetOpen =
+      moreMenuOpen ||
       newGroupOpen ||
       chatInfoOpen ||
       addMembersOpen ||
@@ -1060,6 +1135,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       return;
     }
     return registerBackHandler('chat-overlays-and-thread', 20, () => {
+      if (moreMenuOpen) {
+        setMoreMenuOpen(false);
+        return true;
+      }
       if (emojiPickerOpen || reactionPickerMessageId) {
         closeEmojiPicker();
         return true;
@@ -1091,6 +1170,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   }, [
     auth.isLoggedIn,
     selectedConversationId,
+    moreMenuOpen,
     newGroupOpen,
     chatInfoOpen,
     addMembersOpen,
@@ -1117,13 +1197,35 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       setSelectedAddUsers([]);
       setMemberFeedback(null);
       setListError(null);
+      setMoreMenuOpen(false);
       setEmojiPickerOpen(false);
       setReactionPickerMessageId(null);
       setQuickReactMessageId(null);
       setAttachmentError(null);
+      setStickerFeedback(null);
     }
     wasLoggedInRef.current = auth.isLoggedIn;
   }, [auth.isLoggedIn, refreshChatConversations]);
+
+  // Lazy-load shared Capybara sticker catalog once when opening the Sticker tab
+  useEffect(() => {
+    if (!emojiPickerOpen || pickerTab !== 'sticker') {
+      return;
+    }
+    let cancelled = false;
+    void loadChatStickerPacks().then((packs) => {
+      if (cancelled || packs.length === 0) {
+        return;
+      }
+      setStickerPacks(packs);
+      setActiveStickerPackId((prev) =>
+        packs.some((pack) => pack.id === prev) ? prev : packs[0].id,
+      );
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [emojiPickerOpen, pickerTab]);
 
   // Keep newest messages visible when Android IME opens or viewport shrinks ONLY when
   // the user is already at the bottom of the thread (never pull them down while reading older messages).
@@ -1505,10 +1607,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setAttachmentError(null);
     setMessagesError(null);
     setChatInfoOpen(false);
+    setMoreMenuOpen(false);
     setAddMembersOpen(false);
     setEmojiPickerOpen(false);
     setReactionPickerMessageId(null);
     setQuickReactMessageId(null);
+    setStickerFeedback(null);
     setSelectedAddUsers([]);
     setAddMemberSearch('');
     setAddMembersError(null);
@@ -1686,6 +1790,44 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     }
     return files;
   }, [activeMessages]);
+
+  const threadMediaAttachments = useMemo<IChatAttachment[]>(() => {
+    const seen = new Set<string>();
+    const media: IChatAttachment[] = [];
+    for (let i = 0; i < activeMessages.length; i += 1) {
+      const list = activeMessages[i]?.attachments;
+      if (!list || list.length === 0) {
+        continue;
+      }
+      for (let j = 0; j < list.length; j += 1) {
+        const att = list[j];
+        if (!att || !att.id || seen.has(att.id)) {
+          continue;
+        }
+        if (isChatImageAttachment(att) || isChatVideoAttachment(att)) {
+          seen.add(att.id);
+          media.push(att);
+        }
+      }
+    }
+    return media;
+  }, [activeMessages]);
+
+  const sharedMediaInThread = useMemo<IChatAttachment[]>(
+    () =>
+      sharedAttachmentsInThread.filter(
+        (att) => isChatImageAttachment(att) || isChatVideoAttachment(att),
+      ),
+    [sharedAttachmentsInThread],
+  );
+
+  const sharedFilesInThread = useMemo<IChatAttachment[]>(
+    () =>
+      sharedAttachmentsInThread.filter(
+        (att) => !isChatImageAttachment(att) && !isChatVideoAttachment(att),
+      ),
+    [sharedAttachmentsInThread],
+  );
 
   const memberNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -2102,7 +2244,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         uploadUrl,
         token: auth.token,
         fieldName: 'file',
-        accept: '*/*',
+        accept: 'image/*,video/*,*/*',
         maxSizeBytes: MAX_CHAT_ATTACHMENT_BYTES,
         ...(caption ? { extraFields: { content: caption } } : {}),
       });
@@ -2225,6 +2367,55 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     [auth.token, t],
   );
 
+  const handleOpenMediaViewer = useCallback(
+    async (gallery: IChatAttachment[], activeId: string) => {
+      setAttachmentError(null);
+      const items: MediaViewerItem[] = [];
+      let initialIndex = 0;
+
+      for (const att of gallery) {
+        const isVideo = isChatVideoAttachment(att);
+        const isImage = !isVideo && isChatImageAttachment(att);
+        if (!isVideo && !isImage) {
+          continue;
+        }
+        const inlineUrl = resolveChatAttachmentUrl(att.downloadUrl, auth.token, { inline: true });
+        const downloadUrl = resolveChatAttachmentUrl(att.downloadUrl, null);
+        if (!inlineUrl || !downloadUrl) {
+          continue;
+        }
+        if (att.id === activeId) {
+          initialIndex = items.length;
+        }
+        items.push({
+          id: att.id,
+          kind: isVideo ? 'video' : 'image',
+          inlineUrl,
+          downloadUrl,
+          fileName: att.fileName,
+          mimeType: att.mimeType,
+          sizeBytes: att.sizeBytes,
+          ...(auth.token ? { token: auth.token } : {}),
+        });
+      }
+
+      if (items.length === 0) {
+        setAttachmentError(t('chat.mediaViewerError'));
+        return;
+      }
+
+      const res = await openMediaViewer({
+        items,
+        initialIndex,
+        locale,
+      });
+      if (!res.ok) {
+        setAttachmentError(t('chat.mediaViewerError'));
+      }
+    },
+    [auth.token, locale, t],
+  );
+
   const handleToggleReaction = useCallback(
     async (messageId: string, emoji: string) => {
       const targetConversationId = selectedConversationIdRef.current;
@@ -2273,6 +2464,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   );
 
   const handleToggleComposerEmojiPicker = useCallback(() => {
+    setMoreMenuOpen(false);
     setQuickReactMessageId(null);
     setReactionPickerMessageId(null);
     setEmojiPickerOpen((prev) => {
@@ -2280,6 +2472,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       if (next) {
         const recents = getRecentEmojis();
         setRecentEmojis(recents);
+        setRecentStickerKeys(getRecentStickerKeys());
         setEmojiCategory(recents.length > 0 ? 'recent' : 'smileys');
       }
       return next;
@@ -2290,10 +2483,79 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     const recents = getRecentEmojis();
     setRecentEmojis(recents);
     setEmojiCategory(recents.length > 0 ? 'recent' : 'smileys');
+    setPickerTab('emoji');
+    setMoreMenuOpen(false);
     setQuickReactMessageId(null);
     setReactionPickerMessageId(messageId);
     setEmojiPickerOpen(true);
   }, []);
+
+  const handleSendSticker = useCallback(
+    async (sticker: IChatSticker) => {
+      const targetConversationId = selectedConversationIdRef.current;
+      if (!auth.token || !targetConversationId || stickerSendingRef.current) {
+        return;
+      }
+      const remaining = stickerCooldownUntilRef.current - Date.now();
+      if (remaining > 0) {
+        const secs = (Math.ceil(remaining / 100) / 10).toFixed(1);
+        showStickerFeedback(t('chat.stickerCooldownNotice', { seconds: secs }));
+        return;
+      }
+
+      stickerSendingRef.current = true;
+      setStickerSending(true);
+      setSendError(null);
+      setStickerFeedback(null);
+      startStickerCooldown(STICKER_COOLDOWN_MS);
+
+      try {
+        const res = await sendChatMessage(
+          targetConversationId,
+          { stickerPackId: sticker.packId, stickerId: sticker.id },
+          auth.token,
+        );
+        if (!res.message.id) {
+          throw new Error(t('chat.stickerSendError'));
+        }
+        appendChatMessage(targetConversationId, res.message);
+        if (res.conversation.id) {
+          upsertChatConversation(res.conversation);
+        }
+        setRecentStickerKeys(recordRecentSticker(sticker.packId, sticker.id));
+        if (selectedConversationIdRef.current === targetConversationId) {
+          scrollMessagesToBottom({ force: true, smooth: false });
+        }
+      } catch (err: unknown) {
+        if (selectedConversationIdRef.current === targetConversationId) {
+          if (
+            err instanceof ApiError &&
+            (err.status === 429 || err.code === 'STICKER_RATE_LIMITED')
+          ) {
+            const retryMs = err.retryAfterMs ?? STICKER_COOLDOWN_MS;
+            startStickerCooldown(retryMs);
+            showStickerFeedback(t('chat.stickerRateLimited'));
+          } else {
+            showStickerFeedback(
+              err instanceof Error && err.message ? err.message : t('chat.stickerSendError'),
+            );
+          }
+        }
+      } finally {
+        stickerSendingRef.current = false;
+        setStickerSending(false);
+      }
+    },
+    [
+      auth.token,
+      appendChatMessage,
+      upsertChatConversation,
+      scrollMessagesToBottom,
+      showStickerFeedback,
+      startStickerCooldown,
+      t,
+    ],
+  );
 
   const handleSelectEmoji = useCallback(
     (emoji: string) => {
@@ -2432,11 +2694,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
             )}
 
             <view
-              className={
-                showBubbleOrb
-                  ? 'chat-header-pill chat-header-pill--with-actions chat-header-pill--call-layout chat-thread-identity'
-                  : 'chat-header-pill chat-header-pill--call-layout chat-thread-identity'
-              }
+              className="chat-header-pill chat-header-pill--call-layout chat-thread-identity"
               accessibility-element={true}
               accessibility-label={convDisplay.title}
               accessibility-traits="button"
@@ -2475,44 +2733,50 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               </view>
             </view>
 
-            {isBubbleMode ? (
-              <view className="chat-thread-header-actions">
+            <view className="chat-thread-header-actions">
+              <view className="chat-header-call-capsule">
                 <view
                   className={
                     callCtx?.callBusy
-                      ? 'chat-header-orb chat-thread-call-audio-btn chat-header-orb--disabled'
-                      : 'chat-header-orb chat-thread-call-audio-btn'
+                      ? 'chat-header-call-btn chat-thread-call-audio-btn chat-header-call-btn--disabled'
+                      : 'chat-header-call-btn chat-thread-call-audio-btn'
                   }
                   accessibility-element={true}
                   accessibility-label={t('call.audioCall')}
                   accessibility-traits="button"
                   bindtap={() => {
                     if (targetConvId) {
+                      setMoreMenuOpen(false);
                       void callCtx?.startCall(targetConvId, 'audio');
                     }
                   }}
                 >
-                  <NavIcon name="phone" size={18} color={primaryIconColor} />
+                  <NavIcon name="phone" size={17} color={primaryIconColor} />
                 </view>
+
+                <view className="chat-header-call-divider" />
 
                 <view
                   className={
                     callCtx?.callBusy
-                      ? 'chat-header-orb chat-thread-call-video-btn chat-header-orb--disabled'
-                      : 'chat-header-orb chat-thread-call-video-btn'
+                      ? 'chat-header-call-btn chat-thread-call-video-btn chat-header-call-btn--disabled'
+                      : 'chat-header-call-btn chat-thread-call-video-btn'
                   }
                   accessibility-element={true}
                   accessibility-label={t('call.videoCall')}
                   accessibility-traits="button"
                   bindtap={() => {
                     if (targetConvId) {
+                      setMoreMenuOpen(false);
                       void callCtx?.startCall(targetConvId, 'video');
                     }
                   }}
                 >
-                  <NavIcon name="video" size={18} color={primaryIconColor} />
+                  <NavIcon name="video" size={17} color={primaryIconColor} />
                 </view>
+              </view>
 
+              {isBubbleMode ? (
                 <view
                   className="chat-header-orb chat-header-icon-btn chat-bubble-close-btn"
                   accessibility-element={true}
@@ -2522,88 +2786,30 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                     void chatBubble?.closeSystemBubbleWindow();
                   }}
                 >
-                  <NavIcon name="close" size={19} color={primaryIconColor} />
+                  <NavIcon name="close" size={18} color={primaryIconColor} />
                 </view>
-              </view>
-            ) : (
-              <view className="chat-thread-header-actions">
+              ) : (
                 <view
                   className={
-                    callCtx?.callBusy
-                      ? 'chat-header-orb chat-thread-call-audio-btn chat-header-orb--disabled'
-                      : 'chat-header-orb chat-thread-call-audio-btn'
+                    moreMenuOpen
+                      ? 'chat-header-orb chat-header-icon-btn chat-thread-more-btn chat-header-icon-btn--active'
+                      : 'chat-header-orb chat-header-icon-btn chat-thread-more-btn'
                   }
                   accessibility-element={true}
-                  accessibility-label={t('call.audioCall')}
+                  accessibility-label={t('chat.moreOptions')}
                   accessibility-traits="button"
                   bindtap={() => {
-                    if (targetConvId) {
-                      void callCtx?.startCall(targetConvId, 'audio');
-                    }
-                  }}
-                >
-                  <NavIcon name="phone" size={18} color={primaryIconColor} />
-                </view>
-
-                <view
-                  className={
-                    callCtx?.callBusy
-                      ? 'chat-header-orb chat-thread-call-video-btn chat-header-orb--disabled'
-                      : 'chat-header-orb chat-thread-call-video-btn'
-                  }
-                  accessibility-element={true}
-                  accessibility-label={t('call.videoCall')}
-                  accessibility-traits="button"
-                  bindtap={() => {
-                    if (targetConvId) {
-                      void callCtx?.startCall(targetConvId, 'video');
-                    }
-                  }}
-                >
-                  <NavIcon name="video" size={18} color={primaryIconColor} />
-                </view>
-
-                {showBubbleOrb && (
-                  <view
-                    className="chat-header-orb chat-header-icon-btn chat-thread-bubble-btn"
-                    accessibility-element={true}
-                    accessibility-label={t('chatBubble.openBubbleAction')}
-                    accessibility-traits="button"
-                    bindtap={() => {
-                      if (targetConvId) {
-                        void handleOpenNativeBubble(targetConvId);
-                      }
-                    }}
-                  >
-                    <NavIcon name="bubble" size={19} color={primaryIconColor} />
-                  </view>
-                )}
-
-                <view
-                  className={
-                    chatInfoOpen
-                      ? 'chat-header-orb chat-header-icon-btn chat-thread-info-btn chat-header-icon-btn--active'
-                      : 'chat-header-orb chat-header-icon-btn chat-thread-info-btn'
-                  }
-                  accessibility-element={true}
-                  accessibility-label={t('chat.infoTitle')}
-                  accessibility-traits="button"
-                  bindtap={() => {
-                    if (chatInfoOpen) {
-                      closeChatInfoSheet();
-                    } else {
-                      handleOpenChatInfo();
-                    }
+                    setMoreMenuOpen((prev) => !prev);
                   }}
                 >
                   <NavIcon
-                    name={isGroup ? 'users' : 'info'}
-                    size={20}
-                    color={chatInfoOpen ? selectedPillIconColor : primaryIconColor}
+                    name="more-horizontal"
+                    size={18}
+                    color={moreMenuOpen ? selectedPillIconColor : primaryIconColor}
                   />
                 </view>
-              </view>
-            )}
+              )}
+            </view>
           </view>
 
           {isConversationCallLive && conversationActiveCall && (
@@ -2745,6 +2951,8 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 const sharedImgKey = `msg-shared-${msg.id}`;
                 const attachments = msg.attachments ?? [];
                 const reactions = msg.reactions ?? [];
+                const sticker = msg.sticker ?? null;
+                const stickerImgKey = `msg-sticker-${msg.id}`;
                 const isQuickReactOpen = quickReactMessageId === msg.id;
                 const reactedEmojiSet = new Set(
                   reactions.filter((r) => r.reactedByMe).map((r) => r.emoji),
@@ -2760,13 +2968,14 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                       setQuickReactMessageId((prev) => (prev === msg.id ? null : msg.id));
                     }}
                   >
-                    <NavIcon name="smile" size={16} color={mutedIconColor} />
+                    <NavIcon name="smile" size={15} color={mutedIconColor} />
                   </view>
                 );
 
                 const rowClassName = [
                   'chat-msg-row',
                   isOwn ? 'chat-msg-row--own' : 'chat-msg-row--peer',
+                  reactions.length > 0 ? 'chat-msg-row--has-reactions' : '',
                   index > 0
                     ? isFirstInGroup
                       ? 'chat-msg-row--group-start'
@@ -2866,196 +3075,305 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                           </view>
                         )}
 
-                        {!!msg.content && (
-                          <view
-                            className={bubbleClassName}
-                            bindlongpress={() => {
-                              setQuickReactMessageId(msg.id);
-                            }}
-                          >
-                            <text
+                        <view
+                          className={
+                            isOwn
+                              ? 'chat-msg-body-wrap chat-msg-body-wrap--own'
+                              : 'chat-msg-body-wrap chat-msg-body-wrap--peer'
+                          }
+                        >
+                          {!!msg.content && (
+                            <view
+                              className={bubbleClassName}
+                              bindlongpress={() => {
+                                setQuickReactMessageId(msg.id);
+                              }}
+                            >
+                              <text
+                                className={
+                                  isOwn
+                                    ? 'chat-bubble-text chat-bubble-text--own'
+                                    : 'chat-bubble-text'
+                                }
+                              >
+                                {msg.content}
+                              </text>
+                            </view>
+                          )}
+
+                          {sticker &&
+                            (!failedImages[stickerImgKey] ? (
+                              <view
+                                className="chat-sticker-wrap"
+                                accessibility-element={true}
+                                accessibility-label={getStickerLocalizedLabel(sticker, locale)}
+                                bindlongpress={() => {
+                                  setQuickReactMessageId(msg.id);
+                                }}
+                              >
+                                <image
+                                  className="chat-sticker-image"
+                                  src={resolveMediaUrl(sticker.url)}
+                                  mode="aspectFit"
+                                  binderror={() => handleImageError(stickerImgKey)}
+                                />
+                              </view>
+                            ) : (
+                              <view
+                                className={bubbleClassName}
+                                bindlongpress={() => {
+                                  setQuickReactMessageId(msg.id);
+                                }}
+                              >
+                                <text
+                                  className={
+                                    isOwn
+                                      ? 'chat-bubble-text chat-bubble-text--own'
+                                      : 'chat-bubble-text'
+                                  }
+                                >
+                                  {t('chat.stickerPreview', {
+                                    label: getStickerLocalizedLabel(sticker, locale),
+                                  })}
+                                </text>
+                              </view>
+                            ))}
+
+                          {attachments.length > 0 && (
+                            <view
                               className={
-                                isOwn
-                                  ? 'chat-bubble-text chat-bubble-text--own'
-                                  : 'chat-bubble-text'
+                                msg.content
+                                  ? 'chat-attachments-stack chat-attachments-stack--spaced'
+                                  : 'chat-attachments-stack'
                               }
                             >
-                              {msg.content}
-                            </text>
-                          </view>
-                        )}
-
-                        {attachments.length > 0 && (
-                          <view className="chat-attachments-stack">
-                            {attachments.map((att) => {
-                              const attImgKey = `msg-att-${msg.id}-${att.id}`;
-                              const inlineUrl =
-                                att.kind === 'image'
-                                  ? resolveChatAttachmentUrl(att.downloadUrl, auth.token, {
-                                      inline: true,
-                                    })
-                                  : '';
-                              if (att.kind === 'image' && inlineUrl && !failedImages[attImgKey]) {
+                              {attachments.map((att) => {
+                                const attImgKey = `msg-att-${msg.id}-${att.id}`;
+                                const isVideo = isChatVideoAttachment(att);
+                                const isImage = !isVideo && isChatImageAttachment(att);
+                                if (isImage) {
+                                  const inlineUrl = resolveChatAttachmentUrl(
+                                    att.downloadUrl,
+                                    auth.token,
+                                    { inline: true },
+                                  );
+                                  if (inlineUrl && !failedImages[attImgKey]) {
+                                    return (
+                                      <view
+                                        key={att.id}
+                                        className="chat-attachment-image-wrap"
+                                        accessibility-element={true}
+                                        accessibility-label={`${t('chat.viewPhoto')} ${att.fileName}`}
+                                        accessibility-traits="button"
+                                        bindtap={() => {
+                                          void handleOpenMediaViewer(
+                                            threadMediaAttachments,
+                                            att.id,
+                                          );
+                                        }}
+                                        bindlongpress={() => {
+                                          setQuickReactMessageId(msg.id);
+                                        }}
+                                      >
+                                        <image
+                                          className="chat-attachment-image"
+                                          src={inlineUrl}
+                                          mode="aspectFill"
+                                          binderror={() => handleImageError(attImgKey)}
+                                        />
+                                      </view>
+                                    );
+                                  }
+                                  return (
+                                    <view
+                                      key={att.id}
+                                      className="chat-attachment-image-wrap chat-attachment-image-wrap--fallback"
+                                      accessibility-element={true}
+                                      accessibility-label={`${t('chat.viewPhoto')} ${att.fileName}`}
+                                      accessibility-traits="button"
+                                      bindtap={() => {
+                                        void handleOpenMediaViewer(
+                                          threadMediaAttachments,
+                                          att.id,
+                                        );
+                                      }}
+                                      bindlongpress={() => {
+                                        setQuickReactMessageId(msg.id);
+                                      }}
+                                    >
+                                      <NavIcon name="image" size={28} color={mutedIconColor} />
+                                    </view>
+                                  );
+                                }
+                                if (isVideo) {
+                                  return (
+                                    <view
+                                      key={att.id}
+                                      className="chat-att-video-card"
+                                      accessibility-element={true}
+                                      accessibility-label={`${t('chat.playVideo')} ${att.fileName}`}
+                                      accessibility-traits="button"
+                                      bindtap={() => {
+                                        void handleOpenMediaViewer(threadMediaAttachments, att.id);
+                                      }}
+                                      bindlongpress={() => {
+                                        setQuickReactMessageId(msg.id);
+                                      }}
+                                    >
+                                      <view className="chat-att-video-badge">
+                                        <text className="chat-att-video-badge-text" text-maxline="1">
+                                          {`VIDEO · ${formatFileSize(att.sizeBytes)}`}
+                                        </text>
+                                      </view>
+                                      <view className="chat-att-video-play-orb">
+                                        <NavIcon name="play" size={24} color="#ffffff" />
+                                      </view>
+                                    </view>
+                                  );
+                                }
                                 return (
                                   <view
                                     key={att.id}
-                                    className="chat-attachment-image-wrap"
+                                    className="chat-file-card chat-att-file-card"
                                     accessibility-element={true}
                                     accessibility-label={`${t('chat.downloadFile')} ${att.fileName}`}
                                     accessibility-traits="button"
                                     bindtap={() => {
                                       void handleDownloadAttachment(att);
                                     }}
+                                    bindlongpress={() => {
+                                      setQuickReactMessageId(msg.id);
+                                    }}
                                   >
-                                    <image
-                                      className="chat-attachment-image"
-                                      src={inlineUrl}
-                                      mode="aspectFill"
-                                      binderror={() => handleImageError(attImgKey)}
-                                    />
-                                    <view className="chat-attachment-image-caption">
-                                      <text className="chat-attachment-image-name" text-maxline="1">
+                                    <view className="chat-file-icon-box">
+                                      <NavIcon
+                                        name="file"
+                                        size={20}
+                                        color="var(--accent-ink)"
+                                      />
+                                    </view>
+                                    <view className="chat-file-meta">
+                                      <text className="chat-file-name" text-maxline="1">
                                         {att.fileName}
                                       </text>
-                                      <NavIcon name="download" size={14} color={primaryIconColor} />
+                                      <text className="chat-file-info" text-maxline="1">
+                                        {`${getFileExtensionLabel(att.fileName, att.mimeType)} · ${formatFileSize(att.sizeBytes)}`}
+                                      </text>
+                                    </view>
+                                    <view className="chat-file-download-btn">
+                                      <NavIcon name="download" size={18} color={primaryIconColor} />
                                     </view>
                                   </view>
                                 );
+                              })}
+                            </view>
+                          )}
+
+                          {shared && (
+                            <view
+                              className={
+                                msg.content || attachments.length > 0
+                                  ? 'chat-shared-post-card chat-shared-post-card--spaced'
+                                  : 'chat-shared-post-card'
                               }
-                              return (
-                                <view key={att.id} className="chat-file-card">
-                                  <view className="chat-file-icon-box">
-                                    <NavIcon
-                                      name={att.kind === 'image' ? 'image' : 'file'}
-                                      size={20}
-                                      color="var(--accent-ink)"
-                                    />
-                                  </view>
-                                  <view className="chat-file-meta">
-                                    <text className="chat-file-name" text-maxline="1">
-                                      {att.fileName}
-                                    </text>
-                                    <text className="chat-file-info" text-maxline="1">
-                                      {`${getFileExtensionLabel(att.fileName, att.mimeType)} · ${formatFileSize(att.sizeBytes)}`}
-                                    </text>
-                                  </view>
-                                  <view
-                                    className="chat-file-download-btn"
-                                    accessibility-element={true}
-                                    accessibility-label={`${t('chat.downloadFile')} ${att.fileName}`}
-                                    accessibility-traits="button"
-                                    bindtap={() => {
-                                      void handleDownloadAttachment(att);
-                                    }}
-                                  >
-                                    <NavIcon name="download" size={18} color={primaryIconColor} />
-                                  </view>
-                                </view>
-                              );
-                            })}
-                          </view>
-                        )}
-
-                        {shared && (
-                          <view
-                            className="chat-shared-post-card"
-                            accessibility-element={true}
-                            accessibility-label={shared.title}
-                            bindtap={() => handleOpenSharedPost(shared)}
-                          >
-                            <view className="chat-shared-post-badge">
-                              <text className="chat-shared-post-badge-text">
-                                {t('chat.sharedPost')}
-                              </text>
-                            </view>
-
-                            {sharedImg && !failedImages[sharedImgKey] && (
-                              <image
-                                className="chat-shared-post-image"
-                                src={sharedImg}
-                                mode="aspectFill"
-                                binderror={() => handleImageError(sharedImgKey)}
-                              />
-                            )}
-
-                            <text className="chat-shared-post-title" text-maxline="2">
-                              {shared.title}
-                            </text>
-
-                            {!!shared.description && (
-                              <text className="chat-shared-post-desc" text-maxline="2">
-                                {shared.description}
-                              </text>
-                            )}
-
-                            {(!!shared.authorFullName || !!shared.authorUsername) && (
-                              <text className="chat-shared-post-author" text-maxline="1">
-                                {shared.authorFullName || `@${shared.authorUsername}`}
-                              </text>
-                            )}
-
-                            {shared.categories.length > 0 && (
-                              <view className="chat-shared-post-tags">
-                                {shared.categories.slice(0, 2).map((cat, idx) => (
-                                  <CategoryTag key={`${shared.id}-${cat}-${idx}`} name={cat} />
-                                ))}
+                              accessibility-element={true}
+                              accessibility-label={shared.title}
+                              bindtap={() => handleOpenSharedPost(shared)}
+                            >
+                              <view className="chat-shared-post-badge">
+                                <text className="chat-shared-post-badge-text">
+                                  {t('chat.sharedPost')}
+                                </text>
                               </view>
-                            )}
 
-                            <view className="chat-shared-post-cta">
-                              <text className="chat-shared-post-cta-text">{t('chat.openPost')}</text>
+                              {sharedImg && !failedImages[sharedImgKey] && (
+                                <image
+                                  className="chat-shared-post-image"
+                                  src={sharedImg}
+                                  mode="aspectFill"
+                                  binderror={() => handleImageError(sharedImgKey)}
+                                />
+                              )}
+
+                              <text className="chat-shared-post-title" text-maxline="2">
+                                {shared.title}
+                              </text>
+
+                              {!!shared.description && (
+                                <text className="chat-shared-post-desc" text-maxline="2">
+                                  {shared.description}
+                                </text>
+                              )}
+
+                              {(!!shared.authorFullName || !!shared.authorUsername) && (
+                                <text className="chat-shared-post-author" text-maxline="1">
+                                  {shared.authorFullName || `@${shared.authorUsername}`}
+                                </text>
+                              )}
+
+                              {shared.categories.length > 0 && (
+                                <view className="chat-shared-post-tags">
+                                  {shared.categories.slice(0, 2).map((cat, idx) => (
+                                    <CategoryTag key={`${shared.id}-${cat}-${idx}`} name={cat} />
+                                  ))}
+                                </view>
+                              )}
+
+                              <view className="chat-shared-post-cta">
+                                <text className="chat-shared-post-cta-text">{t('chat.openPost')}</text>
+                              </view>
                             </view>
-                          </view>
-                        )}
+                          )}
 
-                        {reactions.length > 0 && (
-                          <view
-                            className={
-                              isOwn
-                                ? 'chat-reactions-row chat-reactions-row--own'
-                                : 'chat-reactions-row chat-reactions-row--peer'
-                            }
-                          >
-                            {reactions.map((reaction) => {
-                              const reactorNames = reaction.userIds
-                                .map((uid) => memberNameMap.get(uid))
-                                .filter((name): name is string => Boolean(name))
-                                .join(', ');
-                              const reactionA11yLabel = reactorNames
-                                ? `${reaction.emoji} ${reaction.count} (${reactorNames})`
-                                : `${reaction.emoji} ${reaction.count}`;
-                              return (
-                                <view
-                                  key={`${msg.id}-react-${reaction.emoji}`}
-                                  className={
-                                    reaction.reactedByMe
-                                      ? 'chat-reaction-pill chat-reaction-pill--active'
-                                      : 'chat-reaction-pill'
-                                  }
-                                  accessibility-element={true}
-                                  accessibility-label={reactionA11yLabel}
-                                  accessibility-traits={
-                                    reaction.reactedByMe ? 'selected' : 'button'
-                                  }
-                                  bindtap={() => {
-                                    void handleToggleReaction(msg.id, reaction.emoji);
-                                  }}
-                                >
-                                  <text className="chat-reaction-emoji">{reaction.emoji}</text>
-                                  <text
+                          {reactions.length > 0 && (
+                            <view
+                              className={
+                                isOwn
+                                  ? 'chat-reactions-row chat-reactions-row--own'
+                                  : 'chat-reactions-row chat-reactions-row--peer'
+                              }
+                            >
+                              {reactions.map((reaction) => {
+                                const reactorNames = reaction.userIds
+                                  .map((uid) => memberNameMap.get(uid))
+                                  .filter((name): name is string => Boolean(name))
+                                  .join(', ');
+                                const reactionA11yLabel = reactorNames
+                                  ? `${reaction.emoji} ${reaction.count} (${reactorNames})`
+                                  : `${reaction.emoji} ${reaction.count}`;
+                                return (
+                                  <view
+                                    key={`${msg.id}-react-${reaction.emoji}`}
                                     className={
                                       reaction.reactedByMe
-                                        ? 'chat-reaction-count chat-reaction-count--active'
-                                        : 'chat-reaction-count'
+                                        ? 'chat-reaction-pill chat-reaction-pill--active'
+                                        : 'chat-reaction-pill'
                                     }
+                                    accessibility-element={true}
+                                    accessibility-label={reactionA11yLabel}
+                                    accessibility-traits={
+                                      reaction.reactedByMe ? 'selected' : 'button'
+                                    }
+                                    bindtap={() => {
+                                      void handleToggleReaction(msg.id, reaction.emoji);
+                                    }}
                                   >
-                                    {String(reaction.count)}
-                                  </text>
-                                </view>
-                              );
-                            })}
-                          </view>
-                        )}
+                                    <text className="chat-reaction-emoji">{reaction.emoji}</text>
+                                    <text
+                                      className={
+                                        reaction.reactedByMe
+                                          ? 'chat-reaction-count chat-reaction-count--active'
+                                          : 'chat-reaction-count'
+                                      }
+                                    >
+                                      {String(reaction.count)}
+                                    </text>
+                                  </view>
+                                );
+                              })}
+                            </view>
+                          )}
+                        </view>
                       </view>
 
                       {!isOwn && reactTriggerButton}
@@ -3190,6 +3508,58 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
             </view>
           </view>
         </view>
+
+        {moreMenuOpen && !isBubbleMode && (
+          <view className="chat-more-menu-overlay">
+            <view
+              className="chat-more-menu-backdrop"
+              bindtap={() => setMoreMenuOpen(false)}
+            />
+            <view className="chat-header-more-popover" catchtap={() => {}}>
+              <view
+                className="chat-header-more-item chat-thread-info-btn"
+                accessibility-element={true}
+                accessibility-label={
+                  isGroup ? t('chat.moreMenuGroupInfo') : t('chat.moreMenuInfo')
+                }
+                accessibility-traits="button"
+                bindtap={() => {
+                  setMoreMenuOpen(false);
+                  handleOpenChatInfo();
+                }}
+              >
+                <NavIcon
+                  name={isGroup ? 'users' : 'info'}
+                  size={18}
+                  color={primaryIconColor}
+                />
+                <text className="chat-header-more-item-text" text-maxline="1">
+                  {isGroup ? t('chat.moreMenuGroupInfo') : t('chat.moreMenuInfo')}
+                </text>
+              </view>
+
+              {showBubbleOrb && (
+                <view
+                  className="chat-header-more-item chat-thread-bubble-btn"
+                  accessibility-element={true}
+                  accessibility-label={t('chatBubble.openBubbleAction')}
+                  accessibility-traits="button"
+                  bindtap={() => {
+                    setMoreMenuOpen(false);
+                    if (targetConvId) {
+                      void handleOpenNativeBubble(targetConvId);
+                    }
+                  }}
+                >
+                  <NavIcon name="bubble" size={18} color="var(--accent-ink)" />
+                  <text className="chat-header-more-item-text" text-maxline="1">
+                    {t('chatBubble.openBubbleAction')}
+                  </text>
+                </view>
+              )}
+            </view>
+          </view>
+        )}
 
         {chatInfoOpen && (
           <view className="chat-sheet-overlay">
@@ -3642,66 +4012,108 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                     </view>
                   )}
 
-                  {/* Shared Files & Media in Thread */}
+                  {/* Shared Photos & Videos in Thread */}
                   <view className="chat-info-section">
                     <text className="chat-panel-label">
-                      {`${t('chat.sharedFilesTitle')} (${sharedAttachmentsInThread.length})`}
+                      {`${t('chat.sharedMediaTitle')} (${sharedMediaInThread.length})`}
                     </text>
 
-                    {sharedAttachmentsInThread.length === 0 ? (
+                    {sharedMediaInThread.length === 0 ? (
+                      <view className="chat-shared-empty-card">
+                        <text className="muted-text">{t('chat.sharedMediaEmpty')}</text>
+                      </view>
+                    ) : (
+                      <view className="chat-shared-media-grid">
+                        {sharedMediaInThread.map((att) => {
+                          const isVideo = isChatVideoAttachment(att);
+                          const sheetImgKey = `sheet-media-${att.id}`;
+                          const inlineThumb = !isVideo
+                            ? resolveChatAttachmentUrl(att.downloadUrl, auth.token, {
+                                inline: true,
+                              })
+                            : '';
+                          return (
+                            <view
+                              key={att.id}
+                              className={
+                                isVideo
+                                  ? 'chat-shared-media-tile chat-shared-media-tile--video'
+                                  : 'chat-shared-media-tile'
+                              }
+                              accessibility-element={true}
+                              accessibility-label={`${isVideo ? t('chat.playVideo') : t('chat.viewPhoto')} ${att.fileName}`}
+                              accessibility-traits="button"
+                              bindtap={() => {
+                                void handleOpenMediaViewer(sharedMediaInThread, att.id);
+                              }}
+                            >
+                              {!isVideo && inlineThumb && !failedImages[sheetImgKey] ? (
+                                <image
+                                  className="chat-shared-media-img"
+                                  src={inlineThumb}
+                                  mode="aspectFill"
+                                  binderror={() => handleImageError(sheetImgKey)}
+                                />
+                              ) : isVideo ? (
+                                <>
+                                  <view className="chat-shared-media-play-badge">
+                                    <NavIcon name="play" size={18} color="#ffffff" />
+                                  </view>
+                                  <text className="chat-shared-media-video-tag" text-maxline="1">
+                                    {`VIDEO · ${formatFileSize(att.sizeBytes)}`}
+                                  </text>
+                                </>
+                              ) : (
+                                <view className="chat-shared-media-fallback">
+                                  <NavIcon name="image" size={20} color={primaryIconColor} />
+                                </view>
+                              )}
+                            </view>
+                          );
+                        })}
+                      </view>
+                    )}
+                  </view>
+
+                  {/* Shared Non-Media Files in Thread */}
+                  <view className="chat-info-section">
+                    <text className="chat-panel-label">
+                      {`${t('chat.sharedFilesTitle')} (${sharedFilesInThread.length})`}
+                    </text>
+
+                    {sharedFilesInThread.length === 0 ? (
                       <view className="chat-shared-empty-card">
                         <text className="muted-text">{t('chat.sharedFilesEmpty')}</text>
                       </view>
                     ) : (
                       <view className="chat-shared-sheet-list">
-                        {sharedAttachmentsInThread.map((att) => {
-                          const sheetImgKey = `sheet-att-${att.id}`;
-                          const inlineThumb =
-                            att.kind === 'image'
-                              ? resolveChatAttachmentUrl(att.downloadUrl, auth.token, {
-                                  inline: true,
-                                })
-                              : '';
-                          return (
-                            <view
-                              key={att.id}
-                              className="chat-shared-sheet-row"
-                              accessibility-element
-                              accessibility-label={`${t('chat.downloadFile')} ${att.fileName}`}
-                              bindtap={() => {
-                                void handleDownloadAttachment(att);
-                              }}
-                            >
-                              {att.kind === 'image' && inlineThumb && !failedImages[sheetImgKey] ? (
-                                <image
-                                  className="chat-shared-sheet-thumb"
-                                  src={inlineThumb}
-                                  mode="aspectFill"
-                                  binderror={() => handleImageError(sheetImgKey)}
-                                />
-                              ) : (
-                                <view className="chat-shared-sheet-thumb chat-shared-sheet-thumb--fallback">
-                                  <NavIcon
-                                    name={att.kind === 'image' ? 'image' : 'file'}
-                                    size={18}
-                                    color={primaryIconColor}
-                                  />
-                                </view>
-                              )}
-
-                              <view className="chat-shared-sheet-meta">
-                                <text className="chat-shared-sheet-title" text-maxline="1">
-                                  {att.fileName}
-                                </text>
-                                <text className="chat-shared-sheet-author" text-maxline="1">
-                                  {`${getFileExtensionLabel(att.fileName, att.mimeType)} · ${formatFileSize(att.sizeBytes)}`}
-                                </text>
-                              </view>
-
-                              <NavIcon name="download" size={17} color={mutedIconColor} />
+                        {sharedFilesInThread.map((att) => (
+                          <view
+                            key={att.id}
+                            className="chat-shared-sheet-row"
+                            accessibility-element={true}
+                            accessibility-label={`${t('chat.downloadFile')} ${att.fileName}`}
+                            accessibility-traits="button"
+                            bindtap={() => {
+                              void handleDownloadAttachment(att);
+                            }}
+                          >
+                            <view className="chat-shared-sheet-thumb chat-shared-sheet-thumb--fallback">
+                              <NavIcon name="file" size={18} color={primaryIconColor} />
                             </view>
-                          );
-                        })}
+
+                            <view className="chat-shared-sheet-meta">
+                              <text className="chat-shared-sheet-title" text-maxline="1">
+                                {att.fileName}
+                              </text>
+                              <text className="chat-shared-sheet-author" text-maxline="1">
+                                {`${getFileExtensionLabel(att.fileName, att.mimeType)} · ${formatFileSize(att.sizeBytes)}`}
+                              </text>
+                            </view>
+
+                            <NavIcon name="download" size={17} color={mutedIconColor} />
+                          </view>
+                        ))}
                       </view>
                     )}
                   </view>
@@ -3775,124 +4187,337 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           </view>
         )}
 
-        {emojiPickerOpen && (
-          <view className="chat-sheet-overlay chat-emoji-sheet-overlay">
-            <view className="chat-sheet-backdrop" bindtap={closeEmojiPicker} />
-            <view
-              className="chat-sheet-card chat-emoji-sheet-card"
-              catchtap={() => {}}
-            >
+        {emojiPickerOpen && (() => {
+          const isReactionMode = Boolean(reactionPickerMessageId);
+          const effectiveTab: 'emoji' | 'sticker' = isReactionMode ? 'emoji' : pickerTab;
+          const activePack =
+            stickerPacks.find((pack) => pack.id === activeStickerPackId) ?? stickerPacks[0] ?? null;
+          const recentStickers = resolveRecentStickers(stickerPacks, recentStickerKeys);
+          const isStickerCoolingDown = stickerCooldownRemainingMs > 0 || stickerSending;
+          const cooldownSecondsText = (
+            Math.max(1, Math.ceil(stickerCooldownRemainingMs / 100)) / 10
+          ).toFixed(1);
+
+          return (
+            <view className="chat-sheet-overlay chat-emoji-sheet-overlay">
+              <view className="chat-sheet-backdrop" bindtap={closeEmojiPicker} />
               <view
-                className="chat-sheet-grabber-area"
-                bindtouchstart={emojiSwipe.onTouchStart}
-                bindtouchmove={emojiSwipe.onTouchMove}
-                bindtouchend={emojiSwipe.onTouchEnd}
+                className="chat-sheet-card chat-emoji-sheet-card"
+                catchtap={() => {}}
               >
-                <view className="chat-sheet-grabber" />
-              </view>
-
-              <view className="chat-sheet-header">
-                <text className="chat-sheet-title" text-maxline="1">
-                  {t('chat.emojiPickerTitle')}
-                </text>
                 <view
-                  className="chat-sheet-close-btn"
-                  accessibility-element
-                  accessibility-label={t('header.close')}
-                  bindtap={closeEmojiPicker}
+                  className="chat-sheet-grabber-area"
+                  bindtouchstart={emojiSwipe.onTouchStart}
+                  bindtouchmove={emojiSwipe.onTouchMove}
+                  bindtouchend={emojiSwipe.onTouchEnd}
                 >
-                  <NavIcon name="close" size={18} color={primaryIconColor} />
+                  <view className="chat-sheet-grabber" />
                 </view>
-              </view>
 
-              <scroll-view className="chat-emoji-cats-scroll" scroll-orientation="horizontal">
-                <view className="chat-emoji-cats-row">
-                  <view
-                    className={
-                      emojiCategory === 'recent'
-                        ? 'chat-filter-pill chat-filter-pill--active'
-                        : 'chat-filter-pill'
-                    }
-                    accessibility-element={true}
-                    accessibility-label={t('chat.emojiCategoryRecent')}
-                    accessibility-traits={emojiCategory === 'recent' ? 'selected' : 'button'}
-                    bindtap={() => setEmojiCategory('recent')}
-                  >
-                    <text
-                      className={
-                        emojiCategory === 'recent'
-                          ? 'chat-filter-text chat-filter-text--active'
-                          : 'chat-filter-text'
-                      }
-                    >
-                      {t('chat.emojiCategoryRecent')}
+                <view className="chat-sheet-header">
+                  {isReactionMode ? (
+                    <text className="chat-sheet-title" text-maxline="1">
+                      {t('chat.emojiPickerTitle')}
                     </text>
-                  </view>
-
-                  {EMOJI_CATEGORIES.map((category) => {
-                    const active = emojiCategory === category.id;
-                    return (
+                  ) : (
+                    <view className="chat-picker-tabs">
                       <view
-                        key={category.id}
                         className={
-                          active
-                            ? 'chat-filter-pill chat-filter-pill--active'
-                            : 'chat-filter-pill'
+                          effectiveTab === 'emoji'
+                            ? 'chat-picker-tab chat-picker-tab--active'
+                            : 'chat-picker-tab'
                         }
                         accessibility-element={true}
-                        accessibility-label={t(category.labelKey)}
-                        accessibility-traits={active ? 'selected' : 'button'}
-                        bindtap={() => setEmojiCategory(category.id)}
+                        accessibility-label={t('chat.emojiTab')}
+                        accessibility-traits={effectiveTab === 'emoji' ? 'selected' : 'button'}
+                        bindtap={() => setPickerTab('emoji')}
                       >
+                        <NavIcon
+                          name="smile"
+                          size={15}
+                          color={effectiveTab === 'emoji' ? selectedPillIconColor : primaryIconColor}
+                        />
                         <text
                           className={
-                            active
-                              ? 'chat-filter-text chat-filter-text--active'
-                              : 'chat-filter-text'
+                            effectiveTab === 'emoji'
+                              ? 'chat-picker-tab-text chat-picker-tab-text--active'
+                              : 'chat-picker-tab-text'
                           }
                         >
-                          {`${category.icon} ${t(category.labelKey)}`}
+                          {t('chat.emojiTab')}
                         </text>
                       </view>
-                    );
-                  })}
-                </view>
-              </scroll-view>
 
-              <scroll-view className="chat-sheet-scroll" scroll-orientation="vertical">
-                {(() => {
-                  const activeEmojis =
-                    emojiCategory === 'recent'
-                      ? recentEmojis
-                      : (EMOJI_CATEGORIES.find((c) => c.id === emojiCategory)?.emojis ?? []);
-                  if (activeEmojis.length === 0) {
-                    return (
-                      <view className="chat-emoji-empty">
-                        <text className="muted-text">{t('chat.emojiRecentEmpty')}</text>
-                      </view>
-                    );
-                  }
-                  return (
-                    <view className="chat-emoji-grid">
-                      {activeEmojis.map((emoji) => (
-                        <view
-                          key={`emoji-${emojiCategory}-${emoji}`}
-                          className="chat-emoji-cell"
-                          accessibility-element={true}
-                          accessibility-label={emoji}
-                          accessibility-traits="button"
-                          bindtap={() => handleSelectEmoji(emoji)}
+                      <view
+                        className={
+                          effectiveTab === 'sticker'
+                            ? 'chat-picker-tab chat-picker-tab--active chat-sticker-tab-btn'
+                            : 'chat-picker-tab chat-sticker-tab-btn'
+                        }
+                        accessibility-element={true}
+                        accessibility-label={t('chat.stickerTab')}
+                        accessibility-traits={effectiveTab === 'sticker' ? 'selected' : 'button'}
+                        bindtap={() => setPickerTab('sticker')}
+                      >
+                        <NavIcon
+                          name="sticker"
+                          size={15}
+                          color={
+                            effectiveTab === 'sticker' ? selectedPillIconColor : primaryIconColor
+                          }
+                        />
+                        <text
+                          className={
+                            effectiveTab === 'sticker'
+                              ? 'chat-picker-tab-text chat-picker-tab-text--active'
+                              : 'chat-picker-tab-text'
+                          }
                         >
-                          <text className="chat-emoji-char">{emoji}</text>
-                        </view>
-                      ))}
+                          {t('chat.stickerTab')}
+                        </text>
+                      </view>
                     </view>
-                  );
-                })()}
-              </scroll-view>
+                  )}
+
+                  <view
+                    className="chat-sheet-close-btn"
+                    accessibility-element
+                    accessibility-label={t('header.close')}
+                    bindtap={closeEmojiPicker}
+                  >
+                    <NavIcon name="close" size={18} color={primaryIconColor} />
+                  </view>
+                </view>
+
+                {effectiveTab === 'emoji' ? (
+                  <>
+                    <scroll-view className="chat-emoji-cats-scroll" scroll-orientation="horizontal">
+                      <view className="chat-emoji-cats-row">
+                        <view
+                          className={
+                            emojiCategory === 'recent'
+                              ? 'chat-filter-pill chat-filter-pill--active'
+                              : 'chat-filter-pill'
+                          }
+                          accessibility-element={true}
+                          accessibility-label={t('chat.emojiCategoryRecent')}
+                          accessibility-traits={emojiCategory === 'recent' ? 'selected' : 'button'}
+                          bindtap={() => setEmojiCategory('recent')}
+                        >
+                          <text
+                            className={
+                              emojiCategory === 'recent'
+                                ? 'chat-filter-text chat-filter-text--active'
+                                : 'chat-filter-text'
+                            }
+                          >
+                            {t('chat.emojiCategoryRecent')}
+                          </text>
+                        </view>
+
+                        {EMOJI_CATEGORIES.map((category) => {
+                          const active = emojiCategory === category.id;
+                          return (
+                            <view
+                              key={category.id}
+                              className={
+                                active
+                                  ? 'chat-filter-pill chat-filter-pill--active'
+                                  : 'chat-filter-pill'
+                              }
+                              accessibility-element={true}
+                              accessibility-label={t(category.labelKey)}
+                              accessibility-traits={active ? 'selected' : 'button'}
+                              bindtap={() => setEmojiCategory(category.id)}
+                            >
+                              <text
+                                className={
+                                  active
+                                    ? 'chat-filter-text chat-filter-text--active'
+                                    : 'chat-filter-text'
+                                }
+                              >
+                                {`${category.icon} ${t(category.labelKey)}`}
+                              </text>
+                            </view>
+                          );
+                        })}
+                      </view>
+                    </scroll-view>
+
+                    <scroll-view className="chat-sheet-scroll" scroll-orientation="vertical">
+                      {(() => {
+                        const activeEmojis =
+                          emojiCategory === 'recent'
+                            ? recentEmojis
+                            : (EMOJI_CATEGORIES.find((c) => c.id === emojiCategory)?.emojis ?? []);
+                        if (activeEmojis.length === 0) {
+                          return (
+                            <view className="chat-emoji-empty">
+                              <text className="muted-text">{t('chat.emojiRecentEmpty')}</text>
+                            </view>
+                          );
+                        }
+                        return (
+                          <view className="chat-emoji-grid">
+                            {activeEmojis.map((emoji) => (
+                              <view
+                                key={`emoji-${emojiCategory}-${emoji}`}
+                                className="chat-emoji-cell"
+                                accessibility-element={true}
+                                accessibility-label={emoji}
+                                accessibility-traits="button"
+                                bindtap={() => handleSelectEmoji(emoji)}
+                              >
+                                <text className="chat-emoji-char">{emoji}</text>
+                              </view>
+                            ))}
+                          </view>
+                        );
+                      })()}
+                    </scroll-view>
+                  </>
+                ) : (
+                  <>
+                    {stickerPacks.length > 1 && (
+                      <scroll-view
+                        className="chat-emoji-cats-scroll"
+                        scroll-orientation="horizontal"
+                      >
+                        <view className="chat-emoji-cats-row">
+                          {stickerPacks.map((pack) => {
+                            const active = activePack?.id === pack.id;
+                            return (
+                              <view
+                                key={pack.id}
+                                className={
+                                  active
+                                    ? 'chat-filter-pill chat-filter-pill--active'
+                                    : 'chat-filter-pill'
+                                }
+                                accessibility-element={true}
+                                accessibility-label={pack.name}
+                                accessibility-traits={active ? 'selected' : 'button'}
+                                bindtap={() => setActiveStickerPackId(pack.id)}
+                              >
+                                <text
+                                  className={
+                                    active
+                                      ? 'chat-filter-text chat-filter-text--active'
+                                      : 'chat-filter-text'
+                                  }
+                                >
+                                  {pack.name}
+                                </text>
+                              </view>
+                            );
+                          })}
+                        </view>
+                      </scroll-view>
+                    )}
+
+                    {(!!stickerFeedback || stickerCooldownRemainingMs > 0) && (
+                      <view
+                        className={
+                          stickerFeedback
+                            ? 'chat-sticker-cooldown-banner chat-sticker-cooldown-banner--warn'
+                            : 'chat-sticker-cooldown-banner'
+                        }
+                      >
+                        <text className="chat-sticker-cooldown-text" text-maxline="2">
+                          {stickerFeedback ||
+                            t('chat.stickerCooldownNotice', { seconds: cooldownSecondsText })}
+                        </text>
+                      </view>
+                    )}
+
+                    <scroll-view className="chat-sheet-scroll" scroll-orientation="vertical">
+                      <view className="chat-sticker-sheet-body">
+                        {recentStickers.length > 0 && (
+                          <view className="chat-sticker-section">
+                            <text className="chat-sticker-section-label">
+                              {t('chat.stickerRecentSection')}
+                            </text>
+                            <view
+                              className={
+                                isStickerCoolingDown
+                                  ? 'chat-sticker-grid chat-sticker-grid--cooldown'
+                                  : 'chat-sticker-grid'
+                              }
+                            >
+                              {recentStickers.slice(0, 4).map((sticker) => {
+                                const label = getStickerLocalizedLabel(sticker, locale);
+                                return (
+                                  <view
+                                    key={`recent-stk-${sticker.packId}-${sticker.id}`}
+                                    className="chat-sticker-cell"
+                                    accessibility-element={true}
+                                    accessibility-label={label}
+                                    accessibility-traits="button"
+                                    bindtap={() => {
+                                      void handleSendSticker(sticker);
+                                    }}
+                                  >
+                                    <image
+                                      className="chat-sticker-thumb"
+                                      src={resolveMediaUrl(sticker.url)}
+                                      mode="aspectFit"
+                                    />
+                                    <text className="chat-sticker-label" text-maxline="1">
+                                      {label}
+                                    </text>
+                                  </view>
+                                );
+                              })}
+                            </view>
+                          </view>
+                        )}
+
+                        {activePack && (
+                          <view className="chat-sticker-section">
+                            <text className="chat-sticker-section-label">{activePack.name}</text>
+                            <view
+                              className={
+                                isStickerCoolingDown
+                                  ? 'chat-sticker-grid chat-sticker-grid--cooldown'
+                                  : 'chat-sticker-grid'
+                              }
+                            >
+                              {activePack.stickers.map((sticker) => {
+                                const label = getStickerLocalizedLabel(sticker, locale);
+                                return (
+                                  <view
+                                    key={`stk-${sticker.packId}-${sticker.id}`}
+                                    className="chat-sticker-cell"
+                                    accessibility-element={true}
+                                    accessibility-label={label}
+                                    accessibility-traits="button"
+                                    bindtap={() => {
+                                      void handleSendSticker(sticker);
+                                    }}
+                                  >
+                                    <image
+                                      className="chat-sticker-thumb"
+                                      src={resolveMediaUrl(sticker.url)}
+                                      mode="aspectFit"
+                                    />
+                                    <text className="chat-sticker-label" text-maxline="1">
+                                      {label}
+                                    </text>
+                                  </view>
+                                );
+                              })}
+                            </view>
+                          </view>
+                        )}
+                      </view>
+                    </scroll-view>
+                  </>
+                )}
+              </view>
             </view>
-          </view>
-        )}
+          );
+        })()}
       </view>
     );
   }
@@ -4204,7 +4829,14 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                           }
                           text-maxline="1"
                         >
-                          {conv.lastMessagePreview || t('chat.emptyMessages')}
+                          {conv.lastMessagePreview
+                            ? localizeStickerPreview(
+                                conv.lastMessagePreview,
+                                locale,
+                                stickerPacks,
+                                (label) => t('chat.stickerPreview', { label }),
+                              )
+                            : t('chat.emptyMessages')}
                         </text>
 
                         {conv.unreadCount > 0 && (

@@ -75,6 +75,12 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var hasRequestedNotificationOnce: Boolean = false
 
+    @Volatile
+    private var isCallSessionActive: Boolean = false
+
+    @Volatile
+    private var isRequestingCallPermissions: Boolean = false
+
     private val backPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             if (!webViewHost.dispatchAndroidBack()) {
@@ -93,6 +99,7 @@ class MainActivity : AppCompatActivity() {
     private val callPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { _ ->
+        isRequestingCallPermissions = false
         webViewHost.dispatchCallPermissionsResult(readCallPermissionsStatus().toJsonString())
     }
 
@@ -114,6 +121,11 @@ class MainActivity : AppCompatActivity() {
         registerActiveInstance(this)
 
         val initialCallActionJson = CallNotificationManager.extractCallActionJson(intent)
+        if (intent?.action == CallNotificationManager.ACTION_OPEN_CALL ||
+            !initialCallActionJson.isNullOrBlank()
+        ) {
+            applyCallLockscreenFlags(true)
+        }
         initialConversationId = if (initialCallActionJson.isNullOrBlank()) {
             ChatBubbleManager.extractConversationId(intent)
         } else {
@@ -162,6 +174,24 @@ class MainActivity : AppCompatActivity() {
                 requestCallPermissions(requireCamera)
             },
             onSetCallAudioMode = { active, speakerOn ->
+                val wasActive = isCallSessionActive
+                isCallSessionActive = active
+                if (active) {
+                    callNotificationManager.cancelIncomingCall(null)
+                    callNotificationManager.showOngoingCall(
+                        title = null,
+                        isVideo = speakerOn,
+                    )
+                } else {
+                    callNotificationManager.cancelOngoingCall()
+                    if (wasActive) {
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                applyCallLockscreenFlags(false)
+                            }
+                        }
+                    }
+                }
                 callAudioManager.setCallAudioMode(active, speakerOn)
             },
             onSetSpeakerphone = { enabled ->
@@ -169,6 +199,9 @@ class MainActivity : AppCompatActivity() {
             },
             onSetKeepScreenOn = { enabled ->
                 setKeepScreenOn(enabled)
+            },
+            onSetIncomingCallAlert = { active ->
+                callAudioManager.setIncomingCallAlert(active)
             },
             onOpenCallInMainApp = { payloadJson ->
                 if (payloadJson.isBlank() || isFinishing || isDestroyed) {
@@ -324,6 +357,11 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         val callActionJson = CallNotificationManager.extractCallActionJson(intent)
+        if (intent.action == CallNotificationManager.ACTION_OPEN_CALL ||
+            !callActionJson.isNullOrBlank()
+        ) {
+            applyCallLockscreenFlags(true)
+        }
         if (!callActionJson.isNullOrBlank()) {
             callNotificationManager.cancelIncomingCall(null)
             bubbleManager.dismissAllBubbles()
@@ -351,28 +389,31 @@ class MainActivity : AppCompatActivity() {
         isActivityResumed = true
         callNotificationManager.cancelIncomingCall(null)
         ChatBubbleSseService.notifyMainAppForeground(this)
-        if (vault.hasAuthSession() &&
-            vault.isSystemBubbleEnabled() &&
-            bubbleManager.isBubblesSupported()
-        ) {
+        if (vault.hasAuthSession()) {
             ChatBubbleSseService.startServiceIfEligible(this)
         } else if (ChatBubbleSseService.isRunning.get()) {
             ChatBubbleSseService.stopAndClear(this)
         }
         webViewHost.onResume()
         webViewHost.dispatchBubbleStatusChanged(bubbleManager.getBubbleStatus().toJsonString())
+        webViewHost.dispatchAppResumed()
     }
 
     override fun onPause() {
         isActivityResumed = false
         ChatBubbleSseService.notifyMainAppBackground(this)
-        webViewHost.onPause()
+        if (shouldPauseWebView(isCallSessionActive, isRequestingCallPermissions)) {
+            webViewHost.onPause()
+        }
         super.onPause()
     }
 
     override fun onDestroy() {
+        isCallSessionActive = false
+        isRequestingCallPermissions = false
         unregisterActiveInstance(this)
         callAudioManager.release()
+        callNotificationManager.cancelOngoingCall()
         try {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } catch (_: Throwable) {
@@ -528,12 +569,40 @@ class MainActivity : AppCompatActivity() {
             webViewHost.dispatchCallPermissionsResult(current.toJsonString())
             return true
         }
+        isRequestingCallPermissions = true
         runOnUiThread {
             if (!isFinishing && !isDestroyed) {
-                callPermissionsLauncher.launch(missing.toTypedArray())
+                try {
+                    callPermissionsLauncher.launch(missing.toTypedArray())
+                } catch (_: Throwable) {
+                    isRequestingCallPermissions = false
+                    webViewHost.dispatchCallPermissionsResult(readCallPermissionsStatus().toJsonString())
+                }
+            } else {
+                isRequestingCallPermissions = false
             }
         }
         return true
+    }
+
+    private fun applyCallLockscreenFlags(enabled: Boolean) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(enabled)
+                setTurnScreenOn(enabled)
+            } else {
+                @Suppress("DEPRECATION")
+                val lockFlags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                if (enabled) {
+                    window.addFlags(lockFlags)
+                } else {
+                    window.clearFlags(lockFlags)
+                }
+            }
+        } catch (_: Throwable) {
+            // Ignore OEM lockscreen window flag errors.
+        }
     }
 
     private fun setKeepScreenOn(enabled: Boolean): Boolean {
@@ -761,10 +830,7 @@ class MainActivity : AppCompatActivity() {
             if (userId.isNotEmpty()) {
                 vault.setUserId(userId)
             }
-            if (vault.hasAuthSession() &&
-                vault.isSystemBubbleEnabled() &&
-                bubbleManager.isBubblesSupported()
-            ) {
+            if (vault.hasAuthSession()) {
                 ChatBubbleSseService.startServiceIfEligible(this)
             }
             dismissSsoDialog()
@@ -834,6 +900,13 @@ class MainActivity : AppCompatActivity() {
             val host = synchronized(instanceLock) { activeInstance?.get() } ?: return
             if (host.isFinishing || host.isDestroyed) return
             host.webViewHost.dispatchCloseChatThread(conversationId)
+        }
+
+        internal fun shouldPauseWebView(
+            isCallSessionActive: Boolean,
+            isRequestingCallPermissions: Boolean,
+        ): Boolean {
+            return !isCallSessionActive && !isRequestingCallPermissions
         }
 
         internal fun buildMissingCallPermissions(

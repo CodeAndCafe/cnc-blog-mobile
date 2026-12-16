@@ -37,7 +37,7 @@ export interface AndroidFileBridgeLike {
   downloadFile?: (requestJson: string) => boolean;
 }
 
-const DEFAULT_MAX_UPLOAD_BYTES = 26_214_400;
+const DEFAULT_MAX_UPLOAD_BYTES = 52_428_800;
 const NATIVE_UPLOAD_TIMEOUT_MS = 300_000;
 
 type UploadWaiter = (result: FilePickAndUploadResult) => void;

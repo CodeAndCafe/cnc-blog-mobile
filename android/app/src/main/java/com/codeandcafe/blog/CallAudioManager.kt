@@ -5,7 +5,13 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Build
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.annotation.RequiresApi
 
 /**
@@ -37,19 +43,64 @@ class CallAudioManager(context: Context) {
     private val appContext = context.applicationContext
     private val audioManager: AudioManager? =
         appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val vibrator: Vibrator? = resolveVibrator(appContext)
 
     private val lock = Any()
     private var isCallActive: Boolean = false
     private var isSpeakerRequested: Boolean = false
     private var audioFocusRequest: AudioFocusRequest? = null
+    private var incomingRingtone: Ringtone? = null
+    private var isIncomingAlertActive: Boolean = false
+
+    internal data class IncomingAlertBehavior(
+        val playRingtone: Boolean,
+        val vibrate: Boolean,
+    )
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener {
         // LiveKit WebRTC handles transient audio interruptions; focus is explicitly
         // abandoned when the call session ends or the activity is destroyed.
     }
 
+    fun setIncomingCallAlert(active: Boolean): Boolean {
+        synchronized(lock) {
+            if (!active) {
+                stopIncomingAlertLocked()
+                return true
+            }
+            if (isCallActive) {
+                stopIncomingAlertLocked()
+                return false
+            }
+            if (isIncomingAlertActive) {
+                return true
+            }
+
+            val ringerMode = try {
+                audioManager?.ringerMode ?: AudioManager.RINGER_MODE_NORMAL
+            } catch (_: Throwable) {
+                AudioManager.RINGER_MODE_NORMAL
+            }
+            val behavior = resolveIncomingAlertBehavior(ringerMode)
+            if (!behavior.playRingtone && !behavior.vibrate) {
+                return true
+            }
+
+            var startedAny = false
+            if (behavior.playRingtone) {
+                startedAny = startIncomingRingtoneLocked() || startedAny
+            }
+            if (behavior.vibrate) {
+                startedAny = startIncomingVibrationLocked() || startedAny
+            }
+            isIncomingAlertActive = startedAny
+            return true
+        }
+    }
+
     fun setCallAudioMode(active: Boolean, speakerOn: Boolean): Boolean {
         synchronized(lock) {
+            stopIncomingAlertLocked()
             val am = audioManager ?: return false
             if (!active) {
                 releaseLocked(am)
@@ -84,9 +135,81 @@ class CallAudioManager(context: Context) {
 
     fun release() {
         synchronized(lock) {
+            stopIncomingAlertLocked()
             val am = audioManager ?: return
             releaseLocked(am)
         }
+    }
+
+    private fun startIncomingRingtoneLocked(): Boolean {
+        return try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE) ?: return false
+            val ringtone = RingtoneManager.getRingtone(appContext, uri) ?: return false
+            ringtone.audioAttributes = buildRingtoneAudioAttributes()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ringtone.isLooping = true
+            }
+            ringtone.play()
+            incomingRingtone = ringtone
+            true
+        } catch (_: Throwable) {
+            incomingRingtone = null
+            false
+        }
+    }
+
+    private fun startIncomingVibrationLocked(): Boolean {
+        val v = vibrator ?: return false
+        return try {
+            if (!v.hasVibrator()) {
+                return false
+            }
+            val effect = VibrationEffect.createWaveform(INCOMING_VIBRATION_PATTERN, 0)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                vibrateApi33(v, effect)
+            } else {
+                @Suppress("DEPRECATION")
+                v.vibrate(effect, buildRingtoneAudioAttributes())
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun vibrateApi33(v: Vibrator, effect: VibrationEffect) {
+        val attrs = VibrationAttributes.Builder()
+            .setUsage(VibrationAttributes.USAGE_RINGTONE)
+            .build()
+        v.vibrate(effect, attrs)
+    }
+
+    private fun stopIncomingAlertLocked() {
+        isIncomingAlertActive = false
+        val ringtone = incomingRingtone
+        incomingRingtone = null
+        if (ringtone != null) {
+            try {
+                if (ringtone.isPlaying) {
+                    ringtone.stop()
+                }
+            } catch (_: Throwable) {
+                // Ignore ringtone stop errors.
+            }
+        }
+        try {
+            vibrator?.cancel()
+        } catch (_: Throwable) {
+            // Ignore vibrator cancel errors.
+        }
+    }
+
+    private fun buildRingtoneAudioAttributes(): AudioAttributes {
+        return AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
     }
 
     private fun releaseLocked(am: AudioManager) {
@@ -177,6 +300,8 @@ class CallAudioManager(context: Context) {
     }
 
     companion object {
+        private val INCOMING_VIBRATION_PATTERN = longArrayOf(0L, 500L, 350L, 500L, 1200L)
+
         private val NON_SPEAKER_PRIORITY = intArrayOf(
             AudioDeviceInfo.TYPE_BLE_HEADSET,
             AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
@@ -185,6 +310,41 @@ class CallAudioManager(context: Context) {
             AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
             AudioDeviceInfo.TYPE_BUILTIN_EARPIECE,
         )
+
+        private fun resolveVibrator(context: Context): Vibrator? {
+            return try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val manager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    manager?.defaultVibrator
+                } else {
+                    @Suppress("DEPRECATION")
+                    context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                }
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        internal fun resolveIncomingAlertBehavior(ringerMode: Int): IncomingAlertBehavior {
+            return when (ringerMode) {
+                AudioManager.RINGER_MODE_NORMAL -> IncomingAlertBehavior(
+                    playRingtone = true,
+                    vibrate = true,
+                )
+                AudioManager.RINGER_MODE_VIBRATE -> IncomingAlertBehavior(
+                    playRingtone = false,
+                    vibrate = true,
+                )
+                AudioManager.RINGER_MODE_SILENT -> IncomingAlertBehavior(
+                    playRingtone = false,
+                    vibrate = false,
+                )
+                else -> IncomingAlertBehavior(
+                    playRingtone = false,
+                    vibrate = false,
+                )
+            }
+        }
 
         internal fun selectPreferredCommunicationDeviceType(
             availableTypes: List<Int>,

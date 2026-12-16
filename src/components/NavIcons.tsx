@@ -49,7 +49,10 @@ export type NavIconName =
   | 'smile'
   | 'download'
   | 'file'
-  | 'image';
+  | 'image'
+  | 'play'
+  | 'more-horizontal'
+  | 'sticker';
 
 export interface NavIconProps {
   name: NavIconName;
@@ -282,6 +285,15 @@ function getSvgInnerMarkup(name: NavIconName, color: string, filled: boolean): s
 
     case 'image':
       return `<rect x="3.25" y="4.25" width="17.5" height="15.5" rx="2.25" ${strokeAttrs}/><circle cx="8.75" cy="9.5" r="1.4" fill="${color}"/><path d="M20.75 15.25l-4.5-4.5-6.5 6.5" ${strokeAttrs}/><path d="M12.5 16l-2.75-2.75L4 19" ${strokeAttrs}/>`;
+
+    case 'play':
+      return `<path d="M7.5 5.25L19 12L7.5 18.75V5.25Z" fill="${color}" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/>`;
+
+    case 'more-horizontal':
+      return `<circle cx="5.5" cy="12" r="1.7" fill="${color}"/><circle cx="12" cy="12" r="1.7" fill="${color}"/><circle cx="18.5" cy="12" r="1.7" fill="${color}"/>`;
+
+    case 'sticker':
+      return `<path d="M15.5 3.5H7.25A3.75 3.75 0 0 0 3.5 7.25v9.5a3.75 3.75 0 0 0 3.75 3.75h5.25L20.5 12.5V7.25A3.75 3.75 0 0 0 16.75 3.5Z" ${strokeAttrs}/><path d="M12.5 20.5v-5.25a2.75 2.75 0 0 1 2.75-2.75H20.5" ${strokeAttrs}/><circle cx="9.25" cy="9.75" r="1" fill="${color}"/><circle cx="14.25" cy="9.75" r="1" fill="${color}"/><path d="M9.25 13.75c.75.75 1.85 1 2.75.85" ${strokeAttrs}/>`;
   }
 }
 

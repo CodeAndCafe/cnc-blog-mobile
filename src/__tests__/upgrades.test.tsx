@@ -515,8 +515,13 @@ describe('ChatScreen group member roster, Admin badge, and visible error handlin
       expect(container.querySelector('.chat-header-icon-btn')).not.toBeNull();
     });
 
-    // 2. Open floating Chat Info / Group Members bottom sheet -> shows roster + Admin badge
+    // 2. Open floating Chat Info / Group Members bottom sheet via More popover -> shows roster + Admin badge
     fireEvent.tap(container.querySelector('.chat-header-icon-btn')!);
+    await waitFor(() => {
+      expect(container.querySelector('.chat-header-more-popover')).not.toBeNull();
+      expect(container.querySelector('.chat-thread-info-btn')).not.toBeNull();
+    });
+    fireEvent.tap(container.querySelector('.chat-thread-info-btn')!);
 
     await waitFor(() => {
       expect(container.querySelector('.chat-sheet-overlay')).not.toBeNull();
@@ -820,7 +825,7 @@ describe('AuthScreens & NewPostScreen security / validation', () => {
     );
 
     expect(getByText('https://sso.codeandcafe.com')).toBeTruthy();
-    expect(getByText('Open Rauthy SSO Portal')).toBeTruthy();
+    expect(getByText('Open CNC SSO Portal')).toBeTruthy();
     expect(queryByText('Send Reset Request')).toBeNull();
   });
 
@@ -833,7 +838,7 @@ describe('AuthScreens & NewPostScreen security / validation', () => {
       </AppProvider>,
     );
     expect(getByText('Welcome back to Code & Cafe')).toBeTruthy();
-    expect(getByText('Sign in with Rauthy SSO')).toBeTruthy();
+    expect(getByText('Sign in with CNC SSO')).toBeTruthy();
 
     globalThis.fetch = vi.fn().mockImplementation((url: string) => {
       if (url.endsWith('/health')) {

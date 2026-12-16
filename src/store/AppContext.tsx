@@ -32,6 +32,7 @@ import {
   setOnUnauthorized,
   subscribeChatStream,
   subscribeNotifications,
+  type ChatStreamSubscription,
 } from '../api/client';
 import { getNextLocale, translate } from '../i18n';
 import {
@@ -733,6 +734,8 @@ export function AppProvider({
   const [backHandlerCount, setBackHandlerCount] = useState<number>(0);
   const callEventListenersRef = useRef<Set<(payload: ChatStreamPayload) => void>>(new Set());
   const callResyncListenersRef = useRef<Set<() => void>>(new Set());
+  const chatStreamSubRef = useRef<ChatStreamSubscription | null>(null);
+  const lastAppResumedSyncRef = useRef<number>(0);
 
   const subscribeCallEvents = useCallback(
     (listener: (payload: ChatStreamPayload) => void) => {
@@ -2565,7 +2568,7 @@ export function AppProvider({
       }
     };
 
-    const unsubscribe = subscribeChatStream(
+    const subscription = subscribeChatStream(
       token,
       handleChatEvent,
       (connected) => {
@@ -2621,12 +2624,84 @@ export function AppProvider({
         }
       },
     );
+    chatStreamSubRef.current = subscription;
 
     return () => {
       cancelled = true;
-      unsubscribe();
+      if (chatStreamSubRef.current === subscription) {
+        chatStreamSubRef.current = null;
+      }
+      subscription();
     };
   }, [token, loadChatConversations, updateChatMessageReactions]);
+
+  // Recover SSE and resync incoming/active calls immediately when the app resumes or regains network
+  useEffect(() => {
+    const handleAppResumed = () => {
+      const now = Date.now();
+      if (now - lastAppResumedSyncRef.current < 800) {
+        return;
+      }
+      lastAppResumedSyncRef.current = now;
+      const activeToken = tokenRef.current;
+      if (!activeToken) {
+        return;
+      }
+      chatStreamSubRef.current?.reconnect();
+      for (const listener of Array.from(callResyncListenersRef.current)) {
+        try {
+          listener();
+        } catch {
+          // Ignore call resync listener errors
+        }
+      }
+      if (chatListErrorRef.current !== null) {
+        void loadChatConversations(activeToken, { force: true });
+      }
+    };
+
+    const emitter = getGlobalEventEmitter();
+    if (emitter && typeof emitter.addListener === 'function') {
+      emitter.addListener('appResumed', handleAppResumed);
+    }
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        handleAppResumed();
+      }
+    };
+    const handleOnline = () => {
+      handleAppResumed();
+    };
+    try {
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+      }
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('online', handleOnline);
+      }
+    } catch {
+      // Ignore DOM listener errors in worker-only runtimes
+    }
+
+    return () => {
+      try {
+        emitter?.removeListener?.('appResumed', handleAppResumed);
+      } catch {
+        // Ignore emitter cleanup errors
+      }
+      try {
+        if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+          document.removeEventListener('visibilitychange', handleVisibilityChange);
+        }
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('online', handleOnline);
+        }
+      } catch {
+        // Ignore DOM cleanup errors
+      }
+    };
+  }, [loadChatConversations]);
 
   const auth = useMemo<AuthState>(
     () => ({

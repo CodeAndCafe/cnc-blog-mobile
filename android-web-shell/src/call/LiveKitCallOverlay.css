@@ -43,6 +43,50 @@
   flex-shrink: 0;
 }
 
+.lk-topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.lk-fit-toggle-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 36px;
+  padding: 0 11px;
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  color: #f5f5f7;
+  background: rgba(255, 255, 255, 0.14);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  backdrop-filter: blur(16px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.28),
+    0 6px 20px rgba(0, 0, 0, 0.25);
+  transition: transform 0.14s ease, background-color 0.14s ease, opacity 0.14s ease;
+}
+
+.lk-overlay-root--light .lk-fit-toggle-btn {
+  color: #1c1c1e;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.92),
+    0 6px 18px rgba(15, 23, 42, 0.12);
+}
+
+.lk-fit-toggle-btn:active {
+  transform: scale(0.94);
+}
+
 .lk-icon-orb {
   appearance: none;
   display: inline-flex;
@@ -209,13 +253,20 @@
   right: 12px;
   bottom: 12px;
   z-index: 3;
-  width: 106px;
-  height: 152px;
+  width: 98px;
+  aspect-ratio: 3 / 4;
+  max-height: 152px;
   border-radius: 18px;
   overflow: hidden;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
   border: 1.5px solid rgba(255, 255, 255, 0.22);
-  background: #141722;
+  background: radial-gradient(circle at 50% 40%, #171c29 0%, #090b12 100%);
+}
+
+.lk-local-pip--landscape {
+  width: 136px;
+  aspect-ratio: 4 / 3;
+  max-height: 112px;
 }
 
 /* Group Adaptive Grid */
@@ -314,6 +365,14 @@
   background: linear-gradient(160deg, #ffffff 0%, #e8eef6 100%);
 }
 
+.lk-tile--video {
+  background: radial-gradient(circle at 50% 42%, #141927 0%, #090b12 72%, #05060a 100%);
+}
+
+.lk-overlay-root--light .lk-tile--video {
+  background: radial-gradient(circle at 50% 42%, #181c28 0%, #0b0e16 74%, #06080d 100%);
+}
+
 .lk-tile--speaking {
   border-color: #30d158;
   box-shadow: 0 0 0 2px rgba(48, 209, 88, 0.25);
@@ -324,11 +383,12 @@
   height: 100%;
   object-fit: cover;
   display: block;
-  background: #05060a;
+  background: transparent;
 }
 
 .lk-tile-video--contain {
   object-fit: contain;
+  background: transparent;
 }
 
 .lk-tile-video--mirrored {
