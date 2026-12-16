@@ -1,8 +1,9 @@
 import { getChatStickers } from '../api/client';
 import type { IChatSticker, IChatStickerPack, LanguageCode } from '../types/models';
 
-export const CAPYBARA_STICKER_BASE_URL =
-  'https://s3.codeandcafe.com/cnc-blog/stickers/capybara';
+export const STICKER_CDN_ROOT = 'https://s3.codeandcafe.com/cnc-blog/stickers';
+
+export const CAPYBARA_STICKER_BASE_URL = `${STICKER_CDN_ROOT}/capybara`;
 
 export const STICKER_COOLDOWN_MS = 400;
 
@@ -10,6 +11,25 @@ export const OPTIMISTIC_STICKER_ID_PREFIX = 'opt-sticker-';
 
 export function isOptimisticStickerMessageId(id: string | null | undefined): boolean {
   return typeof id === 'string' && id.startsWith(OPTIMISTIC_STICKER_ID_PREFIX);
+}
+
+function makeMobileSticker(
+  packId: string,
+  id: string,
+  vi: string,
+  en: string,
+  ja: string,
+  keywords: string[],
+): IChatSticker {
+  return {
+    packId,
+    id,
+    url: `${STICKER_CDN_ROOT}/${packId}/${id}.webp`,
+    label: { vi, en, ja },
+    keywords,
+    width: 512,
+    height: 512,
+  };
 }
 
 export const FALLBACK_CAPYBARA_STICKERS: readonly IChatSticker[] = [
@@ -121,6 +141,271 @@ export const FALLBACK_CAPYBARA_STICKERS: readonly IChatSticker[] = [
     width: 512,
     height: 512,
   },
+  makeMobileSticker('capybara', 'thumbs_down', 'Không ổn', 'Nope', 'ムリ', [
+    'no',
+    'nope',
+    'khong',
+    'khong on',
+    'reject',
+    'thumbs down',
+  ]),
+  makeMobileSticker('capybara', 'thinking', 'Để xem...', 'Hmm...', 'うーん', [
+    'think',
+    'hmm',
+    'de xem',
+    'suy nghi',
+    'wonder',
+  ]),
+  makeMobileSticker('capybara', 'cool', 'Quá đỉnh', 'Cool', 'イケてる', [
+    'cool',
+    'sunglasses',
+    'dinh',
+    'ngau',
+    'pro',
+    'swag',
+  ]),
+  makeMobileSticker('capybara', 'hungry', 'Đói quá', 'Hungry', 'お腹すいた', [
+    'hungry',
+    'eat',
+    'food',
+    'doi',
+    'an',
+    'com',
+  ]),
+  makeMobileSticker('capybara', 'sorry', 'Xin lỗi nha', 'Sorry', 'ごめんね', [
+    'sorry',
+    'apologize',
+    'xin loi',
+    'forgive',
+    'bow',
+  ]),
+  makeMobileSticker('capybara', 'working', 'Chạy deadline', 'Grinding', '残業中', [
+    'work',
+    'deadline',
+    'code',
+    'busy',
+    'laptop',
+    'panic',
+  ]),
+  makeMobileSticker('capybara', 'money', 'Lương về!', 'Payday!', '給料日！', [
+    'money',
+    'rich',
+    'payday',
+    'luong',
+    'tien',
+    'cash',
+  ]),
+  makeMobileSticker('capybara', 'mindblown', 'Ủa alo?!', 'Mind Blown', '頭パンク', [
+    'mindblown',
+    'wow',
+    'ua alo',
+    'soc',
+    'explode',
+    'brain',
+  ]),
+] as const;
+
+export const FALLBACK_CAT_MEME_STICKERS: readonly IChatSticker[] = [
+  makeMobileSticker('cat_meme', 'huh', 'Hả??', 'Huh?!', 'はぁ？', [
+    'huh',
+    'cat',
+    'meo',
+    'ha',
+    'confused',
+    'meme',
+  ]),
+  makeMobileSticker('cat_meme', 'crying_thumbs_up', 'Ổn mà...', "I'm Fine", '大丈夫...', [
+    'cry',
+    'fine',
+    'on ma',
+    'khoc',
+    'thumbs up',
+    'sad',
+    'meo',
+  ]),
+  makeMobileSticker('cat_meme', 'smug', 'Chắc chưa?', 'Smug', 'ドヤ顔', [
+    'smug',
+    'chac chua',
+    'salad',
+    'cat',
+    'meme',
+    'smirk',
+  ]),
+  makeMobileSticker('cat_meme', 'side_eye', 'Nhìn gì?', 'Side Eye', 'ジト目', [
+    'side eye',
+    'sus',
+    'nhin gi',
+    'lieu',
+    'judge',
+    'meo',
+  ]),
+  makeMobileSticker('cat_meme', 'scream', 'Á á á!', 'AAAA!', 'ぎゃー！', [
+    'scream',
+    'panic',
+    'het',
+    'so',
+    'aaa',
+    'cat',
+    'meme',
+  ]),
+  makeMobileSticker('cat_meme', 'pop_cat', 'Măm măm', 'Pop!', 'パクッ', [
+    'pop',
+    'popcat',
+    'mam mam',
+    'eat',
+    'mouth',
+    'meo',
+  ]),
+  makeMobileSticker('cat_meme', 'polite', 'Dạ vâng', 'Polite', 'かしこまり', [
+    'polite',
+    'da vang',
+    'awkward',
+    'smile',
+    'beluga',
+    'meo',
+  ]),
+  makeMobileSticker('cat_meme', 'ban_hammer', 'Gõ đầu!', 'Bonk!', 'ボンク！', [
+    'bonk',
+    'hammer',
+    'go dau',
+    'ban',
+    'angry',
+    'meo',
+  ]),
+  makeMobileSticker('cat_meme', 'vibing', 'Quẩy nhạc', 'Vibing', 'ノリノリ', [
+    'vibe',
+    'vibing',
+    'music',
+    'nhac',
+    'chill',
+    'headphone',
+    'meo',
+  ]),
+  makeMobileSticker('cat_meme', 'loading', 'Đang load...', 'Loading...', '処理中...', [
+    'loading',
+    'lag',
+    'blank',
+    'brain',
+    'dang load',
+    'meo',
+  ]),
+  makeMobileSticker('cat_meme', 'rich', 'Đại gia', 'Rich Cat', 'お金持ち', [
+    'rich',
+    'cash',
+    'dai gia',
+    'tien',
+    'boss',
+    'cool',
+    'meo',
+  ]),
+  makeMobileSticker('cat_meme', 'dead_inside', 'Hết cứu', 'Done', 'もう無理', [
+    'dead',
+    'tired',
+    'het cuu',
+    'met',
+    'done',
+    'ghost',
+    'meo',
+  ]),
+] as const;
+
+export const FALLBACK_HUSKY_STICKERS: readonly IChatSticker[] = [
+  makeMobileSticker('husky', 'derp', 'Ngáo ngơ', 'Derp', 'アホ顔', [
+    'derp',
+    'husky',
+    'ngao',
+    'dog',
+    'silly',
+    'tongue',
+  ]),
+  makeMobileSticker('husky', 'awoo', 'Gâu ù ù!', 'Awoo!', 'アオーン！', [
+    'awoo',
+    'howl',
+    'gau',
+    'sing',
+    'husky',
+    'dog',
+  ]),
+  makeMobileSticker('husky', 'judge', 'Chê nha', 'Judging', 'ジト目', [
+    'judge',
+    'che',
+    'deadpan',
+    'bruh',
+    'husky',
+    'dog',
+  ]),
+  makeMobileSticker('husky', 'happy', 'Mừng quá!', 'Yay!', 'うれしい！', [
+    'happy',
+    'yay',
+    'mung',
+    'vui',
+    'excited',
+    'husky',
+  ]),
+  makeMobileSticker('husky', 'shock', 'Cái gì cơ?!', 'Whaaat?!', 'マジで！？', [
+    'shock',
+    'what',
+    'cai gi co',
+    'wow',
+    'surprised',
+    'husky',
+  ]),
+  makeMobileSticker('husky', 'dramatic', 'Ôi trời ơi!', 'Dramatic', 'オーマイガー', [
+    'dramatic',
+    'faint',
+    'oi troi oi',
+    'drama',
+    'omg',
+    'husky',
+  ]),
+  makeMobileSticker('husky', 'beg', 'Cho miếng đi', 'Please!', 'ちょうだい', [
+    'beg',
+    'please',
+    'xin',
+    'cho mieng di',
+    'puppy eyes',
+    'husky',
+  ]),
+  makeMobileSticker('husky', 'sleep', 'Khò khò', 'Zzz...', 'ぐーぐー', [
+    'sleep',
+    'zzz',
+    'kho kho',
+    'ngu',
+    'nap',
+    'husky',
+  ]),
+  makeMobileSticker('husky', 'rage', 'Cọc rồi nha', 'Spicy!', 'おこ！', [
+    'rage',
+    'angry',
+    'coc',
+    'gian',
+    'mad',
+    'husky',
+  ]),
+  makeMobileSticker('husky', 'love', 'Yêu lắm', 'Love u!', 'だいすき', [
+    'love',
+    'heart',
+    'yeu',
+    'tim',
+    'hug',
+    'husky',
+  ]),
+  makeMobileSticker('husky', 'zoomies', 'Chạy lẹ!', 'Zoomies!', '爆走！', [
+    'zoomies',
+    'run',
+    'chay le',
+    'fast',
+    'speed',
+    'husky',
+  ]),
+  makeMobileSticker('husky', 'ok_boss', 'Rõ thưa sếp', 'Roger!', '了解！', [
+    'ok',
+    'roger',
+    'salute',
+    'ro thua sep',
+    'yes',
+    'husky',
+  ]),
 ] as const;
 
 export const FALLBACK_CAPYBARA_PACK: IChatStickerPack = {
@@ -129,6 +414,26 @@ export const FALLBACK_CAPYBARA_PACK: IChatStickerPack = {
   iconUrl: `${CAPYBARA_STICKER_BASE_URL}/hi.webp`,
   stickers: [...FALLBACK_CAPYBARA_STICKERS],
 };
+
+export const FALLBACK_CAT_MEME_PACK: IChatStickerPack = {
+  id: 'cat_meme',
+  name: 'Mèo Meme',
+  iconUrl: `${STICKER_CDN_ROOT}/cat_meme/huh.webp`,
+  stickers: [...FALLBACK_CAT_MEME_STICKERS],
+};
+
+export const FALLBACK_HUSKY_PACK: IChatStickerPack = {
+  id: 'husky',
+  name: 'Husky Ngáo',
+  iconUrl: `${STICKER_CDN_ROOT}/husky/derp.webp`,
+  stickers: [...FALLBACK_HUSKY_STICKERS],
+};
+
+export const FALLBACK_STICKER_PACKS: readonly IChatStickerPack[] = [
+  FALLBACK_CAPYBARA_PACK,
+  FALLBACK_CAT_MEME_PACK,
+  FALLBACK_HUSKY_PACK,
+];
 
 const RECENT_STICKERS_STORAGE_KEY = 'codeandcafe_mobile_recent_stickers';
 const MAX_RECENT_STICKERS = 12;
@@ -154,7 +459,7 @@ export function getStickerLocalizedLabel(
 }
 
 export function getCachedStickerPacks(): IChatStickerPack[] {
-  return cachedPacks ? [...cachedPacks] : [FALLBACK_CAPYBARA_PACK];
+  return cachedPacks ? [...cachedPacks] : [...FALLBACK_STICKER_PACKS];
 }
 
 export async function loadChatStickerPacks(): Promise<IChatStickerPack[]> {
@@ -168,9 +473,9 @@ export async function loadChatStickerPacks(): Promise<IChatStickerPack[]> {
           cachedPacks = res.packs;
           return [...res.packs];
         }
-        return [FALLBACK_CAPYBARA_PACK];
+        return [...FALLBACK_STICKER_PACKS];
       })
-      .catch(() => [FALLBACK_CAPYBARA_PACK])
+      .catch(() => [...FALLBACK_STICKER_PACKS])
       .finally(() => {
         inFlightLoad = null;
       });
