@@ -107,6 +107,7 @@ export interface AppContextValue {
   finishEditPost: (updatedPost: IPostItem) => void;
   finishDeletePost: (deletedIdOrSlug?: string) => void;
   openChat: (conversationId?: string) => void;
+  clearChatRouteConversation: () => void;
   openAbout: () => void;
   navigateAuth: (screen: AuthScreenName) => void;
   goBack: () => void;
@@ -1555,7 +1556,11 @@ export function AppProvider({
       setTabStacks((prev) => {
         const nextRoot = rootRouteForTab(tab, loggedIn);
         const existing = prev[tab];
-        if (existing.length === 1 && existing[0]?.name === nextRoot.name) {
+        const alreadyAtCleanRoot =
+          existing.length === 1 &&
+          existing[0]?.name === nextRoot.name &&
+          !(existing[0]?.name === 'chat' && existing[0].conversationId);
+        if (alreadyAtCleanRoot) {
           return prev;
         }
         return {
@@ -1568,6 +1573,21 @@ export function AppProvider({
 
     activeTabRef.current = tab;
     setActiveTab(tab);
+
+    if (tab === 'chat' && !isBubbleMode) {
+      setTabStacks((prev) => {
+        const stack = prev.chat ?? [{ name: 'chat' }];
+        let changed = false;
+        const cleaned = stack.map((entry) => {
+          if (entry.name === 'chat' && entry.conversationId) {
+            changed = true;
+            return { name: 'chat' as const };
+          }
+          return entry;
+        });
+        return changed ? { ...prev, chat: cleaned } : prev;
+      });
+    }
 
     if (tab === 'account') {
       setTabStacks((prev) => {
@@ -1582,7 +1602,7 @@ export function AppProvider({
         return prev;
       });
     }
-  }, []);
+  }, [isBubbleMode]);
 
   const navigateReplace = useCallback((target: ReplaceableRoute) => {
     setNotificationsOpen(false);
@@ -1823,6 +1843,24 @@ export function AppProvider({
     }));
     setChatNavigationNonce((prev) => prev + 1);
   }, []);
+
+  const clearChatRouteConversation = useCallback(() => {
+    if (isBubbleMode) {
+      return;
+    }
+    setTabStacks((prev) => {
+      const stack = prev.chat ?? [{ name: 'chat' }];
+      let changed = false;
+      const cleaned = stack.map((entry) => {
+        if (entry.name === 'chat' && entry.conversationId) {
+          changed = true;
+          return { name: 'chat' as const };
+        }
+        return entry;
+      });
+      return changed ? { ...prev, chat: cleaned } : prev;
+    });
+  }, [isBubbleMode]);
 
   const openAbout = useCallback(() => {
     setNotificationsOpen(false);
@@ -2954,6 +2992,7 @@ export function AppProvider({
       finishEditPost,
       finishDeletePost,
       openChat,
+      clearChatRouteConversation,
       openAbout,
       navigateAuth,
       goBack,
@@ -3035,6 +3074,7 @@ export function AppProvider({
       finishEditPost,
       finishDeletePost,
       openChat,
+      clearChatRouteConversation,
       openAbout,
       navigateAuth,
       goBack,

@@ -478,6 +478,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setChatThreadActive,
     isBubbleMode,
     chatNavigationNonce,
+    clearChatRouteConversation,
     setActiveChatConversationId,
     chatConversations,
     chatConnected,
@@ -1050,7 +1051,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         setSelectedConversationId(initialConversationId);
       }
     }
-  }, [initialConversationId, chatNavigationNonce]);
+    if (initialConversationId && !isBubbleMode) {
+      clearChatRouteConversation();
+    }
+  }, [initialConversationId, chatNavigationNonce, isBubbleMode, clearChatRouteConversation]);
 
   const isThreadOpen = auth.isLoggedIn && Boolean(selectedConversationId);
   useEffect(() => {
@@ -1111,6 +1115,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     const handleCloseChatThread = () => {
       closeChatInfoSheet();
       setSelectedConversationId(null);
+      clearChatRouteConversation();
     };
     emitter.addListener('closeChatThread', handleCloseChatThread);
     return () => {
@@ -1120,7 +1125,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         // Ignore cleanup errors
       }
     };
-  }, [closeChatInfoSheet, isBubbleMode]);
+  }, [closeChatInfoSheet, clearChatRouteConversation, isBubbleMode]);
 
   // Android back handler for ALL sheets (moreMenuOpen, emojiPickerOpen, reactionPickerMessageId, quickReactMessageId, newGroupOpen, chatInfoOpen, addMembersOpen) and thread exit.
   // In Android OS Bubble mode, only intercept Back while an overlay sheet is open so Back at the
@@ -1166,6 +1171,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       }
       if (selectedConversationId && !isBubbleMode) {
         setSelectedConversationId(null);
+        clearChatRouteConversation();
         return true;
       }
       return false;
@@ -1184,6 +1190,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     closeEmojiPicker,
     closeNewGroupSheet,
     closeChatInfoSheet,
+    clearChatRouteConversation,
     registerBackHandler,
   ]);
 
@@ -2721,6 +2728,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 accessibility-traits="button"
                 bindtap={() => {
                   setSelectedConversationId(null);
+                  clearChatRouteConversation();
                   closeChatInfoSheet();
                 }}
               >

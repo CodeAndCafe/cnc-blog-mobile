@@ -162,6 +162,7 @@ class MainActivity : AppCompatActivity() {
             onRequestNotificationPermission = { requestPostNotificationsPermission() },
             onCloseBubble = { false },
             onPageFinishedExtra = {
+                initialConversationId = null
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     dispatchSafeAreaInsetsToWebView(currentSafeAreaTopDp, currentSafeAreaBottomDp)
                 }
@@ -373,7 +374,9 @@ class MainActivity : AppCompatActivity() {
         if (!conversationId.isNullOrBlank()) {
             bubbleManager.dismissAllBubbles()
             BubbleChatActivity.finishAllActive()
-            initialConversationId = conversationId
+            if (webViewHost.webView == null) {
+                initialConversationId = conversationId
+            }
             webViewHost.dispatchOpenConversation(conversationId)
         }
     }

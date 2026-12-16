@@ -58,8 +58,8 @@ else
   fail "Expected package name='com.codeandcafe.blog' in aapt2 badging"
 fi
 
-EXPECTED_VERSION_CODE="${EXPECTED_VERSION_CODE:-3}"
-EXPECTED_VERSION_NAME="${EXPECTED_VERSION_NAME:-1.1.1}"
+EXPECTED_VERSION_CODE="${EXPECTED_VERSION_CODE:-4}"
+EXPECTED_VERSION_NAME="${EXPECTED_VERSION_NAME:-1.1.2}"
 if grep -q "versionCode='${EXPECTED_VERSION_CODE}'" <<<"$BADGING" && grep -q "versionName='${EXPECTED_VERSION_NAME}'" <<<"$BADGING"; then
   pass "Version is ${EXPECTED_VERSION_NAME} (versionCode=${EXPECTED_VERSION_CODE})"
 else

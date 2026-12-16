@@ -627,4 +627,111 @@ describe('Mobile Chat Fixes: IME Composition, Confirm Send, SSE CLOSED Fallback,
     ).toBe(false);
     expect(fetchedUrls.some((url) => url.includes('/api/notifications'))).toBe(false);
   });
+
+  it('clears one-shot deep-linked conversationId so switching Home -> Chat opens the conversation list instead of re-entering a stale thread', async () => {
+    const convA = makeConv(CONV_A_ID, 'CNC start', 'Cuộc gọi video nhỡ');
+    const convB = makeConv(CONV_B_ID, 'Minh Hiếu', 'Chào bạn');
+
+    globalThis.fetch = vi.fn().mockImplementation((input: string | URL) => {
+      const url = String(input);
+      if (url.includes('/api/users/profile')) {
+        return Promise.resolve(
+          new Response(JSON.stringify(MOCK_SELF_PROFILE), { status: 200 }),
+        );
+      }
+      if (url.includes('/api/chat/conversations?')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ totalUnread: 0, conversations: [convA, convB] }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes(`/api/chat/conversations/${CONV_A_ID}/messages`)) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              conversation: convA,
+              messages: [makeMsg('msg-stale-1', CONV_A_ID, 'Tin nhắn cũ')],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/chat/conversations/') && url.includes('/read')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ conversation: convA, totalUnread: 0 }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    }) as unknown as typeof fetch;
+
+    let navApi: {
+      openChat: (id?: string) => void;
+      navigateTab: (tab: 'home' | 'chat' | 'write' | 'account') => void;
+    } | null = null;
+
+    function TabSwitchHarness() {
+      const { auth, route, openChat, navigateTab } = useApp();
+      navApi = { openChat, navigateTab };
+      useEffect(() => {
+        if (!auth.isLoggedIn) {
+          auth.setSession('chat-fixes-jwt', SELF_USER_ID, MOCK_SELF_PROFILE);
+        }
+      }, [auth]);
+      if (route.name === 'chat') {
+        return <ChatScreen initialConversationId={route.conversationId} />;
+      }
+      return <text>HOME_SCREEN_MARKER</text>;
+    }
+
+    const { container, queryByText } = render(
+      <AppProvider initialLocale="vi" initialRoute={{ name: 'home' }}>
+        <TabSwitchHarness />
+      </AppProvider>,
+    );
+
+    await waitFor(() => {
+      expect(queryByText('HOME_SCREEN_MARKER')).not.toBeNull();
+    });
+
+    // 1. Deep-link into CONV_A via openChat(CONV_A_ID) (simulating call/notification tap)
+    act(() => {
+      navApi?.openChat(CONV_A_ID);
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('.chat-thread-header')).not.toBeNull();
+      expect(queryByText('Tin nhắn cũ')).not.toBeNull();
+    });
+
+    // 2. Switch to Home tab (unmounting ChatScreen)
+    act(() => {
+      navApi?.navigateTab('home');
+    });
+
+    await waitFor(() => {
+      expect(queryByText('HOME_SCREEN_MARKER')).not.toBeNull();
+      expect(container.querySelector('.chat-thread-header')).toBeNull();
+    });
+
+    // 3. Tap Chat tab -> MUST land on the conversation list, NOT auto-enter CONV_A!
+    act(() => {
+      navApi?.navigateTab('chat');
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('.chat-list-shell')).not.toBeNull();
+      expect(container.querySelector('.chat-thread-header')).toBeNull();
+    });
+
+    // 4. Explicit deep-link openChat(CONV_A_ID) again still opens CONV_A directly
+    act(() => {
+      navApi?.openChat(CONV_A_ID);
+    });
+
+    await waitFor(() => {
+      expect(container.querySelector('.chat-thread-header')).not.toBeNull();
+    });
+  });
 });
