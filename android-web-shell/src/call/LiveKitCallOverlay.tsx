@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   DisconnectReason,
   LocalVideoTrack,
@@ -35,6 +35,8 @@ export interface LiveKitCallOverlayProps {
   onCloseOverlay: () => void;
   getAndroidBridge?: () => AndroidCallBridgeLike | undefined;
   containerMode?: 'viewport' | 'contained';
+  safeAreaTop?: number;
+  safeAreaBottom?: number;
 }
 
 type OverlayPhase = 'connecting' | 'connected' | 'reconnecting' | 'error';
@@ -608,6 +610,8 @@ export function LiveKitCallOverlay({
   onCloseOverlay,
   getAndroidBridge,
   containerMode = 'viewport',
+  safeAreaTop = 0,
+  safeAreaBottom = 0,
 }: LiveKitCallOverlayProps) {
   const [phase, setPhase] = useState<OverlayPhase>('connecting');
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -1286,6 +1290,11 @@ export function LiveKitCallOverlay({
     </div>
   );
 
+  const safeAreaStyle = {
+    '--lk-safe-top': `${Math.max(0, safeAreaTop)}px`,
+    '--lk-safe-bottom': `${Math.max(0, safeAreaBottom)}px`,
+  } as CSSProperties;
+
   if (minimized) {
     return (
       <>
@@ -1296,6 +1305,7 @@ export function LiveKitCallOverlay({
               ? 'lk-pip-layer lk-pip-layer--contained'
               : 'lk-pip-layer'
           }
+          style={safeAreaStyle}
         >
           <div className={theme === 'light' ? 'lk-pip-pill lk-pip-pill--light' : 'lk-pip-pill'}>
             <div
@@ -1417,7 +1427,13 @@ export function LiveKitCallOverlay({
   );
 
   return (
-    <div className={rootClassName} role="dialog" aria-modal="true" aria-label={title}>
+    <div
+      className={rootClassName}
+      style={safeAreaStyle}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+    >
       {audioSink}
 
       <div className="lk-overlay-topbar">

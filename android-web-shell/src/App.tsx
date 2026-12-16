@@ -1647,6 +1647,8 @@ export function App() {
         onCloseOverlay={handleCloseCallOverlay}
         getAndroidBridge={getAndroidBridge}
         containerMode="viewport"
+        safeAreaTop={safeAreaInsets.safeAreaTop}
+        safeAreaBottom={safeAreaInsets.safeAreaBottom}
       />
     </div>
   );

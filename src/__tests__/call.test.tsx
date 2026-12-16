@@ -1350,4 +1350,38 @@ describe('LiveKit Calling API, CallContext, Bubble Handoff & Mobile UI', () => {
       expect(activeCallsFetchCount).toBeGreaterThan(prevFetchCount);
     });
   });
+
+  it('wires Android safeAreaTop/safeAreaBottom insets into LiveKitCallOverlay and keeps Light Mode end button crimson', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const rootDir = path.resolve(process.cwd());
+    const appShellSource = fs.readFileSync(
+      path.join(rootDir, 'android-web-shell', 'src', 'App.tsx'),
+      'utf8',
+    );
+    const overlayTsx = fs.readFileSync(
+      path.join(rootDir, 'android-web-shell', 'src', 'call', 'LiveKitCallOverlay.tsx'),
+      'utf8',
+    );
+    const overlayCss = fs.readFileSync(
+      path.join(rootDir, 'android-web-shell', 'src', 'call', 'LiveKitCallOverlay.css'),
+      'utf8',
+    );
+
+    // Host shell passes live Android safe-area insets into LiveKitCallOverlay
+    expect(appShellSource).toMatch(
+      /<LiveKitCallOverlay[\s\S]*safeAreaTop=\{safeAreaInsets\.safeAreaTop\}[\s\S]*safeAreaBottom=\{safeAreaInsets\.safeAreaBottom\}/,
+    );
+    // Overlay maps safeAreaTop/safeAreaBottom to --lk-safe-top / --lk-safe-bottom
+    expect(overlayTsx).toContain("'--lk-safe-top'");
+    expect(overlayTsx).toContain("'--lk-safe-bottom'");
+    // Topbar, PiP layer, and bottom controls all honor --lk-safe-top / --lk-safe-bottom
+    expect(overlayCss).toContain('max(var(--lk-safe-top, 0px), env(safe-area-inset-top, 0px))');
+    expect(overlayCss).toContain(
+      'max(var(--lk-safe-bottom, 0px), env(safe-area-inset-bottom, 0px))',
+    );
+    // Light Mode end-call button specificity beats .lk-overlay-root--light .lk-ctrl-btn
+    expect(overlayCss).toContain('.lk-overlay-root--light .lk-ctrl-btn--danger');
+    expect(overlayCss).toContain('.lk-pip-pill--light .lk-pip-btn--danger');
+  });
 });
