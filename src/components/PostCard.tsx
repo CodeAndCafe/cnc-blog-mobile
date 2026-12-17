@@ -4,7 +4,7 @@ import { resolveMediaUrl, canEditPost } from '../api/client';
 import { useOptionalApp } from '../store/AppContext';
 import type { IPostItem } from '../types/models';
 import { resolveLocalizedPost } from '../utils/postLocalization';
-import { formatPostDate } from '../utils/time';
+import { formatPostDate, getAuthorInitials } from '../utils/time';
 import { BrandLogo } from './BrandLogo';
 import { CategoryTag } from './CategoryTag';
 import { NavIcon } from './NavIcons';
@@ -42,12 +42,22 @@ export function PostCard({
     post.authorProfile?.username?.trim() ||
     post.author?.trim() ||
     '';
+  const authorAvatarUrl = resolveMediaUrl(post.authorProfile?.avatarUrl);
+  const authorInitials = getAuthorInitials(
+    post.authorProfile?.fullName || authorLabel,
+    post.authorProfile?.username,
+  );
   const resolvedCoverUrl = resolveMediaUrl(post.image);
   const [imageError, setImageError] = useState(false);
+  const [authorAvatarError, setAuthorAvatarError] = useState(false);
 
   useEffect(() => {
     setImageError(false);
   }, [resolvedCoverUrl]);
+
+  useEffect(() => {
+    setAuthorAvatarError(false);
+  }, [authorAvatarUrl]);
 
   const shareLabel = app ? app.t('share.button') : 'Share';
   const dmLabel = app ? app.t('chat.dmAuthor') : 'DM Author';
@@ -118,9 +128,23 @@ export function PostCard({
           {(!!authorLabel || !!formattedDate) && (
             <view className="post-card-meta-row">
               {!!authorLabel && (
-                <text className="post-card-author" text-maxline="1">
-                  {authorLabel}
-                </text>
+                <view className="post-card-author-wrap">
+                  {authorAvatarUrl && !authorAvatarError ? (
+                    <image
+                      className="post-card-author-avatar"
+                      src={authorAvatarUrl}
+                      mode="aspectFill"
+                      binderror={() => setAuthorAvatarError(true)}
+                    />
+                  ) : (
+                    <view className="post-card-author-avatar post-card-author-avatar--fallback">
+                      <text className="post-card-author-avatar-text">{authorInitials}</text>
+                    </view>
+                  )}
+                  <text className="post-card-author" text-maxline="1">
+                    {authorLabel}
+                  </text>
+                </view>
               )}
               {!!authorLabel && !!formattedDate && (
                 <text className="post-card-meta-dot">•</text>

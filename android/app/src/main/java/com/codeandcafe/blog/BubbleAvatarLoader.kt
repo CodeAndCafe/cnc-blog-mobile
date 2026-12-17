@@ -362,7 +362,23 @@ object BubbleAvatarLoader {
         if (isBlockedIpLiteral(rawHost)) {
             return null
         }
+        val rawPath = uri.rawPath.orEmpty()
         val pathLower = uri.path?.lowercase().orEmpty()
+        if (rawHost == "api.dicebear.com" && pathLower.endsWith("/svg") && rawPath.length >= 4) {
+            val pngPath = rawPath.substring(0, rawPath.length - 4) + "/png"
+            val existingQuery = uri.rawQuery.orEmpty()
+            val hasSize = existingQuery.split('&').any { param ->
+                param.substringBefore('=').equals("size", ignoreCase = true) &&
+                    param.substringAfter('=', "").isNotEmpty()
+            }
+            val nextQuery = when {
+                existingQuery.isEmpty() -> "size=192"
+                hasSize -> existingQuery
+                else -> "$existingQuery&size=192"
+            }
+            val portPart = if (uri.port != -1) ":${uri.port}" else ""
+            return "https://$rawHost$portPart$pngPath?$nextQuery"
+        }
         if (pathLower.endsWith(".svg") || pathLower.endsWith(".svgz")) {
             return null
         }

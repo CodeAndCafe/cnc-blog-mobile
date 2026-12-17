@@ -1024,7 +1024,8 @@ export function PostDetailScreen({
 
   const renderCommentNode = (item: ICommentItem, isReply: boolean) => {
     const resolvedAvatar = resolveMediaUrl(item.author.avatarUrl);
-    const showAvatar = Boolean(resolvedAvatar) && !failedAvatars[item.id];
+    const avatarFailureKey = `${item.id}-${resolvedAvatar}`;
+    const showAvatar = Boolean(resolvedAvatar) && !failedAvatars[avatarFailureKey];
     const initials = getAuthorInitials(item.author.fullName, item.author.username);
     const authorDisplayName = item.author.fullName?.trim() || item.author.username;
     const showAuthorHandle = Boolean(
@@ -1059,7 +1060,7 @@ export function PostDetailScreen({
             className={isReply ? 'comment-avatar comment-avatar--reply' : 'comment-avatar'}
             src={resolvedAvatar}
             mode="aspectFill"
-            binderror={() => handleAvatarError(item.id)}
+            binderror={() => handleAvatarError(avatarFailureKey)}
           />
         ) : (
           <view
@@ -1233,6 +1234,13 @@ export function PostDetailScreen({
     post?.authorProfile?.username?.trim() ||
     post?.author?.trim() ||
     '';
+  const postAuthorAvatar = resolveMediaUrl(post?.authorProfile?.avatarUrl);
+  const postAuthorInitials = getAuthorInitials(
+    post?.authorProfile?.fullName || postAuthorDisplay,
+    post?.authorProfile?.username,
+  );
+  const postAuthorAvatarKey = `post-author-${post?.id || 'current'}-${postAuthorAvatar}`;
+  const showPostAuthorAvatar = Boolean(postAuthorAvatar) && !failedAvatars[postAuthorAvatarKey];
   const postAuthorHandle = post?.authorProfile?.username ? `@${post.authorProfile.username}` : '';
   const resolvedCoverImage = resolveMediaUrl(post?.image);
   const showCoverImage = Boolean(resolvedCoverImage) && !coverImageError;
@@ -1388,9 +1396,25 @@ export function PostDetailScreen({
                     </text>
                   )}
                   {!!postAuthorDisplay && (
-                    <text className="post-detail-author">
-                      {`${t('pages.detail.author_label')} ${postAuthorDisplay}`}
-                    </text>
+                    <view className="post-detail-author-chip">
+                      {showPostAuthorAvatar ? (
+                        <image
+                          className="post-detail-author-avatar"
+                          src={postAuthorAvatar}
+                          mode="aspectFill"
+                          binderror={() => handleAvatarError(postAuthorAvatarKey)}
+                        />
+                      ) : (
+                        <view className="post-detail-author-avatar post-detail-author-avatar--fallback">
+                          <text className="post-detail-author-avatar-text">
+                            {postAuthorInitials}
+                          </text>
+                        </view>
+                      )}
+                      <text className="post-detail-author">
+                        {`${t('pages.detail.author_label')} ${postAuthorDisplay}`}
+                      </text>
+                    </view>
                   )}
                   {showLocaleSwitcher && (
                     <view

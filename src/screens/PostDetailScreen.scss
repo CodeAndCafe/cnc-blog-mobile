@@ -37,6 +37,36 @@
   color: var(--ink-muted);
 }
 
+.post-detail-author-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.post-detail-author-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  overflow: hidden;
+  background-color: var(--surface-control-tonal);
+}
+
+.post-detail-author-avatar--fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.post-detail-author-avatar-text {
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 11px;
+  color: var(--accent-ink);
+}
+
 .post-detail-author {
   font-size: 13px;
   font-weight: 500;

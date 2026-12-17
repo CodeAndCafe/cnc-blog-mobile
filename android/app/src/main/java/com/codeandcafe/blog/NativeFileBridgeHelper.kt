@@ -17,6 +17,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.nio.charset.StandardCharsets
+import java.security.SecureRandom
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ExecutorService
@@ -52,6 +53,31 @@ object NativeFileBridgeHelper {
     const val DEFAULT_MAX_UPLOAD_BYTES = 26_214_400L // 25 MB
     const val HARD_MAX_UPLOAD_BYTES = 52_428_800L // 50 MB hard ceiling
     const val UPLOAD_CHUNK_SIZE_BYTES = 64 * 1024 // 64 KB streaming chunk
+    private val secureRandom = SecureRandom()
+
+    internal fun generateUuidV7(): UUID {
+        val bytes = ByteArray(16)
+        secureRandom.nextBytes(bytes)
+        val ts = System.currentTimeMillis()
+        bytes[0] = ((ts ushr 40) and 0xFF).toByte()
+        bytes[1] = ((ts ushr 32) and 0xFF).toByte()
+        bytes[2] = ((ts ushr 24) and 0xFF).toByte()
+        bytes[3] = ((ts ushr 16) and 0xFF).toByte()
+        bytes[4] = ((ts ushr 8) and 0xFF).toByte()
+        bytes[5] = (ts and 0xFF).toByte()
+        bytes[6] = ((bytes[6].toInt() and 0x0F) or 0x70).toByte()
+        bytes[8] = ((bytes[8].toInt() and 0x3F) or 0x80).toByte()
+        var msb = 0L
+        var lsb = 0L
+        for (i in 0 until 8) {
+            msb = (msb shl 8) or (bytes[i].toLong() and 0xFFL)
+        }
+        for (i in 8 until 16) {
+            lsb = (lsb shl 8) or (bytes[i].toLong() and 0xFFL)
+        }
+        return UUID(msb, lsb)
+    }
+
     const val HTTP_USER_AGENT = "CodeAndCafeMobile/1.0 (Android)"
 
     private const val UPLOAD_CONNECT_TIMEOUT_MS = 15_000
@@ -633,7 +659,7 @@ object NativeFileBridgeHelper {
                     )
                 }
 
-                val boundary = "----CncBlogBoundary${UUID.randomUUID().toString().replace("-", "")}"
+                val boundary = "----CncBlogBoundary${generateUuidV7().toString().replace("-", "")}"
                 val effectiveToken = sanitizeHeaderValue(request.token.orEmpty())
                     .ifEmpty { sanitizeHeaderValue(fallbackApiToken.orEmpty()) }
 

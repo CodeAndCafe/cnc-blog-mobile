@@ -568,6 +568,17 @@ class ChatBubbleManagerTest {
             "https://cdn.example.com/avatar.png?v=2",
             BubbleAvatarLoader.validateAvatarUrl("https://cdn.example.com/avatar.png?v=2"),
         )
+        assertEquals(
+            "https://api.dicebear.com/7.x/avataaars/png?seed=alice&size=192",
+            BubbleAvatarLoader.validateAvatarUrl("https://api.dicebear.com/7.x/avataaars/svg?seed=alice"),
+        )
+        assertEquals(
+            "https://api.dicebear.com/7.x/avataaars/png?seed=bob&size=256",
+            BubbleAvatarLoader.validateAvatarUrl("https://api.dicebear.com/7.x/avataaars/svg?seed=bob&size=256"),
+        )
+        val generatedV7 = NativeFileBridgeHelper.generateUuidV7()
+        assertEquals(7, generatedV7.version())
+        assertEquals(2, generatedV7.variant())
 
         // Non-HTTPS, userInfo, SVG, localhost, private/link-local/CGNAT/IPv6 loopback/ULA rejected
         assertNull(BubbleAvatarLoader.validateAvatarUrl("http://api.codeandcafe.com/a.png"))

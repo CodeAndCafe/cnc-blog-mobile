@@ -46,6 +46,7 @@ import {
   isValidThemePreset,
   normalizeThemePreset,
 } from '../styles/themePresets';
+import { generateUuidV7 } from '../utils/uuid';
 import type {
   AuthScreenName,
   ChatStreamPayload,
@@ -475,16 +476,7 @@ function extractForegroundFlagFromPayload(raw: unknown): boolean | null {
 
 function createPresenceSessionId(isBubble: boolean): string {
   const prefix = isBubble ? 'mob-bub' : 'mob-app';
-  try {
-    const cryptoApi = (globalThis as unknown as { crypto?: { randomUUID?: () => string } }).crypto;
-    if (typeof cryptoApi?.randomUUID === 'function') {
-      return `${prefix}-${cryptoApi.randomUUID()}`.slice(0, 64);
-    }
-  } catch {
-    // Fall back to timestamp + random suffix
-  }
-  const rand = Math.random().toString(36).slice(2, 12);
-  return `${prefix}-${Date.now().toString(36)}-${rand}`.slice(0, 64);
+  return `${prefix}-${generateUuidV7()}`.slice(0, 64);
 }
 
 function collectPresenceEntriesFromConversations(
@@ -1430,24 +1422,36 @@ export function AppProvider({
         return null;
       }
       const profile = await getProfile(activeToken);
-      let enriched: IUserProfile = profile;
+      const existing = userRef.current;
+      let enriched: IUserProfile = {
+        ...profile,
+        fullName: profile.fullName?.trim() || existing?.fullName?.trim() || '',
+        avatarImageUrl:
+          profile.avatarImageUrl?.trim() || existing?.avatarImageUrl?.trim() || undefined,
+      };
 
-      if (!enriched.fullName || !enriched.avatarImageUrl) {
-        try {
-          const cvRes = await getMyCv(activeToken);
-          const cvUser = cvRes.user;
-          if (cvUser) {
-            enriched = {
-              ...enriched,
-              ...(cvUser.fullName && !enriched.fullName ? { fullName: cvUser.fullName } : {}),
-              ...(cvUser.avatarImageUrl && !enriched.avatarImageUrl
-                ? { avatarImageUrl: cvUser.avatarImageUrl }
-                : {}),
-            };
-          }
-        } catch {
-          // Non-fatal: keep base JWT profile if /api/me/cv is unavailable
-        }
+      try {
+        const cvRes = await getMyCv(activeToken);
+        const cvUser = cvRes.user;
+        const preferredFullName =
+          cvRes.cv?.fullName?.trim() ||
+          cvUser?.fullName?.trim() ||
+          profile.fullName?.trim() ||
+          existing?.fullName?.trim() ||
+          '';
+        const preferredAvatar =
+          cvRes.cv?.avatarUrl?.trim() ||
+          cvUser?.avatarImageUrl?.trim() ||
+          profile.avatarImageUrl?.trim() ||
+          existing?.avatarImageUrl?.trim() ||
+          '';
+        enriched = {
+          ...enriched,
+          ...(preferredFullName ? { fullName: preferredFullName } : {}),
+          ...(preferredAvatar ? { avatarImageUrl: preferredAvatar } : {}),
+        };
+      } catch {
+        // Non-fatal: keep base profile if /api/me/cv is unavailable
       }
 
       if (tokenRef.current !== activeToken) {

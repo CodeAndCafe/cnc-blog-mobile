@@ -358,7 +358,8 @@ export function NotificationsSheet() {
             <view className="notif-sheet-items">
               {filteredNotifications.map((item) => {
                 const resolvedAvatar = resolveMediaUrl(item.actor.avatarUrl);
-                const showAvatar = Boolean(resolvedAvatar) && !failedAvatars[item.id];
+                const avatarFailureKey = `${item.id}-${resolvedAvatar}`;
+                const showAvatar = Boolean(resolvedAvatar) && !failedAvatars[avatarFailureKey];
                 const initials = getAuthorInitials(item.actor.fullName, item.actor.username);
                 const summary = formatNotificationSummary(item, t);
                 const relativeTime = formatRelativeTime(item.createdAt, t);
@@ -383,7 +384,7 @@ export function NotificationsSheet() {
                           className="notif-sheet-avatar"
                           src={resolvedAvatar}
                           mode="aspectFill"
-                          binderror={() => handleAvatarError(item.id)}
+                          binderror={() => handleAvatarError(avatarFailureKey)}
                         />
                       ) : (
                         <view className="notif-sheet-avatar notif-sheet-avatar--fallback">

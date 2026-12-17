@@ -112,10 +112,41 @@
   overflow: hidden;
 }
 
+.post-card-author-wrap {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 60%;
+}
+
+.post-card-author-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  overflow: hidden;
+  background-color: var(--surface-control-tonal);
+}
+
+.post-card-author-avatar--fallback {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.post-card-author-avatar-text {
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 10px;
+  color: var(--accent-ink);
+}
+
 .post-card-author {
   flex-shrink: 1;
   min-width: 0;
-  max-width: 56%;
   color: var(--color-05);
   font-size: 12px;
   font-weight: 600;

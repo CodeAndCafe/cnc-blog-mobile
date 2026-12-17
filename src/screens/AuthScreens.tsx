@@ -172,11 +172,6 @@ function getInitials(name?: string | null): string {
   return cleaned.slice(0, 2).toUpperCase();
 }
 
-function getFallbackAvatarUrl(seed: string): string {
-  const safeSeed = encodeURIComponent(seed.trim() || 'codeandcafe');
-  return `https://api.dicebear.com/7.x/avataaars/png?seed=${safeSeed}&size=256`;
-}
-
 function localizeAuthError(
   err: unknown,
   t: TranslateFn,
@@ -1835,9 +1830,7 @@ export function ProfileScreen() {
   const [deletePostError, setDeletePostError] = useState<string | null>(null);
   const autoFetchedTokenRef = useRef<string | null>(null);
 
-  const rawAvatarUrl =
-    auth.user?.avatarImageUrl?.trim() ||
-    getFallbackAvatarUrl(auth.user?.username || String(auth.userId ?? 'codeandcafe'));
+  const rawAvatarUrl = auth.user?.avatarImageUrl?.trim() || '';
   const profileAvatarUrl = resolveMediaUrl(rawAvatarUrl);
 
   useEffect(() => {
@@ -1849,7 +1842,7 @@ export function ProfileScreen() {
       autoFetchedTokenRef.current = null;
       return;
     }
-    if (auth.user || autoFetchedTokenRef.current === auth.token) {
+    if ((auth.user && auth.user.avatarImageUrl) || autoFetchedTokenRef.current === auth.token) {
       return;
     }
     autoFetchedTokenRef.current = auth.token;

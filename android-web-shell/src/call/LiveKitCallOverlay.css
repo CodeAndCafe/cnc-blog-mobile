@@ -571,11 +571,18 @@
 
 .lk-ctrl-btn--danger,
 .lk-overlay-root--light .lk-ctrl-btn--danger {
-  background: #dc2626;
+  background: linear-gradient(180deg, #ff453a 0%, #e52920 100%);
   color: #ffffff;
-  width: 56px;
-  min-width: 56px;
-  box-shadow: 0 6px 20px rgba(220, 38, 38, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  width: 60px;
+  min-width: 60px;
+  box-shadow: 0 8px 22px rgba(239, 68, 68, 0.36);
+}
+
+.lk-ctrl-btn--danger:active,
+.lk-overlay-root--light .lk-ctrl-btn--danger:active {
+  background: linear-gradient(180deg, #e52920 0%, #c81e17 100%);
+  color: #ffffff;
 }
 
 .lk-end-all-btn {
@@ -719,7 +726,15 @@
 
 .lk-pip-btn--danger,
 .lk-pip-pill--light .lk-pip-btn--danger {
-  background: #dc2626;
+  background: linear-gradient(180deg, #ff453a 0%, #e52920 100%);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow: 0 6px 16px rgba(239, 68, 68, 0.34);
+}
+
+.lk-pip-btn--danger:active,
+.lk-pip-pill--light .lk-pip-btn--danger:active {
+  background: linear-gradient(180deg, #e52920 0%, #c81e17 100%);
   color: #ffffff;
 }
 

@@ -533,7 +533,7 @@ function resolveConversationDisplay(
   const title = conv.title || peer?.fullName || peer?.username || t('chat.directChatDefault');
   return {
     title,
-    avatarUrl: peer?.avatarUrl || '',
+    avatarUrl: resolveMediaUrl(peer?.avatarUrl) || '',
     initials: getAuthorInitials(peer?.fullName || title, peer?.username || 'U'),
     subtitle: peer?.username ? `@${peer.username}` : '',
   };
@@ -2881,14 +2881,19 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       // Instant optimistic sticker insert (0ms perceived latency)
       const optimisticSeq = ++optimisticStickerSeqRef.current;
       const optimisticId = `${OPTIMISTIC_STICKER_ID_PREFIX}${Date.now()}-${optimisticSeq}`;
+      const selfUserId = auth.userId || auth.user?.id || '';
+      const selfMember = selfUserId
+        ? activeConversation?.members.find((m) => m.id === selfUserId)
+        : undefined;
       const optimisticMessage: IChatMessage = {
         id: optimisticId,
         conversationId: targetConversationId,
         sender: {
-          id: auth.userId || auth.user?.id || '',
-          username: auth.user?.username || '',
-          fullName: auth.user?.fullName || auth.user?.username || '',
-          avatarUrl: auth.user?.avatarImageUrl || '',
+          id: selfUserId,
+          username: selfMember?.username || auth.user?.username || '',
+          fullName:
+            selfMember?.fullName || auth.user?.fullName || auth.user?.username || '',
+          avatarUrl: selfMember?.avatarUrl || auth.user?.avatarImageUrl || '',
         },
         content: '',
         sharedPost: null,
@@ -3514,9 +3519,17 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 const isFirstInGroup = !areMessagesInSameBurst(prevMsg, msg);
                 const isLastInGroup = !areMessagesInSameBurst(msg, nextMsg);
                 const senderName = resolveGroupMemberDisplayName(activeConversation, msg.sender);
-                const senderInitials = getAuthorInitials(msg.sender.fullName, msg.sender.username);
-                const senderAvatar = resolveMediaUrl(msg.sender.avatarUrl);
-                const senderAvatarKey = `msg-avatar-${msg.id}`;
+                const liveSenderMember = activeConversation?.members.find(
+                  (m) => m.id === msg.sender.id,
+                );
+                const senderInitials = getAuthorInitials(
+                  liveSenderMember?.fullName || msg.sender.fullName,
+                  liveSenderMember?.username || msg.sender.username,
+                );
+                const senderAvatar = resolveMediaUrl(
+                  liveSenderMember?.avatarUrl || msg.sender.avatarUrl,
+                );
+                const senderAvatarKey = `msg-avatar-${msg.id}-${senderAvatar}`;
                 const timeLabel = formatRelativeTime(msg.createdAt, t);
                 const shared = msg.sharedPost;
                 const sharedImg = shared ? resolveMediaUrl(shared.image) : '';

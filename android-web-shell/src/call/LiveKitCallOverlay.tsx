@@ -337,7 +337,7 @@ function extractParticipantModel(
     participant.identity ||
     youLabel;
   const displayName = isLocal ? `${baseName} (${youLabel})` : baseName;
-  const avatarUrl = meta.avatarUrl || dtoMatch?.avatarUrl || '';
+  const avatarUrl = dtoMatch?.avatarUrl || meta.avatarUrl || '';
 
   const camPub = participant.getTrackPublication(Track.Source.Camera);
   const cameraTrack =
@@ -538,6 +538,10 @@ function ParticipantTile({
   onVideoDimensionsChange?: (dims: VideoDimensionsSnapshot) => void;
 }) {
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [model.avatarUrl]);
 
   const tileClassName = [
     'lk-tile',
@@ -1389,9 +1393,8 @@ export function LiveKitCallOverlay({
                 aria-label={strings.leaveCall}
                 onClick={() => terminateCall('leave')}
               >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M10.68 13.31a15.4 15.4 0 0 0 3.22 2.49l1.2-1.2a2 2 0 0 1 2.1-.45c.86.32 1.76.54 2.68.66A2 2 0 0 1 21.6 16.8v2.6a2 2 0 0 1-2.18 2 18.7 18.7 0 0 1-8.15-2.9 18.3 18.3 0 0 1-5.62-5.62 18.7 18.7 0 0 1-2.66-6.25" />
-                  <path d="M3 3l18 18" />
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true">
+                  <path d="M23.71 14.37c-1.71-1.56-3.78-2.66-6.01-3.22-1.82-.46-3.74-.7-5.7-.7s-3.88.24-5.7.7c-2.23.56-4.3 1.66-6.01 3.22a1.25 1.25 0 0 0-.08 1.77l1.82 1.82c.46.46 1.2.49 1.7.06 1.04-.9 2.25-1.58 3.55-2.01.5-.17.84-.64.84-1.17v-1.7c1.25-.27 2.55-.42 3.88-.42s2.63.15 3.88.42v1.7c0 .53.34 1 .84 1.17 1.3.43 2.51 1.11 3.55 2.01.5.43 1.24.4 1.7-.06l1.82-1.82a1.25 1.25 0 0 0-.08-1.77Z" />
                 </svg>
               </button>
             </div>
@@ -1684,9 +1687,8 @@ export function LiveKitCallOverlay({
             aria-label={strings.leaveCall}
             onClick={() => terminateCall('leave')}
           >
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M10.68 13.31a15.4 15.4 0 0 0 3.22 2.49l1.2-1.2a2 2 0 0 1 2.1-.45c.86.32 1.76.54 2.68.66A2 2 0 0 1 21.6 16.8v2.6a2 2 0 0 1-2.18 2 18.7 18.7 0 0 1-8.15-2.9 18.3 18.3 0 0 1-5.62-5.62 18.7 18.7 0 0 1-2.66-6.25" />
-              <path d="M3 3l18 18" />
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true">
+              <path d="M23.71 14.37c-1.71-1.56-3.78-2.66-6.01-3.22-1.82-.46-3.74-.7-5.7-.7s-3.88.24-5.7.7c-2.23.56-4.3 1.66-6.01 3.22a1.25 1.25 0 0 0-.08 1.77l1.82 1.82c.46.46 1.2.49 1.7.06 1.04-.9 2.25-1.58 3.55-2.01.5-.17.84-.64.84-1.17v-1.7c1.25-.27 2.55-.42 3.88-.42s2.63.15 3.88.42v1.7c0 .53.34 1 .84 1.17 1.3.43 2.51 1.11 3.55 2.01.5.43 1.24.4 1.7-.06l1.82-1.82a1.25 1.25 0 0 0-.08-1.77Z" />
             </svg>
           </button>
         </div>
