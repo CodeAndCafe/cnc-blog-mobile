@@ -1,6 +1,6 @@
 {
   "name": "cnc-blog-mobile",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "type": "module",
   "description": "Code & Cafe mobile application built with Lynx (ReactLynx + Rspeedy + TypeScript + SCSS) and native Android APK host",

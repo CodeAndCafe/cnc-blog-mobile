@@ -1433,14 +1433,18 @@ export function AppProvider({
       try {
         const cvRes = await getMyCv(activeToken);
         const cvUser = cvRes.user;
+        const cvFullName =
+          typeof cvRes.cv?.fullName === 'string' ? cvRes.cv.fullName.trim() : '';
+        const cvAvatarUrl =
+          typeof cvRes.cv?.avatarUrl === 'string' ? cvRes.cv.avatarUrl.trim() : '';
         const preferredFullName =
-          cvRes.cv?.fullName?.trim() ||
+          cvFullName ||
           cvUser?.fullName?.trim() ||
           profile.fullName?.trim() ||
           existing?.fullName?.trim() ||
           '';
         const preferredAvatar =
-          cvRes.cv?.avatarUrl?.trim() ||
+          cvAvatarUrl ||
           cvUser?.avatarImageUrl?.trim() ||
           profile.avatarImageUrl?.trim() ||
           existing?.avatarImageUrl?.trim() ||
