@@ -450,7 +450,7 @@
       "notSignedIn": "Bạn chưa đăng nhập",
       "signInPrompt": "Đăng nhập để viết bài mới và xem hồ sơ.",
       "systemAbout": "Giới thiệu & Trạng thái hệ thống",
-      "systemAboutDesc": "Đội ngũ kỹ sư, kiến trúc 5 tầng và trạng thái Rust API",
+      "systemAboutDesc": "Đội ngũ kỹ sư, kiến trúc 5 tầng và trạng thái Go API",
       "sectionContent": "Nội dung",
       "sectionPreferences": "Giao diện & Ngôn ngữ",
       "sectionMessaging": "Nhắn tin",
@@ -531,12 +531,12 @@
       "title": "Giới thiệu Code & Cafe",
       "heroBadge": "Code & Cafe · 3 kỹ sư",
       "heroTitle": "Ba kỹ sư cùng xây dựng Code\u00A0&\u00A0Cafe",
-      "heroSubtitle": "Hồ Thanh Phước phụ trách UI/UX và Frontend, Nguyễn Đắc Khôi Nguyên lo tầng lõi Rust cùng dữ liệu, Lương Minh Hiếu nối full-stack và phát hành.",
+      "heroSubtitle": "Hồ Thanh Phước phụ trách UI/UX và Frontend, Nguyễn Đắc Khôi Nguyên lo tầng lõi Go 1.26 cùng dữ liệu, Lương Minh Hiếu nối full-stack và phát hành.",
       "teamTitle": "Ba thành viên, ba mảng rõ ràng",
       "teamSubtitle": "Hồ sơ công khai đồng bộ từ CV Studio trên Code & Cafe.",
       "archTitle": "Kiến trúc 5 tầng của Code & Cafe",
       "archSubtitle": "Blog, Messenger SSE, mục phỏng vấn, CV Studio và app Android chạy chung trên năm tầng.",
-      "statusTitle": "Trạng thái Rust API",
+      "statusTitle": "Trạng thái Go API",
       "statusOnline": "Đang hoạt động",
       "statusOffline": "Ngoại tuyến",
       "statusRtt": "Độ trễ RTT",
@@ -561,7 +561,7 @@
       "uptime": "Thời gian chạy",
       "timestamp": "Giờ máy chủ",
       "techStackTitle": "Công nghệ ứng dụng di động",
-      "techStackDesc": "Xây dựng bằng Lynx (ReactLynx + Rspeedy + TypeScript + SCSS) nối tới Code & Cafe Rust API."
+      "techStackDesc": "Xây dựng bằng Lynx (ReactLynx + Rspeedy + TypeScript + SCSS) kèm vỏ Kotlin, nối tới Code & Cafe Go API."
     }
   },
   "share": {

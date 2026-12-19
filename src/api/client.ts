@@ -805,7 +805,7 @@ export async function getAbout(): Promise<IAboutResponse> {
   const rawName = typeof raw?.name === 'string' ? raw.name.trim() : '';
   const normalizedName =
     !rawName || /^cnc\s*blog\s*backend\s*api$/i.test(rawName)
-      ? 'Code & Cafe Rust API'
+      ? 'Code & Cafe Go API'
       : rawName.replace(/cnc\s*blog/gi, 'Code & Cafe');
   return {
     ...raw,

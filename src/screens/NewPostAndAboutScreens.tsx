@@ -1943,7 +1943,7 @@ export function AboutScreen() {
           )}
         </view>
 
-        {/* 4. Live Rust API Telemetry Card */}
+        {/* 4. Live Go API Telemetry Card */}
         <view className="card-surface about-status-card">
           <view className="about-status-header">
             <text className="about-card-title">{t('pages.about.statusTitle')}</text>
@@ -1987,7 +1987,7 @@ export function AboutScreen() {
             <view className="about-kv-row">
               <text className="about-kv-label">{t('pages.about.serviceLabel')}</text>
               <text className="about-kv-value">
-                {about?.name || (isOnline ? 'Code & Cafe Rust API' : '-')}
+                {about?.name || (isOnline ? 'Code & Cafe Go API' : '-')}
               </text>
             </view>
 

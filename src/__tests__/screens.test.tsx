@@ -500,13 +500,13 @@ describe('CNC Blog Mobile Screens', () => {
 
     fireEvent.tap(getByText('L3'));
     await waitFor(() => {
-      expect(getByText('API lõi Rust Axum')).toBeTruthy();
+      expect(getByText('API lõi Go 1.26')).toBeTruthy();
     });
 
-    // Live Rust API telemetry normalized from CNC Blog Backend API -> Code & Cafe Rust API
+    // Live Go API telemetry normalized from CNC Blog Backend API -> Code & Cafe Go API
     await waitFor(() => {
       expect(getByText('Đang hoạt động')).toBeTruthy();
-      expect(getByText('Code & Cafe Rust API')).toBeTruthy();
+      expect(getByText('Code & Cafe Go API')).toBeTruthy();
       expect(getByText('1h 1m 5s')).toBeTruthy();
     });
 

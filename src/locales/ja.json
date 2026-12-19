@@ -450,7 +450,7 @@
       "notSignedIn": "ログインしていません",
       "signInPrompt": "記事を投稿したりプロフィールを確認するにはサインインしてください。",
       "systemAbout": "アプリ情報・システム状態",
-      "systemAboutDesc": "開発チーム、5層構成、Rust API 稼働状況",
+      "systemAboutDesc": "開発チーム、5層構成、Go API 稼働状況",
       "sectionContent": "コンテンツ",
       "sectionPreferences": "外観と言語",
       "sectionMessaging": "メッセージ",
@@ -531,12 +531,12 @@
       "title": "Code & Cafeについて",
       "heroBadge": "Code & Cafe · エンジニア3名",
       "heroTitle": "Code\u00A0&\u00A0Cafe を開発する3名のエンジニア",
-      "heroSubtitle": "Ho Thanh Phuoc が UI/UX とフロントエンド、Nguyen Dac Khoi Nguyen が Rust コアとデータ層、Luong Minh Hieu がフルスタック連携と CI/CD を担当しています。",
+      "heroSubtitle": "Ho Thanh Phuoc が UI/UX とフロントエンド、Nguyen Dac Khoi Nguyen が Go 1.26 コアとデータ層、Luong Minh Hieu がフルスタック連携と CI/CD を担当しています。",
       "teamTitle": "3名それぞれが明確な領域を担当",
       "teamSubtitle": "公開プロフィールは Code & Cafe の CV Studio と同期されます。",
       "archTitle": "Code & Cafe の5層アーキテクチャ",
       "archSubtitle": "ブログ、SSEメッセンジャー、面接体験記、CV Studio、Androidアプリを共通の5層で運用しています。",
-      "statusTitle": "Rust API 稼働ステータス",
+      "statusTitle": "Go API 稼働ステータス",
       "statusOnline": "オンライン",
       "statusOffline": "オフライン",
       "statusRtt": "応答時間 (RTT)",
@@ -561,7 +561,7 @@
       "uptime": "稼働時間",
       "timestamp": "サーバー時刻",
       "techStackTitle": "モバイル技術スタック",
-      "techStackDesc": "Lynx (ReactLynx + Rspeedy + TypeScript + SCSS) と Code & Cafe Rust API で構築されています。"
+      "techStackDesc": "Lynx (ReactLynx + Rspeedy + TypeScript + SCSS) と Kotlin シェルで構築し、Code & Cafe Go API に接続しています。"
     }
   },
   "share": {

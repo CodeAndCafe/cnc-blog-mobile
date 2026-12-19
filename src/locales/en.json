@@ -450,7 +450,7 @@
       "notSignedIn": "You are not signed in",
       "signInPrompt": "Sign in to publish posts and view your profile.",
       "systemAbout": "About & System Status",
-      "systemAboutDesc": "Engineering team, 5-layer architecture & live Rust API status",
+      "systemAboutDesc": "Engineering team, 5-layer architecture & live Go API status",
       "sectionContent": "Content",
       "sectionPreferences": "Appearance & Language",
       "sectionMessaging": "Messaging",
@@ -531,12 +531,12 @@
       "title": "About Code & Cafe",
       "heroBadge": "Code & Cafe · 3 Engineers",
       "heroTitle": "Three engineers building Code\u00A0&\u00A0Cafe",
-      "heroSubtitle": "Ho Thanh Phuoc owns UI/UX and Frontend, Nguyen Dac Khoi Nguyen builds the Rust core and data layer, and Luong Minh Hieu connects full-stack delivery and CI/CD.",
+      "heroSubtitle": "Ho Thanh Phuoc owns UI/UX and Frontend, Nguyen Dac Khoi Nguyen builds the Go 1.26 core and data layer, and Luong Minh Hieu connects full-stack delivery and CI/CD.",
       "teamTitle": "Three engineers, three clear domains",
       "teamSubtitle": "Public developer profiles sync directly from Code & Cafe CV Studio.",
       "archTitle": "Code & Cafe 5-layer architecture",
       "archSubtitle": "Blog, SSE Messenger, interviews, CV Studio, and the Android app share one five-layer stack.",
-      "statusTitle": "Live Rust API Telemetry",
+      "statusTitle": "Live Go API Telemetry",
       "statusOnline": "Online",
       "statusOffline": "Offline",
       "statusRtt": "RTT",
@@ -561,7 +561,7 @@
       "uptime": "Uptime",
       "timestamp": "Server Time",
       "techStackTitle": "Mobile App Stack",
-      "techStackDesc": "Built with Lynx (ReactLynx + Rspeedy + TypeScript + SCSS) powered by the Code & Cafe Rust API."
+      "techStackDesc": "Built with Lynx (ReactLynx + Rspeedy + TypeScript + SCSS) inside a Kotlin shell, powered by the Code & Cafe Go API."
     }
   },
   "share": {
