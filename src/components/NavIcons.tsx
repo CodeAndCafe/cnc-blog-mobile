@@ -54,7 +54,8 @@ export type NavIconName =
   | 'more-horizontal'
   | 'sticker'
   | 'camera'
-  | 'star';
+  | 'star'
+  | 'snowflake';
 
 export interface NavIconProps {
   name: NavIconName;
@@ -305,6 +306,9 @@ function getSvgInnerMarkup(name: NavIconName, color: string, filled: boolean): s
         return `<path d="M12 3.25l2.65 5.35 5.9.86-4.27 4.16 1.01 5.88L12 16.72 6.71 19.5l1.01-5.88-4.27-4.16 5.9-.86L12 3.25Z" ${filledAttrs}/>`;
       }
       return `<path d="M12 3.25l2.65 5.35 5.9.86-4.27 4.16 1.01 5.88L12 16.72 6.71 19.5l1.01-5.88-4.27-4.16 5.9-.86L12 3.25Z" ${strokeAttrs}/>`;
+
+    case 'snowflake':
+      return `<path d="M12 2.75v18.5M3.99 7.38l16.02 9.24M20.01 7.38L3.99 16.62" ${strokeAttrs}/><path d="M9.5 5.25L12 7.5l2.5-2.25M9.5 18.75L12 16.5l2.5 2.25M5.25 10.6l2.8-.75-.75-2.8M18.75 13.4l-2.8.75.75 2.8M18.75 10.6l-2.8-.75.75-2.8M5.25 13.4l2.8.75-.75 2.8" ${strokeAttrs}/>`;
   }
 }
 

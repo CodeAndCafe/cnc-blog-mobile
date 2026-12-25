@@ -32,6 +32,9 @@ export interface NativeAndroidBridge {
   openCallInMainApp?: (payloadJson: string) => boolean;
   pickAndUploadFile?: (requestJson: string) => boolean;
   downloadFile?: (requestJson: string) => boolean;
+  getKeyboardHeightDp?: () => number;
+  hideKeyboard?: () => boolean | void;
+  isKeyboardVisible?: () => boolean;
 }
 
 interface LynxViewJSXProps
@@ -59,6 +62,7 @@ declare module 'react' {
 declare global {
   interface Window {
     AndroidBridge?: NativeAndroidBridge;
+    __CNC_KEYBOARD_HEIGHT_DP__?: number;
     __cncAndroidBack?: () => void;
     __cncSsoSession?: (token: string, userId: string) => void;
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;

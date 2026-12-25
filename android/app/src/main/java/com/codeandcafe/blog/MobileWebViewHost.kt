@@ -11,10 +11,12 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.webkit.GeolocationPermissions
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
@@ -40,6 +42,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
 import com.codeandcafe.blog.bridge.AndroidBridge
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 import org.json.JSONObject
 
 /**
@@ -92,6 +95,18 @@ class MobileWebViewHost(
     private var bubbleImeVisible: Boolean = false
 
     @Volatile
+    private var currentKeyboardVisible: Boolean = false
+
+    @Volatile
+    private var lastDispatchedKeyboardHeightDp: Int = -1
+
+    @Volatile
+    private var lastDispatchedKeyboardVisible: Boolean? = null
+
+    @Volatile
+    private var lastDispatchedKeyboardMeasured: Boolean? = null
+
+    @Volatile
     private var pageFinished: Boolean = false
 
     @Volatile
@@ -129,6 +144,9 @@ class MobileWebViewHost(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            isFocusable = true
+            isFocusableInTouchMode = true
+            defaultFocusHighlightEnabled = false
         }
 
         webViewContainer = FrameLayout(activity).apply {
@@ -175,6 +193,7 @@ class MobileWebViewHost(
                     dispatchBubbleImeInsets(bubbleImeBottomDp, bubbleImeVisible)
                 }
             }
+            onWindowInsetsUpdated(windowInsets)
             WindowInsetsCompat.CONSUMED
         }
 
@@ -199,6 +218,7 @@ class MobileWebViewHost(
                         bubbleImeBottomDp = imeBottomDp
                         bubbleImeVisible = imeVisible
                         dispatchBubbleImeInsets(imeBottomDp, imeVisible)
+                        onWindowInsetsUpdated(rootInsets)
                     }
                 }
             },
@@ -363,6 +383,9 @@ class MobileWebViewHost(
             onDownloadFile = { requestJson ->
                 handleDownloadFile(requestJson)
             },
+            readKeyboardHeightDp = { getPersistedKeyboardHeightDp() },
+            readKeyboardVisible = { isKeyboardVisible() },
+            onHideKeyboard = { hideKeyboard() },
         )
         created.addJavascriptInterface(bridge, BRIDGE_NAME)
 
@@ -453,6 +476,7 @@ class MobileWebViewHost(
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 pageFinished = true
+                pushCurrentKeyboardMetrics(force = true)
                 if (isBubble && (bubbleImeVisible || bubbleImeBottomDp > 0)) {
                     dispatchBubbleImeInsets(bubbleImeBottomDp, bubbleImeVisible)
                 }
@@ -533,6 +557,7 @@ class MobileWebViewHost(
         }
 
         pageFinished = false
+        resetKeyboardDispatchCache()
         webView = created
         webViewContainer.addView(created)
         ViewCompat.requestApplyInsets(rootContainer)
@@ -548,6 +573,7 @@ class MobileWebViewHost(
         val current = webView ?: return
         webView = null
         pageFinished = false
+        resetKeyboardDispatchCache()
         webViewContainer.removeView(current)
         try {
             current.stopLoading()
@@ -726,6 +752,142 @@ class MobileWebViewHost(
         }
         val density = activity.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
         return ceil(imeBottomPx / density).toInt().coerceAtLeast(0)
+    }
+
+    fun getPersistedKeyboardHeightDp(): Int {
+        return vault.getLastKeyboardHeightDp()
+    }
+
+    fun isKeyboardVisible(): Boolean {
+        return currentKeyboardVisible
+    }
+
+    fun hideKeyboard(): Boolean {
+        if (activity.isFinishing || activity.isDestroyed) {
+            return false
+        }
+        activity.runOnUiThread {
+            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+            val currentWebView = webView
+            val targetView = activity.currentFocus ?: currentWebView ?: activity.window.decorView
+            try {
+                WindowInsetsControllerCompat(activity.window, targetView)
+                    .hide(WindowInsetsCompat.Type.ime())
+            } catch (_: Throwable) {
+                // Fall through to InputMethodManager fallback.
+            }
+            try {
+                val imm =
+                    activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                val token = targetView.windowToken
+                    ?: currentWebView?.windowToken
+                    ?: activity.window.decorView.windowToken
+                if (token != null) {
+                    imm?.hideSoftInputFromWindow(token, 0)
+                }
+            } catch (_: Throwable) {
+                // Ignore OEM InputMethodManager errors.
+            }
+            try {
+                if (currentWebView != null && currentWebView.hasFocus()) {
+                    currentWebView.clearFocus()
+                }
+                if (::rootContainer.isInitialized) {
+                    rootContainer.requestFocus()
+                }
+            } catch (_: Throwable) {
+                // Ignore focus handoff errors.
+            }
+        }
+        return true
+    }
+
+    fun onWindowInsetsUpdated(windowInsets: WindowInsetsCompat) {
+        val imeBottomPx = windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        val navBottomPx = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+        val imeTypeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
+        val density = activity.resources.displayMetrics.density
+        val persistedDp = vault.getLastKeyboardHeightDp()
+
+        val snapshot = computeKeyboardMetrics(
+            imeBottomPx = imeBottomPx,
+            navBottomPx = navBottomPx,
+            density = density,
+            imeTypeVisible = imeTypeVisible,
+            persistedHeightDp = persistedDp,
+        )
+
+        if (snapshot.shouldPersistDp != null && snapshot.shouldPersistDp != persistedDp) {
+            vault.setLastKeyboardHeightDp(snapshot.shouldPersistDp)
+        }
+        currentKeyboardVisible = snapshot.visible
+
+        if (pageFinished) {
+            dispatchKeyboardMetricsToWebView(
+                effectiveHeightDp = snapshot.effectiveHeightDp,
+                visible = snapshot.visible,
+                measured = snapshot.measured,
+                force = false,
+            )
+        }
+    }
+
+    fun pushCurrentKeyboardMetrics(force: Boolean = false) {
+        val persistedDp = vault.getLastKeyboardHeightDp()
+        val effectiveDp = persistedDp.coerceAtLeast(0)
+        val measured = effectiveDp > 0
+        dispatchKeyboardMetricsToWebView(
+            effectiveHeightDp = effectiveDp,
+            visible = currentKeyboardVisible,
+            measured = measured,
+            force = force,
+        )
+    }
+
+    private fun resetKeyboardDispatchCache() {
+        lastDispatchedKeyboardHeightDp = -1
+        lastDispatchedKeyboardVisible = null
+        lastDispatchedKeyboardMeasured = null
+    }
+
+    private fun dispatchKeyboardMetricsToWebView(
+        effectiveHeightDp: Int,
+        visible: Boolean,
+        measured: Boolean,
+        force: Boolean,
+    ) {
+        val safeDp = effectiveHeightDp.coerceAtLeast(0)
+        if (!force &&
+            safeDp == lastDispatchedKeyboardHeightDp &&
+            visible == lastDispatchedKeyboardVisible &&
+            measured == lastDispatchedKeyboardMeasured
+        ) {
+            return
+        }
+        val runEval = {
+            if (!activity.isDestroyed && pageFinished && webView != null) {
+                if (force ||
+                    safeDp != lastDispatchedKeyboardHeightDp ||
+                    visible != lastDispatchedKeyboardVisible ||
+                    measured != lastDispatchedKeyboardMeasured
+                ) {
+                    lastDispatchedKeyboardHeightDp = safeDp
+                    lastDispatchedKeyboardVisible = visible
+                    lastDispatchedKeyboardMeasured = measured
+                    val js = buildKeyboardMetricsJs(
+                        effectiveHeightDp = safeDp,
+                        visible = visible,
+                        measured = measured,
+                    )
+                    webView?.evaluateJavascript(js, null)
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runEval()
+        } else {
+            activity.runOnUiThread(runEval)
+        }
     }
 
     private fun dispatchBubbleImeInsets(imeBottomDp: Int, imeVisible: Boolean) {
@@ -1157,7 +1319,84 @@ class MobileWebViewHost(
         const val COLOR_BG_LIGHT = 0xFFF2F2F7.toInt()
         const val COLOR_AMBER = 0xFFD9823B.toInt()
 
+        const val MIN_VISIBLE_KEYBOARD_HEIGHT_DP = 120
+        const val MIN_PERSIST_KEYBOARD_HEIGHT_DP = 160
+        const val MIN_CLAMPED_KEYBOARD_HEIGHT_DP = SecurePrefsVault.MIN_PERSISTED_KEYBOARD_HEIGHT_DP
+        const val MAX_CLAMPED_KEYBOARD_HEIGHT_DP = SecurePrefsVault.MAX_PERSISTED_KEYBOARD_HEIGHT_DP
+
         private const val SERVICE_STATUS_SYNC_DELAY_MS = 250L
+
+        internal data class KeyboardMetricsSnapshot(
+            val liveHeightDp: Int,
+            val effectiveHeightDp: Int,
+            val visible: Boolean,
+            val measured: Boolean,
+            val shouldPersistDp: Int?,
+        )
+
+        internal fun computeKeyboardMetrics(
+            imeBottomPx: Int,
+            navBottomPx: Int,
+            density: Float,
+            imeTypeVisible: Boolean,
+            persistedHeightDp: Int,
+        ): KeyboardMetricsSnapshot {
+            val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+            val keyboardPx = maxOf(0, imeBottomPx - navBottomPx)
+            val liveHeightDp = (keyboardPx / safeDensity).roundToInt().coerceAtLeast(0)
+            val visible = imeTypeVisible && liveHeightDp >= MIN_VISIBLE_KEYBOARD_HEIGHT_DP
+
+            val normalizedPersisted =
+                if (persistedHeightDp in MIN_CLAMPED_KEYBOARD_HEIGHT_DP..MAX_CLAMPED_KEYBOARD_HEIGHT_DP) {
+                    persistedHeightDp
+                } else {
+                    0
+                }
+
+            val shouldPersistDp = if (visible && liveHeightDp >= MIN_PERSIST_KEYBOARD_HEIGHT_DP) {
+                liveHeightDp.coerceIn(
+                    MIN_CLAMPED_KEYBOARD_HEIGHT_DP,
+                    MAX_CLAMPED_KEYBOARD_HEIGHT_DP,
+                )
+            } else {
+                null
+            }
+
+            val effectiveHeightDp = shouldPersistDp ?: normalizedPersisted
+            val measured = effectiveHeightDp > 0
+
+            return KeyboardMetricsSnapshot(
+                liveHeightDp = liveHeightDp,
+                effectiveHeightDp = effectiveHeightDp,
+                visible = visible,
+                measured = measured,
+                shouldPersistDp = shouldPersistDp,
+            )
+        }
+
+        internal fun buildKeyboardMetricsJs(
+            effectiveHeightDp: Int,
+            visible: Boolean,
+            measured: Boolean,
+        ): String {
+            val safeDp = effectiveHeightDp.coerceAtLeast(0)
+            val jsVisible = if (visible) "true" else "false"
+            val jsMeasured = if (measured) "true" else "false"
+            val cssPropStatement = if (safeDp > 0) {
+                "document.documentElement.style.setProperty('--cnc-keyboard-height','${safeDp}px');"
+            } else {
+                "document.documentElement.style.removeProperty('--cnc-keyboard-height');"
+            }
+            return "(function(){" +
+                "try{" +
+                "if(document&&document.documentElement&&document.documentElement.style){" +
+                cssPropStatement +
+                "}" +
+                "window.__CNC_KEYBOARD_HEIGHT_DP__=$safeDp;" +
+                "window.dispatchEvent(new CustomEvent('cnc-keyboard-metrics',{detail:{heightDp:$safeDp,visible:$jsVisible,measured:$jsMeasured}}));" +
+                "}catch(_e){}" +
+                "})()"
+        }
 
         internal fun isTrustedCallOrigin(scheme: String?, host: String?, isBubble: Boolean): Boolean {
             if (isBubble) return false

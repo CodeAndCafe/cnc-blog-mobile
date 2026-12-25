@@ -95,6 +95,9 @@ export interface AppContextValue {
   setThemePreset: (preset: ThemePresetId) => void;
   setTheme: (mode: ThemeMode) => void;
   toggleTheme: () => void;
+  snowfallEnabled: boolean;
+  setSnowfallEnabled: (enabled: boolean) => void;
+  toggleSnowfall: () => void;
   locale: LanguageCode;
   setLocale: (lang: LanguageCode) => void;
   cycleLocale: () => void;
@@ -330,6 +333,19 @@ function readGlobalProps(): LynxGlobalProps {
     if (typeof obj.chatBubblePrefs === 'string' && obj.chatBubblePrefs.trim().length > 0) {
       result.chatBubblePrefs = obj.chatBubblePrefs.trim();
     }
+    if (typeof obj.snowfallEnabled === 'boolean') {
+      result.snowfallEnabled = obj.snowfallEnabled;
+    }
+    if (
+      typeof obj.keyboardHeightDp === 'number' &&
+      Number.isFinite(obj.keyboardHeightDp) &&
+      obj.keyboardHeightDp >= 0
+    ) {
+      result.keyboardHeightDp = obj.keyboardHeightDp;
+    }
+    if (typeof obj.keyboardVisible === 'boolean') {
+      result.keyboardVisible = obj.keyboardVisible;
+    }
     if (Array.isArray(obj.activeBubbleIds)) {
       result.activeBubbleIds = obj.activeBubbleIds.filter(
         (id): id is string => typeof id === 'string' && id.trim().length > 0,
@@ -394,6 +410,57 @@ function readPersistedThemePreset(): ThemePresetId | undefined {
     return saved;
   }
   return undefined;
+}
+
+function readPersistedSnowfallEnabled(): boolean | undefined {
+  const saved = readPersistedFallback('snowfallEnabled');
+  if (!saved) {
+    return undefined;
+  }
+  const normalized = saved.toLowerCase();
+  if (normalized === 'false' || normalized === '0' || normalized === 'off') {
+    return false;
+  }
+  if (normalized === 'true' || normalized === '1' || normalized === 'on') {
+    return true;
+  }
+  return undefined;
+}
+
+function syncSnowfallDomAndStorage(enabled: boolean): void {
+  try {
+    const win =
+      typeof window !== 'undefined' ? (window as unknown as SystemThemeWindowLike) : undefined;
+    win?.localStorage?.setItem(
+      `${FALLBACK_STORAGE_PREFIX}snowfallEnabled`,
+      enabled ? 'true' : 'false',
+    );
+  } catch {
+    // Ignore storage errors in worker-only runtimes
+  }
+  try {
+    if (typeof document !== 'undefined' && document.documentElement) {
+      document.documentElement.dataset.snowfall = enabled ? 'on' : 'off';
+    }
+  } catch {
+    // Ignore DOM dataset errors in worker-only runtimes
+  }
+  try {
+    const win =
+      typeof window !== 'undefined'
+        ? (window as unknown as {
+            dispatchEvent?: (evt: Event) => boolean;
+            CustomEvent?: typeof CustomEvent;
+          })
+        : undefined;
+    const CustomEventCtor =
+      win?.CustomEvent ?? (typeof CustomEvent === 'function' ? CustomEvent : undefined);
+    if (win && typeof win.dispatchEvent === 'function' && typeof CustomEventCtor === 'function') {
+      win.dispatchEvent(new CustomEventCtor('cnc-snowfall-changed', { detail: { enabled } }));
+    }
+  } catch {
+    // Ignore CustomEvent errors in non-DOM runtimes
+  }
 }
 
 function detectInitialSystemTheme(bootSystemTheme?: ThemeMode): ThemeMode {
@@ -883,6 +950,7 @@ export interface AppProviderProps {
   initialTheme?: ThemeMode;
   initialThemePreference?: ThemePreference;
   initialThemePreset?: ThemePresetId;
+  initialSnowfallEnabled?: boolean;
   initialLocale?: LanguageCode;
   initialRoute?: ScreenRoute;
 }
@@ -892,6 +960,7 @@ export function AppProvider({
   initialTheme,
   initialThemePreference,
   initialThemePreset,
+  initialSnowfallEnabled,
   initialLocale,
   initialRoute,
 }: AppProviderProps) {
@@ -951,6 +1020,16 @@ export function AppProvider({
   );
   const themePresetRef = useRef<ThemePresetId>(themePreset);
   themePresetRef.current = themePreset;
+
+  const [snowfallEnabled, setSnowfallEnabledState] = useState<boolean>(
+    () =>
+      initialSnowfallEnabled ??
+      bootProps.snowfallEnabled ??
+      readPersistedSnowfallEnabled() ??
+      true,
+  );
+  const snowfallEnabledRef = useRef<boolean>(snowfallEnabled);
+  snowfallEnabledRef.current = snowfallEnabled;
 
   const [locale, setLocaleState] = useState<LanguageCode>(
     () => initialLocale ?? bootProps.locale ?? readPersistedLocale() ?? 'vi',
@@ -1257,6 +1336,18 @@ export function AppProvider({
     });
   }, [theme, themePreference, themePreset]);
 
+  // Keep host snowfall overlay synced with persisted snowfall preference
+  useEffect(() => {
+    callNativeBridge('snowfall.set', { enabled: snowfallEnabled });
+    try {
+      if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.dataset.snowfall = snowfallEnabled ? 'on' : 'off';
+      }
+    } catch {
+      // Ignore DOM dataset errors in worker-only runtimes
+    }
+  }, [snowfallEnabled]);
+
   // Keep Android OnBackPressedCallback synced with back-navigation availability
   useEffect(() => {
     callNativeBridge('nav.canGoBack', { canGoBack: canHandleBack });
@@ -1311,6 +1402,19 @@ export function AppProvider({
     const next: ThemeMode = themeRef.current === 'dark' ? 'light' : 'dark';
     setThemePreference(next);
   }, [setThemePreference]);
+
+  const setSnowfallEnabled = useCallback((enabled: boolean) => {
+    const next = Boolean(enabled);
+    setSnowfallEnabledState(next);
+    snowfallEnabledRef.current = next;
+    persistStorageKey('snowfallEnabled', next ? 'true' : 'false');
+    callNativeBridge('snowfall.set', { enabled: next });
+    syncSnowfallDomAndStorage(next);
+  }, []);
+
+  const toggleSnowfall = useCallback(() => {
+    setSnowfallEnabled(!snowfallEnabledRef.current);
+  }, [setSnowfallEnabled]);
 
   const setLocale = useCallback((lang: LanguageCode) => {
     setLocaleState(lang);
@@ -3441,6 +3545,9 @@ export function AppProvider({
       setThemePreset,
       setTheme,
       toggleTheme,
+      snowfallEnabled,
+      setSnowfallEnabled,
+      toggleSnowfall,
       locale,
       setLocale,
       cycleLocale,
@@ -3527,6 +3634,9 @@ export function AppProvider({
       setThemePreset,
       setTheme,
       toggleTheme,
+      snowfallEnabled,
+      setSnowfallEnabled,
+      toggleSnowfall,
       locale,
       setLocale,
       cycleLocale,

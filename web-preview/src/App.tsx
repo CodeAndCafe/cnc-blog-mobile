@@ -28,6 +28,7 @@ import {
   type MediaViewerState,
 } from '../../android-web-shell/src/media/mediaBridgeTypes';
 import { MediaViewerOverlay } from '../../android-web-shell/src/media/MediaViewerOverlay';
+import { WinterSnowfallOverlay } from '../../android-web-shell/src/winter/WinterSnowfallOverlay';
 
 type ViewportMode = 'mobile' | 'fullscreen';
 type BundleStatus = 'loading' | 'ready' | 'error';
@@ -82,6 +83,9 @@ type HostGlobalProps = {
   reduceTransparency: boolean;
   reduceMotion: boolean;
   moreContrast: boolean;
+  snowfallEnabled: boolean;
+  keyboardHeightDp: number;
+  keyboardVisible: boolean;
 };
 
 type NativeChatBubbleStatus = {
@@ -102,6 +106,12 @@ type A11yFlags = {
 
 const BUNDLE_PATH = '/main.web.bundle';
 const STORAGE_PREFIX = 'codeandcafe_mobile_';
+const KEYBOARD_HEIGHT_STORAGE_KEY = 'cnc_mobile_keyboard_height_dp';
+const SNOWFALL_EVENT_NAME = 'cnc-snowfall-changed';
+const KEYBOARD_METRICS_EVENT_NAME = 'cnc-keyboard-metrics';
+const MIN_MEASURED_KEYBOARD_DP = 120;
+const MAX_MEASURED_KEYBOARD_DP = 520;
+const VIEWPORT_WIDTH_RESET_THRESHOLD_PX = 40;
 const ALLOWED_STORAGE_KEYS = new Set([
   'token',
   'userId',
@@ -109,6 +119,7 @@ const ALLOWED_STORAGE_KEYS = new Set([
   'themePreset',
   'locale',
   'chatBubblePrefs',
+  'snowfallEnabled',
 ]);
 const DEFAULT_BUBBLE_STATUS: NativeChatBubbleStatus = {
   bubblesSupported: false,
@@ -159,6 +170,7 @@ declare global {
     __cncCallAction?: (payloadJson: string) => void;
     __cncAppResumed?: () => void;
     __cncAppForegroundChanged?: (isForeground: boolean) => void;
+    __CNC_KEYBOARD_HEIGHT_DP__?: number;
   }
 }
 
@@ -217,6 +229,138 @@ function safeRemoveStorage(key: string): void {
     window.localStorage.removeItem(`${STORAGE_PREFIX}${key}`);
   } catch {
     // Ignore storage errors.
+  }
+}
+
+function parseSnowfallEnabled(raw: unknown): boolean {
+  if (typeof raw === 'boolean') return raw;
+  if (typeof raw === 'string') {
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === 'false' || normalized === '0' || normalized === 'off') {
+      return false;
+    }
+    if (normalized === 'true' || normalized === '1' || normalized === 'on') {
+      return true;
+    }
+  }
+  return true;
+}
+
+function applySnowfallDomState(enabled: boolean): void {
+  try {
+    document.documentElement.dataset.snowfall = enabled ? 'on' : 'off';
+  } catch {
+    // Ignore DOM attribute errors.
+  }
+}
+
+function normalizeMeasuredKeyboardDp(raw: unknown): number {
+  let num = 0;
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    num = Math.round(raw);
+  } else if (typeof raw === 'string') {
+    const parsed = Number.parseFloat(raw.trim().replace(/px$/i, ''));
+    if (Number.isFinite(parsed)) {
+      num = Math.round(parsed);
+    }
+  }
+  if (num < MIN_MEASURED_KEYBOARD_DP) return 0;
+  return Math.min(MAX_MEASURED_KEYBOARD_DP, num);
+}
+
+function readStoredKeyboardHeightDp(): number {
+  try {
+    return normalizeMeasuredKeyboardDp(window.localStorage.getItem(KEYBOARD_HEIGHT_STORAGE_KEY));
+  } catch {
+    return 0;
+  }
+}
+
+function persistStoredKeyboardHeightDp(heightDp: number): number {
+  const normalized = normalizeMeasuredKeyboardDp(heightDp);
+  if (normalized > 0) {
+    try {
+      window.localStorage.setItem(KEYBOARD_HEIGHT_STORAGE_KEY, String(normalized));
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+  return normalized;
+}
+
+function syncKeyboardCssAndGlobal(heightDp: number): void {
+  const normalized = normalizeMeasuredKeyboardDp(heightDp);
+  try {
+    window.__CNC_KEYBOARD_HEIGHT_DP__ = normalized;
+    if (normalized > 0) {
+      document.documentElement.style.setProperty('--cnc-keyboard-height', `${normalized}px`);
+    } else {
+      document.documentElement.style.removeProperty('--cnc-keyboard-height');
+    }
+  } catch {
+    // Ignore DOM errors.
+  }
+}
+
+function isEditableDomNode(node: unknown): boolean {
+  if (!node || typeof node !== 'object') return false;
+  const el = node as {
+    tagName?: unknown;
+    isContentEditable?: unknown;
+    getAttribute?: (name: string) => string | null;
+    shadowRoot?: { activeElement?: unknown } | null;
+  };
+  if (el.shadowRoot?.activeElement && isEditableDomNode(el.shadowRoot.activeElement)) {
+    return true;
+  }
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'X-INPUT' || tag === 'X-TEXTAREA') {
+    return true;
+  }
+  if (el.isContentEditable === true) {
+    return true;
+  }
+  try {
+    const ce = el.getAttribute?.('contenteditable');
+    if (ce !== null && ce !== undefined && ce !== 'false') {
+      return true;
+    }
+  } catch {
+    // Ignore attribute errors.
+  }
+  return false;
+}
+
+function isEditableElementFocused(lynxView: LynxViewElement | null): boolean {
+  try {
+    if (isEditableDomNode(lynxView?.shadowRoot?.activeElement)) {
+      return true;
+    }
+    if (isEditableDomNode(document.activeElement)) {
+      return true;
+    }
+  } catch {
+    // Ignore focus lookup errors.
+  }
+  return false;
+}
+
+function blurFocusedElements(lynxView: LynxViewElement | null): void {
+  try {
+    const srActive = lynxView?.shadowRoot?.activeElement as { blur?: () => void } | null | undefined;
+    if (srActive && typeof srActive.blur === 'function') {
+      srActive.blur();
+    }
+  } catch {
+    // Ignore shadowRoot blur errors.
+  }
+  try {
+    const active = document.activeElement as { blur?: () => void } | null;
+    if (active && typeof active.blur === 'function') {
+      active.blur();
+    }
+  } catch {
+    // Ignore document blur errors.
   }
 }
 
@@ -405,6 +549,13 @@ function readInitialGlobalProps(): {
     initialBubbleStatus.bubblesAllowed &&
     initialBubbleStatus.permissionGranted;
 
+  const savedSnowfallRaw = safeGetStorage('snowfallEnabled');
+  const snowfallEnabled =
+    savedSnowfallRaw !== undefined ? parseSnowfallEnabled(savedSnowfallRaw) : true;
+  const keyboardHeightDp =
+    normalizeMeasuredKeyboardDp(window.__CNC_KEYBOARD_HEIGHT_DP__) ||
+    readStoredKeyboardHeightDp();
+
   return {
     props: {
       ...(isLocalDev ? {} : { apiBaseUrl: 'https://api.codeandcafe.com' }),
@@ -434,6 +585,9 @@ function readInitialGlobalProps(): {
       systemBubbleEnabled: true,
       serviceRunning: initialBubbleStatus.serviceRunning,
       ...detectA11yFlags(),
+      snowfallEnabled,
+      keyboardHeightDp,
+      keyboardVisible: false,
     },
     initialBubbleStatus,
     mockAndroidBubble: queryBubble.mockAndroidBubble,
@@ -467,6 +621,16 @@ export function App() {
   const initialPropsJson = useMemo(() => JSON.stringify(initialProps), [initialProps]);
   const [viewportTheme, setViewportTheme] = useState<ThemeMode>(initialProps.theme);
   const [viewportPreset, setViewportPreset] = useState<ThemePresetId>(initialProps.themePreset);
+  const [snowfallEnabled, setSnowfallEnabled] = useState<boolean>(initialProps.snowfallEnabled);
+  const snowfallEnabledRef = useRef<boolean>(snowfallEnabled);
+  snowfallEnabledRef.current = snowfallEnabled;
+  const keyboardMetricsRef = useRef<{ heightDp: number; visible: boolean; measured: boolean }>({
+    heightDp: initialProps.keyboardHeightDp,
+    visible: initialProps.keyboardVisible,
+    measured: initialProps.keyboardHeightDp > 0,
+  });
+  const maxViewportHeightRef = useRef<number>(0);
+  const lastViewportWidthRef = useRef<number>(0);
   const viewportThemeRef = useRef<ThemeMode>(viewportTheme);
   viewportThemeRef.current = viewportTheme;
   const viewportPresetRef = useRef<ThemePresetId>(viewportPreset);
@@ -526,6 +690,11 @@ export function App() {
     mockAndroidBubbleEnabledRef.current = bootConfig.mockAndroidBubble !== 'none';
     setViewportTheme(initialProps.theme);
     setViewportPreset(initialProps.themePreset);
+    setSnowfallEnabled(initialProps.snowfallEnabled);
+    applySnowfallDomState(initialProps.snowfallEnabled);
+    if (initialProps.keyboardHeightDp > 0) {
+      syncKeyboardCssAndGlobal(initialProps.keyboardHeightDp);
+    }
   }, [
     bootConfig.initialBubbleStatus,
     bootConfig.mockAndroidBubble,
@@ -535,6 +704,8 @@ export function App() {
     initialProps.themePreset,
     initialProps.systemTheme,
     initialProps.locale,
+    initialProps.snowfallEnabled,
+    initialProps.keyboardHeightDp,
   ]);
 
   const handleNativeModulesCall = useCallback(
@@ -555,9 +726,57 @@ export function App() {
               setViewportPreset(normalizeThemePreset(value));
             } else if (key === 'locale') {
               activeLocaleRef.current = normalizeLocale(value);
+            } else if (key === 'snowfallEnabled') {
+              const nextEnabled = parseSnowfallEnabled(value);
+              snowfallEnabledRef.current = nextEnabled;
+              setSnowfallEnabled(nextEnabled);
+              applySnowfallDomState(nextEnabled);
+              if (lynxViewRef.current) {
+                lynxViewRef.current.globalProps = {
+                  ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+                  snowfallEnabled: nextEnabled,
+                };
+              }
+              window.dispatchEvent(
+                new CustomEvent(SNOWFALL_EVENT_NAME, { detail: { enabled: nextEnabled } }),
+              );
             }
           }
           return { ok: true };
+        }
+        case 'snowfall.set': {
+          const nextEnabled = parseSnowfallEnabled(data?.enabled);
+          safeSetStorage('snowfallEnabled', nextEnabled ? 'true' : 'false');
+          snowfallEnabledRef.current = nextEnabled;
+          setSnowfallEnabled(nextEnabled);
+          applySnowfallDomState(nextEnabled);
+          if (lynxViewRef.current) {
+            lynxViewRef.current.globalProps = {
+              ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+              snowfallEnabled: nextEnabled,
+            };
+          }
+          window.dispatchEvent(
+            new CustomEvent(SNOWFALL_EVENT_NAME, { detail: { enabled: nextEnabled } }),
+          );
+          return { ok: true, enabled: nextEnabled };
+        }
+        case 'keyboard.hide': {
+          blurFocusedElements(lynxViewRef.current);
+          return { ok: true };
+        }
+        case 'keyboard.getMetrics': {
+          const effectiveHeight =
+            normalizeMeasuredKeyboardDp(window.__CNC_KEYBOARD_HEIGHT_DP__) ||
+            keyboardMetricsRef.current.heightDp ||
+            readStoredKeyboardHeightDp();
+          return {
+            heightDp: effectiveHeight,
+            visible: keyboardMetricsRef.current.visible || imeInsetsRef.current.imeVisible,
+            measured: effectiveHeight > 0,
+            viewportHeight: maxViewportHeightRef.current || lastViewportHeightRef.current,
+            viewportWidth: lastViewportWidthRef.current,
+          };
         }
         case 'storage.remove': {
           const key = typeof data?.key === 'string' ? data.key : '';
@@ -1087,7 +1306,107 @@ export function App() {
       return Math.round(elHeight || vvHeight || winHeight);
     };
 
+    const measureHostViewportWidth = (): number => {
+      const elWidth = el.clientWidth > 0 ? el.clientWidth : 0;
+      const vvWidth =
+        typeof window.visualViewport?.width === 'number' &&
+        Number.isFinite(window.visualViewport.width) &&
+        window.visualViewport.width > 0
+          ? window.visualViewport.width
+          : 0;
+      const winWidth =
+        typeof window.innerWidth === 'number' &&
+        Number.isFinite(window.innerWidth) &&
+        window.innerWidth > 0
+          ? window.innerWidth
+          : 0;
+      return Math.round(elWidth || vvWidth || winWidth);
+    };
+
     lastViewportHeightRef.current = measureHostViewportHeight();
+    lastViewportWidthRef.current = measureHostViewportWidth();
+    maxViewportHeightRef.current = Math.max(
+      maxViewportHeightRef.current,
+      lastViewportHeightRef.current,
+    );
+
+    const publishKeyboardMetrics = (
+      heightDpRaw: number,
+      visible: boolean,
+      measured: boolean,
+      persist: boolean,
+    ) => {
+      const normalized = normalizeMeasuredKeyboardDp(heightDpRaw);
+      const nextHeight = normalized > 0 ? normalized : keyboardMetricsRef.current.heightDp;
+      if (persist && normalized > 0) {
+        persistStoredKeyboardHeightDp(normalized);
+        syncKeyboardCssAndGlobal(normalized);
+      }
+      const nextMeasured = measured || nextHeight > 0;
+      keyboardMetricsRef.current = {
+        heightDp: nextHeight,
+        visible,
+        measured: nextMeasured,
+      };
+      const viewportHeight = measureHostViewportHeight();
+      const viewportWidth = measureHostViewportWidth();
+      if (lynxViewRef.current) {
+        lynxViewRef.current.globalProps = {
+          ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+          keyboardHeightDp: nextHeight,
+          keyboardVisible: visible,
+        };
+        lynxViewRef.current.sendGlobalEvent('keyboardMetricsChanged', [
+          {
+            heightDp: nextHeight,
+            visible,
+            measured: nextMeasured,
+            viewportHeight,
+            viewportWidth,
+          },
+        ]);
+      }
+    };
+
+    const handleNativeKeyboardMetrics = (evt: Event) => {
+      const detail = (
+        evt as CustomEvent<{ heightDp?: unknown; visible?: unknown; measured?: unknown }>
+      ).detail;
+      if (!detail || typeof detail !== 'object') {
+        return;
+      }
+      const nextHeight = normalizeMeasuredKeyboardDp(detail.heightDp);
+      const nextVisible = Boolean(detail.visible);
+      const nextMeasured =
+        typeof detail.measured === 'boolean' ? detail.measured : nextHeight > 0;
+      publishKeyboardMetrics(nextHeight, nextVisible, nextMeasured, nextHeight > 0);
+    };
+
+    const handleSnowfallStorageEvent = (evt: StorageEvent) => {
+      if (evt.key !== `${STORAGE_PREFIX}snowfallEnabled`) {
+        return;
+      }
+      const nextEnabled = parseSnowfallEnabled(evt.newValue);
+      snowfallEnabledRef.current = nextEnabled;
+      setSnowfallEnabled(nextEnabled);
+      applySnowfallDomState(nextEnabled);
+    };
+
+    const handleSnowfallWindowEvent = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ enabled?: unknown }>).detail;
+      if (!detail || typeof detail.enabled !== 'boolean') {
+        return;
+      }
+      if (snowfallEnabledRef.current !== detail.enabled) {
+        snowfallEnabledRef.current = detail.enabled;
+        setSnowfallEnabled(detail.enabled);
+        applySnowfallDomState(detail.enabled);
+      }
+    };
+
+    window.addEventListener(KEYBOARD_METRICS_EVENT_NAME, handleNativeKeyboardMetrics);
+    window.addEventListener('storage', handleSnowfallStorageEvent);
+    window.addEventListener(SNOWFALL_EVENT_NAME, handleSnowfallWindowEvent);
 
     const emitImeInsets = (
       imeBottomRaw: number,
@@ -1139,7 +1458,65 @@ export function App() {
 
     const handleHostViewportResize = () => {
       const nextHeight = measureHostViewportHeight();
-      if (nextHeight <= 0 || nextHeight === lastViewportHeightRef.current) {
+      if (nextHeight <= 0) {
+        return;
+      }
+      const nextWidth = measureHostViewportWidth();
+      const vvHeight =
+        typeof window.visualViewport?.height === 'number' &&
+        Number.isFinite(window.visualViewport.height) &&
+        window.visualViewport.height > 0
+          ? Math.round(window.visualViewport.height)
+          : nextHeight;
+
+      if (
+        nextWidth > 0 &&
+        lastViewportWidthRef.current > 0 &&
+        Math.abs(nextWidth - lastViewportWidthRef.current) > VIEWPORT_WIDTH_RESET_THRESHOLD_PX
+      ) {
+        lastViewportWidthRef.current = nextWidth;
+        maxViewportHeightRef.current = nextHeight;
+        publishKeyboardMetrics(
+          keyboardMetricsRef.current.heightDp,
+          false,
+          keyboardMetricsRef.current.measured,
+          false,
+        );
+        if (nextHeight !== lastViewportHeightRef.current) {
+          emitImeInsets(imeInsetsRef.current.imeBottom, imeInsetsRef.current.imeVisible, false);
+        }
+        return;
+      }
+      if (nextWidth > 0 && lastViewportWidthRef.current <= 0) {
+        lastViewportWidthRef.current = nextWidth;
+      }
+
+      if (nextHeight > maxViewportHeightRef.current) {
+        maxViewportHeightRef.current = nextHeight;
+      }
+      const winHeight =
+        typeof window.innerHeight === 'number' &&
+        Number.isFinite(window.innerHeight) &&
+        window.innerHeight > 0
+          ? Math.round(window.innerHeight)
+          : 0;
+      const innerVvDelta = winHeight > 0 ? winHeight - vvHeight : 0;
+      const canMeasureFallback =
+        innerVvDelta >= MIN_MEASURED_KEYBOARD_DP ||
+        isEditableElementFocused(lynxViewRef.current);
+      const delta = maxViewportHeightRef.current - nextHeight;
+
+      if (delta >= MIN_MEASURED_KEYBOARD_DP && canMeasureFallback) {
+        publishKeyboardMetrics(delta, true, true, true);
+      } else if (keyboardMetricsRef.current.visible && delta < 80) {
+        publishKeyboardMetrics(
+          keyboardMetricsRef.current.heightDp,
+          false,
+          keyboardMetricsRef.current.measured,
+          false,
+        );
+      }
+      if (nextHeight === lastViewportHeightRef.current) {
         return;
       }
       emitImeInsets(imeInsetsRef.current.imeBottom, imeInsetsRef.current.imeVisible, false);
@@ -1253,6 +1630,9 @@ export function App() {
       window.removeEventListener('focus', emitAppResumed);
       window.removeEventListener('online', emitAppResumed);
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener(KEYBOARD_METRICS_EVENT_NAME, handleNativeKeyboardMetrics);
+      window.removeEventListener('storage', handleSnowfallStorageEvent);
+      window.removeEventListener(SNOWFALL_EVENT_NAME, handleSnowfallWindowEvent);
       visualViewport?.removeEventListener?.('resize', handleHostViewportResize);
       window.removeEventListener('resize', handleHostViewportResize);
       hostResizeObserver?.disconnect();
@@ -1319,6 +1699,15 @@ export function App() {
         pendingForegroundStateRef.current = null;
         lynxViewRef.current?.sendGlobalEvent('appForegroundChanged', [
           { isForeground: queuedForeground },
+        ]);
+      }
+      if (keyboardMetricsRef.current.heightDp > 0 || keyboardMetricsRef.current.visible) {
+        lynxViewRef.current?.sendGlobalEvent('keyboardMetricsChanged', [
+          {
+            ...keyboardMetricsRef.current,
+            viewportHeight: maxViewportHeightRef.current || lastViewportHeightRef.current,
+            viewportWidth: lastViewportWidthRef.current,
+          },
         ]);
       }
       observer?.disconnect();
@@ -1508,6 +1897,12 @@ export function App() {
                 height: '100%',
                 display: 'flex',
               }}
+            />
+
+            <WinterSnowfallOverlay
+              enabled={snowfallEnabled}
+              theme={viewportTheme}
+              containerMode="contained"
             />
 
             <MediaViewerOverlay

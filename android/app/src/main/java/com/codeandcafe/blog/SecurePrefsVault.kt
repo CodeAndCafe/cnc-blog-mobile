@@ -118,6 +118,23 @@ class SecurePrefsVault(context: Context) {
         extractSelectedBubbleConversationIds(uiPrefs.getString(KEY_CHAT_BUBBLE_PREFS, null))
     }
 
+    fun getLastKeyboardHeightDp(): Int = synchronized(vaultLock) {
+        val stored = uiPrefs.getInt(KEY_LAST_KEYBOARD_HEIGHT_DP, 0)
+        if (stored in MIN_PERSISTED_KEYBOARD_HEIGHT_DP..MAX_PERSISTED_KEYBOARD_HEIGHT_DP) {
+            stored
+        } else {
+            0
+        }
+    }
+
+    fun setLastKeyboardHeightDp(heightDp: Int) = synchronized(vaultLock) {
+        val clamped = heightDp.coerceIn(
+            MIN_PERSISTED_KEYBOARD_HEIGHT_DP,
+            MAX_PERSISTED_KEYBOARD_HEIGHT_DP,
+        )
+        uiPrefs.edit().putInt(KEY_LAST_KEYBOARD_HEIGHT_DP, clamped).apply()
+    }
+
     fun setSystemBubbleEnabled(enabled: Boolean) = synchronized(vaultLock) {
         val updatedPrefsJson = mergeSystemBubbleEnabledIntoPrefsJson(
             uiPrefs.getString(KEY_CHAT_BUBBLE_PREFS, null),
@@ -314,6 +331,10 @@ class SecurePrefsVault(context: Context) {
         const val KEY_LOCALE = "locale"
         const val KEY_CHAT_BUBBLE_PREFS = "chatBubblePrefs"
         const val KEY_SYSTEM_BUBBLE_ENABLED = "systemBubbleEnabled"
+        const val KEY_LAST_KEYBOARD_HEIGHT_DP = "last_keyboard_height_dp"
+
+        const val MIN_PERSISTED_KEYBOARD_HEIGHT_DP = 180
+        const val MAX_PERSISTED_KEYBOARD_HEIGHT_DP = 520
 
         const val DEFAULT_THEME = "system"
         const val DEFAULT_THEME_PRESET = "apple-glass"

@@ -282,6 +282,7 @@ class MainActivity : AppCompatActivity() {
                         dispatchImeInsetsToWebView(currentImeBottomDp, currentImeVisible)
                     }
                 }
+                webViewHost.onWindowInsetsUpdated(windowInsets)
             } else {
                 val insets = windowInsets.getInsets(
                     WindowInsetsCompat.Type.systemBars() or
@@ -305,6 +306,7 @@ class MainActivity : AppCompatActivity() {
                         dispatchImeInsetsToWebView(currentImeBottomDp, currentImeVisible)
                     }
                 }
+                webViewHost.onWindowInsetsUpdated(windowInsets)
             }
             WindowInsetsCompat.CONSUMED
         }
@@ -330,6 +332,7 @@ class MainActivity : AppCompatActivity() {
                         currentImeBottomDp = imeBottomDp
                         currentImeVisible = imeVisible
                         dispatchImeInsetsToWebView(imeBottomDp, imeVisible)
+                        webViewHost.onWindowInsetsUpdated(rootInsets)
                     }
                 }
             },

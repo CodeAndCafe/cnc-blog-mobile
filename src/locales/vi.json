@@ -460,7 +460,9 @@
       "showAllPosts": "Xem tất cả ({{count}})",
       "showLessPosts": "Thu gọn",
       "bubbleSystemSetup": "Quyền & Cài đặt Android",
-      "userIdCopied": "Đã sao chép"
+      "userIdCopied": "Đã sao chép",
+      "winterSnowfallTitle": "Tuyết rơi mùa đông",
+      "winterSnowfallSubtitle": "Hiệu ứng tuyết rơi nhẹ trên giao diện"
     },
     "newPost": {
       "title": "Viết bài mới",

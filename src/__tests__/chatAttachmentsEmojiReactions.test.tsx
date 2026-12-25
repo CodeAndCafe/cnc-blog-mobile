@@ -752,11 +752,12 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       expect(getByText('React to me!')).toBeTruthy();
     });
 
-    // 1. Open Emoji Picker sheet via composer button, switch to Food category, pick ☕ -> appends to draft
+    // 1. Open Inline Emoji Tray via composer button, switch to Food category, pick ☕ -> appends to draft & stays open
     fireEvent.tap(container.querySelector('.chat-composer-emoji-btn')!);
     await waitFor(() => {
-      expect(container.querySelector('.chat-emoji-sheet-overlay')).not.toBeNull();
-      expect(container.querySelector('.chat-emoji-sheet-card')).not.toBeNull();
+      expect(container.querySelector('.chat-inline-tray--open')).not.toBeNull();
+      expect(container.querySelector('.chat-emoji-sheet-overlay')).toBeNull();
+      expect(container.querySelector('.chat-sheet-backdrop')).toBeNull();
     });
 
     fireEvent.tap(getByText('☕ Food'));
@@ -764,8 +765,9 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
 
     const inputEl = container.querySelector('#chat-message-input')!;
     expect(inputEl.getAttribute('value')).toBe('☕');
+    expect(container.querySelector('.chat-inline-tray--open')).not.toBeNull();
 
-    // Close Emoji Picker via Android Back global event
+    // Close Inline Emoji Tray via Android Back global event
     const emitter = (
       getLynxObj().getJSModule as (name: string) => {
         emit?: (evt: string, args?: unknown[]) => void;
@@ -775,7 +777,7 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       emitter.emit?.('androidBack', []);
     });
     await waitFor(() => {
-      expect(container.querySelector('.chat-emoji-sheet-overlay')).toBeNull();
+      expect(container.querySelector('.chat-inline-tray--open')).toBeNull();
     });
 
     // 2. Permanent inline trigger buttons are hidden; open quick-react bar via bindlongpress -> bar renders OUTSIDE .chat-bubble
@@ -1039,23 +1041,23 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       expect(getByText('Hi!')).toBeTruthy();
     });
 
-    // Tap first sticker -> sheet closes IMMEDIATELY and optimistic sticker appears BEFORE HTTP resolves
+    // Tap first sticker -> inline tray closes IMMEDIATELY and optimistic sticker appears BEFORE HTTP resolves
     fireEvent.tap(getByText('Hi!'));
     await waitFor(() => {
-      expect(container.querySelector('.chat-emoji-sheet-overlay')).toBeNull();
+      expect(container.querySelector('.chat-inline-tray--open')).toBeNull();
       expect(sentStickers).toEqual([{ stickerPackId: 'capybara', stickerId: 'hi' }]);
       expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(2);
       expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(1);
     });
 
-    // Re-opening sheet immediately during 400ms cooldown blocks double-tap client-side (zero duplicate POST)
+    // Re-opening inline tray immediately during 400ms cooldown blocks double-tap client-side (zero duplicate POST)
     fireEvent.tap(container.querySelector('.chat-composer-emoji-btn')!);
     await waitFor(() => {
       expect(container.querySelector('.chat-sticker-grid--cooldown')).not.toBeNull();
     });
     fireEvent.tap(getByText('Coffee & Code'));
     expect(sentStickers).toHaveLength(1);
-    expect(container.querySelector('.chat-emoji-sheet-overlay')).not.toBeNull();
+    expect(container.querySelector('.chat-inline-tray--open')).not.toBeNull();
 
     // Resolve first HTTP POST -> optimistic sticker reconciles cleanly in-place (0 sending, 2 total)
     act(() => {
@@ -1071,7 +1073,7 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     await new Promise((resolve) => setTimeout(resolve, 460));
     fireEvent.tap(getByText('Coffee & Code'));
     await waitFor(() => {
-      expect(container.querySelector('.chat-emoji-sheet-overlay')).toBeNull();
+      expect(container.querySelector('.chat-inline-tray--open')).toBeNull();
       expect(sentStickers).toHaveLength(2);
       expect(getByText('You are sending stickers too fast. Please wait a moment.')).toBeTruthy();
       expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(2);
@@ -1222,7 +1224,7 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
 
     fireEvent.tap(getByText('Hi!'));
     await waitFor(() => {
-      expect(container.querySelector('.chat-emoji-sheet-overlay')).toBeNull();
+      expect(container.querySelector('.chat-inline-tray--open')).toBeNull();
       expect(pendingPosts).toHaveLength(1);
       expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(1);
       expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(1);
@@ -1236,7 +1238,7 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     });
     fireEvent.tap(getByText('Coffee & Code'));
     await waitFor(() => {
-      expect(container.querySelector('.chat-emoji-sheet-overlay')).toBeNull();
+      expect(container.querySelector('.chat-inline-tray--open')).toBeNull();
       expect(pendingPosts).toHaveLength(2);
       expect(container.querySelectorAll('.chat-sticker-wrap')).toHaveLength(2);
       expect(container.querySelectorAll('.chat-sticker-wrap--sending')).toHaveLength(2);

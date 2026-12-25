@@ -460,7 +460,9 @@
       "showAllPosts": "Show all ({{count}})",
       "showLessPosts": "Show less",
       "bubbleSystemSetup": "Android Permissions & Setup",
-      "userIdCopied": "Copied"
+      "userIdCopied": "Copied",
+      "winterSnowfallTitle": "Winter Snowfall",
+      "winterSnowfallSubtitle": "Gentle falling snow across the app"
     },
     "newPost": {
       "title": "Write New Post",

@@ -5,6 +5,7 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  height: 100%;
   width: 100%;
   background-color: transparent;
   overflow: hidden;
@@ -538,10 +539,7 @@
    Active Thread Header (Floating Detached Crystal Liquid Glass)
    ============================================================ */
 .chat-thread-header {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  position: relative;
   z-index: var(--z-chrome, 20);
   display: flex;
   flex-direction: column;
@@ -554,7 +552,7 @@
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  pointer-events: none;
+  pointer-events: auto;
   flex-shrink: 0;
   width: 100%;
   box-sizing: border-box;
@@ -566,8 +564,8 @@
   top: 0;
   left: 0;
   right: 0;
+  bottom: 0;
   z-index: 0;
-  height: calc(68px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));
   background-color: transparent;
   background-image: var(--scroll-edge-top);
   pointer-events: none;
@@ -1039,7 +1037,6 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  height: 100%;
   width: 100%;
 }
 
@@ -1066,34 +1063,22 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  padding: calc(70px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px))) 14px calc(78px + max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px))) 14px;
+  padding: 10px 14px 12px 14px;
   gap: 0;
   box-sizing: border-box;
 }
 
-.chat-messages-list--offline {
-  padding-top: calc(98px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));
-}
-
-.chat-messages-list--has-call-banner {
-  padding-top: calc(122px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));
-}
-
-.chat-messages-list--offline.chat-messages-list--has-call-banner {
-  padding-top: calc(150px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));
-}
-
-.chat-messages-list--has-error {
-  padding-top: calc(74px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));
-}
-
+.chat-messages-list--offline,
+.chat-messages-list--has-call-banner,
+.chat-messages-list--offline.chat-messages-list--has-call-banner,
+.chat-messages-list--has-error,
 .chat-messages-list--offline.chat-messages-list--has-error {
-  padding-top: calc(102px + max(var(--safe-top, 0px), env(safe-area-inset-top, 0px)));
+  padding-top: 10px;
 }
 
 .chat-messages-list--has-send-error,
 .chat-messages-list--has-attachment {
-  padding-bottom: calc(134px + max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  padding-bottom: 14px;
 }
 
 .chat-msg-row {
@@ -1420,10 +1405,7 @@
    Floating Symmetrical iMessage Capsule Composer
    ============================================================ */
 .chat-composer {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
+  position: relative;
   z-index: var(--z-chrome, 20);
   display: flex;
   flex-direction: column;
@@ -1435,23 +1417,86 @@
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  pointer-events: none;
+  pointer-events: auto;
   flex-shrink: 0;
   width: 100%;
   box-sizing: border-box;
   overflow: visible;
 }
 
+.chat-composer--tray-open {
+  padding-bottom: 8px;
+}
+
 .chat-scroll-fade-bottom {
   position: absolute;
+  top: 0;
   bottom: 0;
   left: 0;
   right: 0;
   z-index: 0;
-  height: calc(80px + max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
   background-color: transparent;
   background-image: var(--scroll-edge-bottom);
   pointer-events: none;
+}
+
+/* ============================================================
+   Inline Docked Emoji & Sticker Tray (Keyboard-Height Matched)
+   ============================================================ */
+.chat-inline-tray {
+  position: relative;
+  z-index: var(--z-chrome, 20);
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: none;
+  background-color: var(--surface-card);
+  box-sizing: border-box;
+  transition: height 0.18s ease-out;
+}
+
+.chat-inline-tray--closed {
+  height: 0;
+  box-shadow: none;
+}
+
+.chat-inline-tray--open {
+  height: calc(var(--cnc-keyboard-height, 300px) + max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));
+  box-shadow:
+    inset 0 1px 0 var(--border-subtle),
+    0 -4px 18px rgba(0, 0, 0, 0.08);
+}
+
+.theme-dark .chat-inline-tray--open {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 -6px 24px rgba(0, 0, 0, 0.34);
+}
+
+.chat-inline-tray-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 8px 14px;
+  gap: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+
+.chat-inline-tray-close-btn {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  min-height: 38px;
+}
+
+.chat-inline-tray-scroll {
+  flex: 1;
+  min-height: 0;
 }
 
 .chat-composer-error {
@@ -3274,7 +3319,8 @@
 .app-shell.a11y-reduce-motion .chat-reaction-pill,
 .app-shell.a11y-reduce-motion .chat-emoji-cell,
 .app-shell.a11y-reduce-motion .chat-picker-tab,
-.app-shell.a11y-reduce-motion .chat-sticker-cell {
+.app-shell.a11y-reduce-motion .chat-sticker-cell,
+.app-shell.a11y-reduce-motion .chat-inline-tray {
   transition: none;
 }
 
@@ -3331,4 +3377,9 @@
 .app-shell.a11y-more-contrast .chat-quick-react-bar,
 .app-shell.a11y-more-contrast .chat-reaction-pill {
   border: 1px solid var(--border-strong);
+}
+
+.app-shell.a11y-reduce-transparency .chat-inline-tray--open,
+.app-shell.a11y-more-contrast .chat-inline-tray--open {
+  border-top: 1px solid var(--border-strong);
 }

@@ -460,7 +460,9 @@
       "showAllPosts": "すべて表示 ({{count}})",
       "showLessPosts": "折りたたむ",
       "bubbleSystemSetup": "Android の権限と設定",
-      "userIdCopied": "コピー済み"
+      "userIdCopied": "コピー済み",
+      "winterSnowfallTitle": "冬の降雪エフェクト",
+      "winterSnowfallSubtitle": "画面にやさしい雪を降らせます"
     },
     "newPost": {
       "title": "新規記事作成",

@@ -34,7 +34,8 @@ export type PersistedStorageKey =
   | 'theme'
   | 'themePreset'
   | 'locale'
-  | 'chatBubblePrefs';
+  | 'chatBubblePrefs'
+  | 'snowfallEnabled';
 
 export interface LynxGlobalProps {
   apiBaseUrl?: string;
@@ -51,6 +52,9 @@ export interface LynxGlobalProps {
   safeAreaBottom?: number;
   imeBottom?: number;
   imeVisible?: boolean;
+  keyboardHeightDp?: number;
+  keyboardVisible?: boolean;
+  snowfallEnabled?: boolean;
   isBubble?: boolean;
   initialConversationId?: string | null;
   bubblesSupported?: boolean;

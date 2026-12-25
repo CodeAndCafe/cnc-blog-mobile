@@ -58,6 +58,9 @@ class AndroidBridge(
     private val onOpenCallInMainApp: (String) -> Boolean = { false },
     private val onPickAndUploadFile: (String) -> Boolean = { false },
     private val onDownloadFile: (String) -> Boolean = { false },
+    private val readKeyboardHeightDp: () -> Int = { 0 },
+    private val readKeyboardVisible: () -> Boolean = { false },
+    private val onHideKeyboard: () -> Boolean = { false },
 ) {
 
     @JavascriptInterface
@@ -87,6 +90,8 @@ class AndroidBridge(
         json.put("ssoSupported", true)
         json.put("safeAreaTop", getSafeAreaTop().coerceAtLeast(0))
         json.put("safeAreaBottom", getSafeAreaBottom().coerceAtLeast(0))
+        json.put("keyboardHeightDp", readKeyboardHeightDp().coerceAtLeast(0))
+        json.put("keyboardVisible", readKeyboardVisible())
         json.put("isBubble", isBubble)
         getInitialConversationId()?.trim()?.takeIf { it.isNotEmpty() }?.let {
             json.put("initialConversationId", it)
@@ -340,6 +345,21 @@ class AndroidBridge(
             return false
         }
         return onDownloadFile(trimmed)
+    }
+
+    @JavascriptInterface
+    fun getKeyboardHeightDp(): Int {
+        return readKeyboardHeightDp().coerceAtLeast(0)
+    }
+
+    @JavascriptInterface
+    fun hideKeyboard(): Boolean {
+        return onHideKeyboard()
+    }
+
+    @JavascriptInterface
+    fun isKeyboardVisible(): Boolean {
+        return readKeyboardVisible()
     }
 
     companion object {

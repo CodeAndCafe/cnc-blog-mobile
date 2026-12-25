@@ -35,6 +35,19 @@ import {
   type EmojiCategoryId,
 } from '../lib/emojiCatalog';
 import {
+  KEYBOARD_METRICS_EVENT,
+  VIEWPORT_WIDTH_RESET_THRESHOLD_PX,
+  clampKeyboardTrayHeight,
+  dismissSoftKeyboard,
+  isEditableElementFocused,
+  normalizeMeasuredKeyboardHeight,
+  parseKeyboardMetricsPayload,
+  persistKeyboardHeight,
+  readInitialKeyboardMetrics,
+  requestHostKeyboardMetrics,
+  type KeyboardMetricsDetail,
+} from '../lib/keyboardMetrics';
+import {
   OPTIMISTIC_STICKER_ID_PREFIX,
   STICKER_COOLDOWN_MS,
   getCachedStickerPacks,
@@ -664,7 +677,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   );
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
-  // Emoji & Capybara Sticker picker sheet + message reactions state
+  // Inline Emoji & Capybara Sticker tray + message reactions state
   const [emojiPickerOpen, setEmojiPickerOpen] = useState<boolean>(false);
   const [pickerTab, setPickerTab] = useState<'emoji' | 'sticker'>('emoji');
   const [emojiCategory, setEmojiCategory] = useState<EmojiCategoryId>('smileys');
@@ -682,6 +695,48 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const [quickReactPlacement, setQuickReactPlacement] = useState<'top' | 'bottom'>('top');
   const [reactionPickerMessageId, setReactionPickerMessageId] = useState<string | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
+
+  const initialKeyboardMetricsRef = useRef<KeyboardMetricsDetail | null>(null);
+  if (initialKeyboardMetricsRef.current === null) {
+    initialKeyboardMetricsRef.current = readInitialKeyboardMetrics();
+  }
+  const [measuredKeyboardHeightDp, setMeasuredKeyboardHeightDp] = useState<number>(
+    () => initialKeyboardMetricsRef.current?.heightDp ?? 0,
+  );
+  const [threadViewportHeightPx, setThreadViewportHeightPx] = useState<number>(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const candidate = window.innerHeight || window.visualViewport?.height || 0;
+        if (Number.isFinite(candidate) && candidate > 0) {
+          return Math.round(candidate);
+        }
+      }
+    } catch {
+      // Ignore in worker-only runtimes
+    }
+    return 0;
+  });
+  const maxThreadViewportHeightRef = useRef<number>(threadViewportHeightPx);
+  const lastThreadWidthRef = useRef<number>(
+    (() => {
+      try {
+        if (typeof window !== 'undefined') {
+          const w = window.visualViewport?.width || window.innerWidth || 0;
+          if (Number.isFinite(w) && w > 0) {
+            return Math.round(w);
+          }
+        }
+      } catch {
+        // Ignore in worker-only runtimes
+      }
+      return 0;
+    })(),
+  );
+  const imeVisibleRef = useRef<boolean>(Boolean(initialKeyboardMetricsRef.current?.visible));
+  const emojiPickerOpenRef = useRef<boolean>(emojiPickerOpen);
+  emojiPickerOpenRef.current = emojiPickerOpen;
+  const reactionPickerMessageIdRef = useRef<string | null>(reactionPickerMessageId);
+  reactionPickerMessageIdRef.current = reactionPickerMessageId;
 
   const sendingRef = useRef<Set<string>>(new Set());
   const uploadingRef = useRef<Set<string>>(new Set());
@@ -933,9 +988,35 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   );
 
   const handleThreadLayoutChange = useCallback(
-    (event: { detail?: { height?: number } }) => {
+    (event: { detail?: { height?: number; width?: number } }) => {
       const nextHeight = event?.detail?.height;
+      const nextWidth = event?.detail?.width;
       if (typeof nextHeight === 'number' && Number.isFinite(nextHeight) && nextHeight > 0) {
+        const roundedHeight = Math.round(nextHeight);
+        const hasWidth =
+          typeof nextWidth === 'number' && Number.isFinite(nextWidth) && nextWidth > 0;
+        const roundedWidth = hasWidth ? Math.round(nextWidth) : 0;
+        const widthChanged =
+          roundedWidth > 0 &&
+          lastThreadWidthRef.current > 0 &&
+          Math.abs(roundedWidth - lastThreadWidthRef.current) > VIEWPORT_WIDTH_RESET_THRESHOLD_PX;
+
+        if (widthChanged) {
+          // Orientation, bubble-window, or split-screen resize: reset resting viewport baseline.
+          lastThreadWidthRef.current = roundedWidth;
+          maxThreadViewportHeightRef.current = roundedHeight;
+          setThreadViewportHeightPx(roundedHeight);
+        } else {
+          if (roundedWidth > 0 && lastThreadWidthRef.current <= 0) {
+            lastThreadWidthRef.current = roundedWidth;
+          }
+          // Same-width vertical change: only grow baseline height so an IME shrink racing ahead
+          // of keyboardMetricsChanged never clobbers the full viewport height.
+          if (roundedHeight > maxThreadViewportHeightRef.current) {
+            maxThreadViewportHeightRef.current = roundedHeight;
+            setThreadViewportHeightPx(roundedHeight);
+          }
+        }
         handleViewportHeightChange(nextHeight);
       }
     },
@@ -1228,6 +1309,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   );
 
   const handleComposerFocus = useCallback(() => {
+    if (emojiPickerOpenRef.current) {
+      setEmojiPickerOpen(false);
+      setReactionPickerMessageId(null);
+    }
     if (isAtBottomRef.current) {
       scheduleKeyboardPinToBottom();
     }
@@ -1364,7 +1449,6 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
   const newGroupSwipe = useSheetSwipeDismiss(closeNewGroupSheet);
   const chatInfoSwipe = useSheetSwipeDismiss(closeChatInfoSheet);
-  const emojiSwipe = useSheetSwipeDismiss(closeEmojiPicker);
 
   const lastInitialConvIdRef = useRef<string | undefined>(initialConversationId);
   const lastChatNavNonceRef = useRef<number>(chatNavigationNonce);
@@ -1585,6 +1669,221 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     };
   }, [emojiPickerOpen, pickerTab]);
 
+  // Sync real device keyboard height from AndroidBridge, CSS var, CustomEvent, GlobalEventEmitter,
+  // and visualViewport delta fallback so the inline Emoji/Sticker tray matches system keyboard height.
+  useEffect(() => {
+    if (!isThreadOpen || !selectedConversationId) {
+      return;
+    }
+
+    const applyKeyboardMetrics = (metrics: KeyboardMetricsDetail | null) => {
+      if (!metrics) {
+        return;
+      }
+      imeVisibleRef.current = metrics.visible;
+      if (metrics.heightDp > 0) {
+        persistKeyboardHeight(metrics.heightDp);
+        setMeasuredKeyboardHeightDp((prev) =>
+          prev === metrics.heightDp ? prev : metrics.heightDp,
+        );
+      }
+      const nextWidth =
+        metrics.viewportWidth && metrics.viewportWidth > 0
+          ? Math.round(metrics.viewportWidth)
+          : 0;
+      const widthChanged =
+        nextWidth > 0 &&
+        lastThreadWidthRef.current > 0 &&
+        Math.abs(nextWidth - lastThreadWidthRef.current) > VIEWPORT_WIDTH_RESET_THRESHOLD_PX;
+
+      if (metrics.viewportHeight && metrics.viewportHeight > 0) {
+        const rounded = Math.round(metrics.viewportHeight);
+        if (widthChanged) {
+          lastThreadWidthRef.current = nextWidth;
+          maxThreadViewportHeightRef.current = rounded;
+          setThreadViewportHeightPx(rounded);
+        } else {
+          if (nextWidth > 0 && lastThreadWidthRef.current <= 0) {
+            lastThreadWidthRef.current = nextWidth;
+          }
+          if (rounded > maxThreadViewportHeightRef.current) {
+            maxThreadViewportHeightRef.current = rounded;
+            setThreadViewportHeightPx(rounded);
+          }
+        }
+      } else if (widthChanged) {
+        lastThreadWidthRef.current = nextWidth;
+      }
+    };
+
+    const initial = readInitialKeyboardMetrics();
+    applyKeyboardMetrics(initial);
+    requestHostKeyboardMetrics(applyKeyboardMetrics);
+
+    const cleanups: Array<() => void> = [];
+
+    const emitter = getChatGlobalEventEmitter();
+    if (emitter && typeof emitter.addListener === 'function') {
+      const onKeyboardMetricsChanged = (...args: unknown[]) => {
+        applyKeyboardMetrics(parseKeyboardMetricsPayload(args[0]));
+      };
+      emitter.addListener('keyboardMetricsChanged', onKeyboardMetricsChanged);
+      cleanups.push(() => {
+        try {
+          emitter.removeListener?.('keyboardMetricsChanged', onKeyboardMetricsChanged);
+        } catch {
+          // Ignore emitter cleanup failures
+        }
+      });
+    }
+
+    try {
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        const onWindowKeyboardMetrics = (evt: Event) => {
+          const detail = (evt as CustomEvent<unknown>).detail;
+          applyKeyboardMetrics(parseKeyboardMetricsPayload(detail));
+        };
+        window.addEventListener(KEYBOARD_METRICS_EVENT, onWindowKeyboardMetrics);
+        cleanups.push(() => {
+          window.removeEventListener(KEYBOARD_METRICS_EVENT, onWindowKeyboardMetrics);
+        });
+
+        let baselineHeight = Math.max(
+          maxThreadViewportHeightRef.current,
+          typeof window.innerHeight === 'number' && window.innerHeight > 0
+            ? Math.round(window.innerHeight)
+            : 0,
+          typeof window.visualViewport?.height === 'number' && window.visualViewport.height > 0
+            ? Math.round(window.visualViewport.height)
+            : 0,
+        );
+        let baselineWidth =
+          (typeof window.visualViewport?.width === 'number' &&
+          Number.isFinite(window.visualViewport.width) &&
+          window.visualViewport.width > 0
+            ? Math.round(window.visualViewport.width)
+            : 0) ||
+          (typeof window.innerWidth === 'number' &&
+          Number.isFinite(window.innerWidth) &&
+          window.innerWidth > 0
+            ? Math.round(window.innerWidth)
+            : 0) ||
+          lastThreadWidthRef.current;
+
+        if (baselineHeight > 0) {
+          maxThreadViewportHeightRef.current = baselineHeight;
+          setThreadViewportHeightPx(baselineHeight);
+        }
+        if (baselineWidth > 0) {
+          lastThreadWidthRef.current = baselineWidth;
+        }
+
+        const handleViewportMetricsFallback = () => {
+          const vvHeight =
+            typeof window.visualViewport?.height === 'number' &&
+            Number.isFinite(window.visualViewport.height) &&
+            window.visualViewport.height > 0
+              ? Math.round(window.visualViewport.height)
+              : 0;
+          const winHeight =
+            typeof window.innerHeight === 'number' &&
+            Number.isFinite(window.innerHeight) &&
+            window.innerHeight > 0
+              ? Math.round(window.innerHeight)
+              : 0;
+          const vvWidth =
+            typeof window.visualViewport?.width === 'number' &&
+            Number.isFinite(window.visualViewport.width) &&
+            window.visualViewport.width > 0
+              ? Math.round(window.visualViewport.width)
+              : 0;
+          const winWidth =
+            typeof window.innerWidth === 'number' &&
+            Number.isFinite(window.innerWidth) &&
+            window.innerWidth > 0
+              ? Math.round(window.innerWidth)
+              : 0;
+          const currentHeight = vvHeight || winHeight;
+          const currentWidth = vvWidth || winWidth;
+          if (currentHeight <= 0) {
+            return;
+          }
+
+          if (
+            currentWidth > 0 &&
+            baselineWidth > 0 &&
+            Math.abs(currentWidth - baselineWidth) > VIEWPORT_WIDTH_RESET_THRESHOLD_PX
+          ) {
+            // Orientation or window width change: reset resting baseline and do not measure keyboard.
+            baselineWidth = currentWidth;
+            baselineHeight = currentHeight;
+            lastThreadWidthRef.current = currentWidth;
+            maxThreadViewportHeightRef.current = currentHeight;
+            setThreadViewportHeightPx(currentHeight);
+            imeVisibleRef.current = false;
+            return;
+          }
+          if (currentWidth > 0 && baselineWidth <= 0) {
+            baselineWidth = currentWidth;
+            lastThreadWidthRef.current = currentWidth;
+          }
+
+          if (currentHeight > baselineHeight) {
+            baselineHeight = currentHeight;
+          }
+          const delta = baselineHeight - currentHeight;
+          const innerVvDelta = winHeight > 0 && vvHeight > 0 ? winHeight - vvHeight : 0;
+          const bridge = (
+            window as unknown as {
+              AndroidBridge?: { getKeyboardHeightDp?: () => number };
+            }
+          ).AndroidBridge;
+          const nativeHeight =
+            typeof bridge?.getKeyboardHeightDp === 'function'
+              ? normalizeMeasuredKeyboardHeight(bridge.getKeyboardHeightDp())
+              : null;
+          const canMeasureFallback = innerVvDelta >= 120 || isEditableElementFocused();
+
+          if (!nativeHeight && delta >= 120 && canMeasureFallback) {
+            const measured = normalizeMeasuredKeyboardHeight(delta);
+            if (measured) {
+              applyKeyboardMetrics({
+                heightDp: measured,
+                visible: true,
+                measured: true,
+              });
+            }
+          } else if (delta < 80) {
+            imeVisibleRef.current = false;
+            if (currentHeight > maxThreadViewportHeightRef.current) {
+              maxThreadViewportHeightRef.current = currentHeight;
+              setThreadViewportHeightPx(currentHeight);
+            }
+          }
+        };
+
+        window.visualViewport?.addEventListener?.('resize', handleViewportMetricsFallback);
+        window.addEventListener('resize', handleViewportMetricsFallback);
+        cleanups.push(() => {
+          window.visualViewport?.removeEventListener?.('resize', handleViewportMetricsFallback);
+          window.removeEventListener('resize', handleViewportMetricsFallback);
+        });
+      }
+    } catch {
+      // Ignore DOM listener errors in worker-only runtimes
+    }
+
+    return () => {
+      for (const cleanup of cleanups) {
+        try {
+          cleanup();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    };
+  }, [isThreadOpen, selectedConversationId]);
+
   // Keep newest messages visible when Android IME opens or viewport shrinks ONLY when
   // the user is already at the bottom of the thread (never pull them down while reading older messages).
   useEffect(() => {
@@ -1703,6 +2002,16 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     const handleImeInsetsPayload = (payload: ImeInsetsPayload | null) => {
       if (!payload) {
         return;
+      }
+      imeVisibleRef.current = payload.imeVisible;
+      const highestKnown = Math.max(
+        maxThreadViewportHeightRef.current,
+        payload.previousViewportHeight ? Math.round(payload.previousViewportHeight) : 0,
+        payload.viewportHeight ? Math.round(payload.viewportHeight) : 0,
+      );
+      if (highestKnown > maxThreadViewportHeightRef.current) {
+        maxThreadViewportHeightRef.current = highestKnown;
+        setThreadViewportHeightPx(highestKnown);
       }
       if (
         payload.previousViewportHeight &&
@@ -2834,18 +3143,22 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const handleToggleComposerEmojiPicker = useCallback(() => {
     setMoreMenuOpen(false);
     setQuickReactMessageId(null);
+    const wasComposerTrayOpen =
+      emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current;
     setReactionPickerMessageId(null);
-    setEmojiPickerOpen((prev) => {
-      const next = !prev;
-      if (next) {
-        const recents = getRecentEmojis();
-        setRecentEmojis(recents);
-        setRecentStickerKeys(getRecentStickerKeys());
-        setEmojiCategory(recents.length > 0 ? 'recent' : 'smileys');
-      }
-      return next;
-    });
-  }, []);
+    if (wasComposerTrayOpen) {
+      setEmojiPickerOpen(false);
+      return;
+    }
+    const recents = getRecentEmojis();
+    setRecentEmojis(recents);
+    setRecentStickerKeys(getRecentStickerKeys());
+    setEmojiCategory(recents.length > 0 ? 'recent' : 'smileys');
+    dismissSoftKeyboard('#chat-message-input');
+    setEmojiPickerOpen(true);
+    isAtBottomRef.current = true;
+    scheduleKeyboardPinToBottom();
+  }, [scheduleKeyboardPinToBottom]);
 
   const handleOpenReactionEmojiPicker = useCallback((messageId: string) => {
     const recents = getRecentEmojis();
@@ -2854,6 +3167,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setPickerTab('emoji');
     setMoreMenuOpen(false);
     setQuickReactMessageId(null);
+    dismissSoftKeyboard('#chat-message-input');
     setReactionPickerMessageId(messageId);
     setEmojiPickerOpen(true);
   }, []);
@@ -3185,6 +3499,23 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     const callErrorMessage = !chatInfoOpen ? (callCtx?.callError ?? null) : null;
     const hasDraft = messageDraft.trim().length > 0;
     const isSendActive = hasDraft && !sendingMessage;
+    const isReactionMode = Boolean(reactionPickerMessageId);
+    const effectiveTab: 'emoji' | 'sticker' = isReactionMode ? 'emoji' : pickerTab;
+    const activePack =
+      stickerPacks.find((pack) => pack.id === activeStickerPackId) ?? stickerPacks[0] ?? null;
+    const recentStickers = resolveRecentStickers(stickerPacks, recentStickerKeys);
+    const isStickerCoolingDown = stickerCooldownRemainingMs > 0;
+    const cooldownSecondsText = (
+      Math.max(1, Math.ceil(stickerCooldownRemainingMs / 100)) / 10
+    ).toFixed(1);
+    const inlineTrayHeightPx = clampKeyboardTrayHeight(
+      measuredKeyboardHeightDp > 0 ? measuredKeyboardHeightDp : null,
+      maxThreadViewportHeightRef.current || threadViewportHeightPx || null,
+    );
+    const threadShellStyle = `--cnc-keyboard-height:${inlineTrayHeightPx}px;`;
+    const inlineTrayStyle = emojiPickerOpen
+      ? `height:calc(${inlineTrayHeightPx}px + max(var(--safe-bottom, 0px), env(safe-area-inset-bottom, 0px)));--cnc-keyboard-height:${inlineTrayHeightPx}px;`
+      : 'height:0px;';
     const messagesListClass = [
       'chat-messages-list',
       !chatConnected ? 'chat-messages-list--offline' : '',
@@ -3199,6 +3530,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     return (
       <view
         className="chat-thread-shell"
+        style={threadShellStyle}
         bindlayoutchange={handleThreadLayoutChange}
         bindmousemove={(evt: MessagePressEventLike) => moveAnyActiveLongPress(evt)}
         bindtouchmove={(evt: MessagePressEventLike) => moveAnyActiveLongPress(evt)}
@@ -4000,7 +4332,11 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           </view>
         </scroll-view>
 
-        <view className="chat-composer">
+        <view
+          className={
+            emojiPickerOpen ? 'chat-composer chat-composer--tray-open' : 'chat-composer'
+          }
+        >
           <view className="chat-scroll-fade-bottom" />
           {uploadingAttachment && (
             <view className="chat-upload-strip">
@@ -4068,7 +4404,15 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               />
             </view>
 
-            <view className="chat-composer-input-wrap">
+            <view
+              className="chat-composer-input-wrap"
+              bindtap={() => {
+                if (emojiPickerOpenRef.current) {
+                  setEmojiPickerOpen(false);
+                  setReactionPickerMessageId(null);
+                }
+              }}
+            >
               <LynxInput
                 id="chat-message-input"
                 variant="glass-pill"
@@ -4113,6 +4457,330 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               </text>
             </view>
           </view>
+        </view>
+
+        <view
+          id="chat-inline-emoji-tray"
+          className={
+            emojiPickerOpen
+              ? 'chat-inline-tray chat-inline-tray--open'
+              : 'chat-inline-tray chat-inline-tray--closed'
+          }
+          style={inlineTrayStyle}
+        >
+          {emojiPickerOpen && (
+            <>
+              <view className="chat-inline-tray-header">
+                {isReactionMode ? (
+                  <text className="chat-sheet-title" text-maxline="1">
+                    {t('chat.emojiPickerTitle')}
+                  </text>
+                ) : (
+                  <view className="chat-picker-tabs">
+                    <view
+                      className={
+                        effectiveTab === 'emoji'
+                          ? 'chat-picker-tab chat-picker-tab--active'
+                          : 'chat-picker-tab'
+                      }
+                      accessibility-element={true}
+                      accessibility-label={t('chat.emojiTab')}
+                      accessibility-traits={effectiveTab === 'emoji' ? 'selected' : 'button'}
+                      bindtap={() => setPickerTab('emoji')}
+                    >
+                      <NavIcon
+                        name="smile"
+                        size={15}
+                        color={
+                          effectiveTab === 'emoji' ? selectedPillIconColor : primaryIconColor
+                        }
+                      />
+                      <text
+                        className={
+                          effectiveTab === 'emoji'
+                            ? 'chat-picker-tab-text chat-picker-tab-text--active'
+                            : 'chat-picker-tab-text'
+                        }
+                      >
+                        {t('chat.emojiTab')}
+                      </text>
+                    </view>
+
+                    <view
+                      className={
+                        effectiveTab === 'sticker'
+                          ? 'chat-picker-tab chat-picker-tab--active chat-sticker-tab-btn'
+                          : 'chat-picker-tab chat-sticker-tab-btn'
+                      }
+                      accessibility-element={true}
+                      accessibility-label={t('chat.stickerTab')}
+                      accessibility-traits={effectiveTab === 'sticker' ? 'selected' : 'button'}
+                      bindtap={() => setPickerTab('sticker')}
+                    >
+                      <NavIcon
+                        name="sticker"
+                        size={15}
+                        color={
+                          effectiveTab === 'sticker' ? selectedPillIconColor : primaryIconColor
+                        }
+                      />
+                      <text
+                        className={
+                          effectiveTab === 'sticker'
+                            ? 'chat-picker-tab-text chat-picker-tab-text--active'
+                            : 'chat-picker-tab-text'
+                        }
+                      >
+                        {t('chat.stickerTab')}
+                      </text>
+                    </view>
+                  </view>
+                )}
+
+                <view
+                  className="chat-sheet-close-btn chat-inline-tray-close-btn"
+                  accessibility-element={true}
+                  accessibility-label={t('header.close')}
+                  accessibility-traits="button"
+                  bindtap={closeEmojiPicker}
+                >
+                  <NavIcon name="close" size={17} color={primaryIconColor} />
+                </view>
+              </view>
+
+              {effectiveTab === 'emoji' ? (
+                <>
+                  <scroll-view className="chat-emoji-cats-scroll" scroll-orientation="horizontal">
+                    <view className="chat-emoji-cats-row">
+                      <view
+                        className={
+                          emojiCategory === 'recent'
+                            ? 'chat-filter-pill chat-filter-pill--active'
+                            : 'chat-filter-pill'
+                        }
+                        accessibility-element={true}
+                        accessibility-label={t('chat.emojiCategoryRecent')}
+                        accessibility-traits={emojiCategory === 'recent' ? 'selected' : 'button'}
+                        bindtap={() => setEmojiCategory('recent')}
+                      >
+                        <text
+                          className={
+                            emojiCategory === 'recent'
+                              ? 'chat-filter-text chat-filter-text--active'
+                              : 'chat-filter-text'
+                          }
+                        >
+                          {t('chat.emojiCategoryRecent')}
+                        </text>
+                      </view>
+
+                      {EMOJI_CATEGORIES.map((category) => {
+                        const active = emojiCategory === category.id;
+                        return (
+                          <view
+                            key={category.id}
+                            className={
+                              active
+                                ? 'chat-filter-pill chat-filter-pill--active'
+                                : 'chat-filter-pill'
+                            }
+                            accessibility-element={true}
+                            accessibility-label={t(category.labelKey)}
+                            accessibility-traits={active ? 'selected' : 'button'}
+                            bindtap={() => setEmojiCategory(category.id)}
+                          >
+                            <text
+                              className={
+                                active
+                                  ? 'chat-filter-text chat-filter-text--active'
+                                  : 'chat-filter-text'
+                              }
+                            >
+                              {`${category.icon} ${t(category.labelKey)}`}
+                            </text>
+                          </view>
+                        );
+                      })}
+                    </view>
+                  </scroll-view>
+
+                  <scroll-view
+                    className="chat-sheet-scroll chat-inline-tray-scroll"
+                    scroll-orientation="vertical"
+                  >
+                    {(() => {
+                      const activeEmojis =
+                        emojiCategory === 'recent'
+                          ? recentEmojis
+                          : (EMOJI_CATEGORIES.find((c) => c.id === emojiCategory)?.emojis ?? []);
+                      if (activeEmojis.length === 0) {
+                        return (
+                          <view className="chat-emoji-empty">
+                            <text className="muted-text">{t('chat.emojiRecentEmpty')}</text>
+                          </view>
+                        );
+                      }
+                      return (
+                        <view className="chat-emoji-grid">
+                          {activeEmojis.map((emoji) => (
+                            <view
+                              key={`emoji-${emojiCategory}-${emoji}`}
+                              className="chat-emoji-cell"
+                              accessibility-element={true}
+                              accessibility-label={emoji}
+                              accessibility-traits="button"
+                              bindtap={() => handleSelectEmoji(emoji)}
+                            >
+                              <text className="chat-emoji-char">{emoji}</text>
+                            </view>
+                          ))}
+                        </view>
+                      );
+                    })()}
+                  </scroll-view>
+                </>
+              ) : (
+                <>
+                  {stickerPacks.length > 1 && (
+                    <scroll-view
+                      className="chat-emoji-cats-scroll"
+                      scroll-orientation="horizontal"
+                    >
+                      <view className="chat-emoji-cats-row">
+                        {stickerPacks.map((pack) => {
+                          const active = activePack?.id === pack.id;
+                          return (
+                            <view
+                              key={pack.id}
+                              className={
+                                active
+                                  ? 'chat-filter-pill chat-filter-pill--active'
+                                  : 'chat-filter-pill'
+                              }
+                              accessibility-element={true}
+                              accessibility-label={pack.name}
+                              accessibility-traits={active ? 'selected' : 'button'}
+                              bindtap={() => setActiveStickerPackId(pack.id)}
+                            >
+                              <text
+                                className={
+                                  active
+                                    ? 'chat-filter-text chat-filter-text--active'
+                                    : 'chat-filter-text'
+                                }
+                              >
+                                {pack.name}
+                              </text>
+                            </view>
+                          );
+                        })}
+                      </view>
+                    </scroll-view>
+                  )}
+
+                  {(!!stickerFeedback || stickerCooldownRemainingMs > 0) && (
+                    <view
+                      className={
+                        stickerFeedback
+                          ? 'chat-sticker-cooldown-banner chat-sticker-cooldown-banner--warn'
+                          : 'chat-sticker-cooldown-banner'
+                      }
+                    >
+                      <text className="chat-sticker-cooldown-text" text-maxline="2">
+                        {stickerFeedback ||
+                          t('chat.stickerCooldownNotice', { seconds: cooldownSecondsText })}
+                      </text>
+                    </view>
+                  )}
+
+                  <scroll-view
+                    className="chat-sheet-scroll chat-inline-tray-scroll"
+                    scroll-orientation="vertical"
+                  >
+                    <view className="chat-sticker-sheet-body">
+                      {recentStickers.length > 0 && (
+                        <view className="chat-sticker-section">
+                          <text className="chat-sticker-section-label">
+                            {t('chat.stickerRecentSection')}
+                          </text>
+                          <view
+                            className={
+                              isStickerCoolingDown
+                                ? 'chat-sticker-grid chat-sticker-grid--cooldown'
+                                : 'chat-sticker-grid'
+                            }
+                          >
+                            {recentStickers.slice(0, 4).map((sticker) => {
+                              const label = getStickerLocalizedLabel(sticker, locale);
+                              return (
+                                <view
+                                  key={`recent-stk-${sticker.packId}-${sticker.id}`}
+                                  className="chat-sticker-cell"
+                                  accessibility-element={true}
+                                  accessibility-label={label}
+                                  accessibility-traits="button"
+                                  bindtap={() => {
+                                    void handleSendSticker(sticker);
+                                  }}
+                                >
+                                  <image
+                                    className="chat-sticker-thumb"
+                                    src={resolveMediaUrl(sticker.url)}
+                                    mode="aspectFit"
+                                  />
+                                  <text className="chat-sticker-label" text-maxline="1">
+                                    {label}
+                                  </text>
+                                </view>
+                              );
+                            })}
+                          </view>
+                        </view>
+                      )}
+
+                      {activePack && (
+                        <view className="chat-sticker-section">
+                          <text className="chat-sticker-section-label">{activePack.name}</text>
+                          <view
+                            className={
+                              isStickerCoolingDown
+                                ? 'chat-sticker-grid chat-sticker-grid--cooldown'
+                                : 'chat-sticker-grid'
+                            }
+                          >
+                            {activePack.stickers.map((sticker) => {
+                              const label = getStickerLocalizedLabel(sticker, locale);
+                              return (
+                                <view
+                                  key={`stk-${sticker.packId}-${sticker.id}`}
+                                  className="chat-sticker-cell"
+                                  accessibility-element={true}
+                                  accessibility-label={label}
+                                  accessibility-traits="button"
+                                  bindtap={() => {
+                                    void handleSendSticker(sticker);
+                                  }}
+                                >
+                                  <image
+                                    className="chat-sticker-thumb"
+                                    src={resolveMediaUrl(sticker.url)}
+                                    mode="aspectFit"
+                                  />
+                                  <text className="chat-sticker-label" text-maxline="1">
+                                    {label}
+                                  </text>
+                                </view>
+                              );
+                            })}
+                          </view>
+                        </view>
+                      )}
+                    </view>
+                  </scroll-view>
+                </>
+              )}
+            </>
+          )}
         </view>
 
         {moreMenuOpen && !isBubbleMode && (
@@ -5030,338 +5698,6 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
             </view>
           </view>
         )}
-
-        {emojiPickerOpen && (() => {
-          const isReactionMode = Boolean(reactionPickerMessageId);
-          const effectiveTab: 'emoji' | 'sticker' = isReactionMode ? 'emoji' : pickerTab;
-          const activePack =
-            stickerPacks.find((pack) => pack.id === activeStickerPackId) ?? stickerPacks[0] ?? null;
-          const recentStickers = resolveRecentStickers(stickerPacks, recentStickerKeys);
-          const isStickerCoolingDown = stickerCooldownRemainingMs > 0;
-          const cooldownSecondsText = (
-            Math.max(1, Math.ceil(stickerCooldownRemainingMs / 100)) / 10
-          ).toFixed(1);
-
-          return (
-            <view className="chat-sheet-overlay chat-emoji-sheet-overlay">
-              <view className="chat-sheet-backdrop" bindtap={closeEmojiPicker} />
-              <view
-                className="chat-sheet-card chat-emoji-sheet-card"
-                catchtap={() => {}}
-              >
-                <view
-                  className="chat-sheet-grabber-area"
-                  bindtouchstart={emojiSwipe.onTouchStart}
-                  bindtouchmove={emojiSwipe.onTouchMove}
-                  bindtouchend={emojiSwipe.onTouchEnd}
-                >
-                  <view className="chat-sheet-grabber" />
-                </view>
-
-                <view className="chat-sheet-header">
-                  {isReactionMode ? (
-                    <text className="chat-sheet-title" text-maxline="1">
-                      {t('chat.emojiPickerTitle')}
-                    </text>
-                  ) : (
-                    <view className="chat-picker-tabs">
-                      <view
-                        className={
-                          effectiveTab === 'emoji'
-                            ? 'chat-picker-tab chat-picker-tab--active'
-                            : 'chat-picker-tab'
-                        }
-                        accessibility-element={true}
-                        accessibility-label={t('chat.emojiTab')}
-                        accessibility-traits={effectiveTab === 'emoji' ? 'selected' : 'button'}
-                        bindtap={() => setPickerTab('emoji')}
-                      >
-                        <NavIcon
-                          name="smile"
-                          size={15}
-                          color={effectiveTab === 'emoji' ? selectedPillIconColor : primaryIconColor}
-                        />
-                        <text
-                          className={
-                            effectiveTab === 'emoji'
-                              ? 'chat-picker-tab-text chat-picker-tab-text--active'
-                              : 'chat-picker-tab-text'
-                          }
-                        >
-                          {t('chat.emojiTab')}
-                        </text>
-                      </view>
-
-                      <view
-                        className={
-                          effectiveTab === 'sticker'
-                            ? 'chat-picker-tab chat-picker-tab--active chat-sticker-tab-btn'
-                            : 'chat-picker-tab chat-sticker-tab-btn'
-                        }
-                        accessibility-element={true}
-                        accessibility-label={t('chat.stickerTab')}
-                        accessibility-traits={effectiveTab === 'sticker' ? 'selected' : 'button'}
-                        bindtap={() => setPickerTab('sticker')}
-                      >
-                        <NavIcon
-                          name="sticker"
-                          size={15}
-                          color={
-                            effectiveTab === 'sticker' ? selectedPillIconColor : primaryIconColor
-                          }
-                        />
-                        <text
-                          className={
-                            effectiveTab === 'sticker'
-                              ? 'chat-picker-tab-text chat-picker-tab-text--active'
-                              : 'chat-picker-tab-text'
-                          }
-                        >
-                          {t('chat.stickerTab')}
-                        </text>
-                      </view>
-                    </view>
-                  )}
-
-                  <view
-                    className="chat-sheet-close-btn"
-                    accessibility-element
-                    accessibility-label={t('header.close')}
-                    bindtap={closeEmojiPicker}
-                  >
-                    <NavIcon name="close" size={18} color={primaryIconColor} />
-                  </view>
-                </view>
-
-                {effectiveTab === 'emoji' ? (
-                  <>
-                    <scroll-view className="chat-emoji-cats-scroll" scroll-orientation="horizontal">
-                      <view className="chat-emoji-cats-row">
-                        <view
-                          className={
-                            emojiCategory === 'recent'
-                              ? 'chat-filter-pill chat-filter-pill--active'
-                              : 'chat-filter-pill'
-                          }
-                          accessibility-element={true}
-                          accessibility-label={t('chat.emojiCategoryRecent')}
-                          accessibility-traits={emojiCategory === 'recent' ? 'selected' : 'button'}
-                          bindtap={() => setEmojiCategory('recent')}
-                        >
-                          <text
-                            className={
-                              emojiCategory === 'recent'
-                                ? 'chat-filter-text chat-filter-text--active'
-                                : 'chat-filter-text'
-                            }
-                          >
-                            {t('chat.emojiCategoryRecent')}
-                          </text>
-                        </view>
-
-                        {EMOJI_CATEGORIES.map((category) => {
-                          const active = emojiCategory === category.id;
-                          return (
-                            <view
-                              key={category.id}
-                              className={
-                                active
-                                  ? 'chat-filter-pill chat-filter-pill--active'
-                                  : 'chat-filter-pill'
-                              }
-                              accessibility-element={true}
-                              accessibility-label={t(category.labelKey)}
-                              accessibility-traits={active ? 'selected' : 'button'}
-                              bindtap={() => setEmojiCategory(category.id)}
-                            >
-                              <text
-                                className={
-                                  active
-                                    ? 'chat-filter-text chat-filter-text--active'
-                                    : 'chat-filter-text'
-                                }
-                              >
-                                {`${category.icon} ${t(category.labelKey)}`}
-                              </text>
-                            </view>
-                          );
-                        })}
-                      </view>
-                    </scroll-view>
-
-                    <scroll-view className="chat-sheet-scroll" scroll-orientation="vertical">
-                      {(() => {
-                        const activeEmojis =
-                          emojiCategory === 'recent'
-                            ? recentEmojis
-                            : (EMOJI_CATEGORIES.find((c) => c.id === emojiCategory)?.emojis ?? []);
-                        if (activeEmojis.length === 0) {
-                          return (
-                            <view className="chat-emoji-empty">
-                              <text className="muted-text">{t('chat.emojiRecentEmpty')}</text>
-                            </view>
-                          );
-                        }
-                        return (
-                          <view className="chat-emoji-grid">
-                            {activeEmojis.map((emoji) => (
-                              <view
-                                key={`emoji-${emojiCategory}-${emoji}`}
-                                className="chat-emoji-cell"
-                                accessibility-element={true}
-                                accessibility-label={emoji}
-                                accessibility-traits="button"
-                                bindtap={() => handleSelectEmoji(emoji)}
-                              >
-                                <text className="chat-emoji-char">{emoji}</text>
-                              </view>
-                            ))}
-                          </view>
-                        );
-                      })()}
-                    </scroll-view>
-                  </>
-                ) : (
-                  <>
-                    {stickerPacks.length > 1 && (
-                      <scroll-view
-                        className="chat-emoji-cats-scroll"
-                        scroll-orientation="horizontal"
-                      >
-                        <view className="chat-emoji-cats-row">
-                          {stickerPacks.map((pack) => {
-                            const active = activePack?.id === pack.id;
-                            return (
-                              <view
-                                key={pack.id}
-                                className={
-                                  active
-                                    ? 'chat-filter-pill chat-filter-pill--active'
-                                    : 'chat-filter-pill'
-                                }
-                                accessibility-element={true}
-                                accessibility-label={pack.name}
-                                accessibility-traits={active ? 'selected' : 'button'}
-                                bindtap={() => setActiveStickerPackId(pack.id)}
-                              >
-                                <text
-                                  className={
-                                    active
-                                      ? 'chat-filter-text chat-filter-text--active'
-                                      : 'chat-filter-text'
-                                  }
-                                >
-                                  {pack.name}
-                                </text>
-                              </view>
-                            );
-                          })}
-                        </view>
-                      </scroll-view>
-                    )}
-
-                    {(!!stickerFeedback || stickerCooldownRemainingMs > 0) && (
-                      <view
-                        className={
-                          stickerFeedback
-                            ? 'chat-sticker-cooldown-banner chat-sticker-cooldown-banner--warn'
-                            : 'chat-sticker-cooldown-banner'
-                        }
-                      >
-                        <text className="chat-sticker-cooldown-text" text-maxline="2">
-                          {stickerFeedback ||
-                            t('chat.stickerCooldownNotice', { seconds: cooldownSecondsText })}
-                        </text>
-                      </view>
-                    )}
-
-                    <scroll-view className="chat-sheet-scroll" scroll-orientation="vertical">
-                      <view className="chat-sticker-sheet-body">
-                        {recentStickers.length > 0 && (
-                          <view className="chat-sticker-section">
-                            <text className="chat-sticker-section-label">
-                              {t('chat.stickerRecentSection')}
-                            </text>
-                            <view
-                              className={
-                                isStickerCoolingDown
-                                  ? 'chat-sticker-grid chat-sticker-grid--cooldown'
-                                  : 'chat-sticker-grid'
-                              }
-                            >
-                              {recentStickers.slice(0, 4).map((sticker) => {
-                                const label = getStickerLocalizedLabel(sticker, locale);
-                                return (
-                                  <view
-                                    key={`recent-stk-${sticker.packId}-${sticker.id}`}
-                                    className="chat-sticker-cell"
-                                    accessibility-element={true}
-                                    accessibility-label={label}
-                                    accessibility-traits="button"
-                                    bindtap={() => {
-                                      void handleSendSticker(sticker);
-                                    }}
-                                  >
-                                    <image
-                                      className="chat-sticker-thumb"
-                                      src={resolveMediaUrl(sticker.url)}
-                                      mode="aspectFit"
-                                    />
-                                    <text className="chat-sticker-label" text-maxline="1">
-                                      {label}
-                                    </text>
-                                  </view>
-                                );
-                              })}
-                            </view>
-                          </view>
-                        )}
-
-                        {activePack && (
-                          <view className="chat-sticker-section">
-                            <text className="chat-sticker-section-label">{activePack.name}</text>
-                            <view
-                              className={
-                                isStickerCoolingDown
-                                  ? 'chat-sticker-grid chat-sticker-grid--cooldown'
-                                  : 'chat-sticker-grid'
-                              }
-                            >
-                              {activePack.stickers.map((sticker) => {
-                                const label = getStickerLocalizedLabel(sticker, locale);
-                                return (
-                                  <view
-                                    key={`stk-${sticker.packId}-${sticker.id}`}
-                                    className="chat-sticker-cell"
-                                    accessibility-element={true}
-                                    accessibility-label={label}
-                                    accessibility-traits="button"
-                                    bindtap={() => {
-                                      void handleSendSticker(sticker);
-                                    }}
-                                  >
-                                    <image
-                                      className="chat-sticker-thumb"
-                                      src={resolveMediaUrl(sticker.url)}
-                                      mode="aspectFit"
-                                    />
-                                    <text className="chat-sticker-label" text-maxline="1">
-                                      {label}
-                                    </text>
-                                  </view>
-                                );
-                              })}
-                            </view>
-                          </view>
-                        )}
-                      </view>
-                    </scroll-view>
-                  </>
-                )}
-              </view>
-            </view>
-          );
-        })()}
       </view>
     );
   }

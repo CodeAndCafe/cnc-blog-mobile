@@ -1,0 +1,336 @@
+import { getLynxRuntime, getNativeModulesRuntime } from '../api/client';
+
+export const KEYBOARD_HEIGHT_STORAGE_KEY = 'cnc_mobile_keyboard_height_dp';
+export const KEYBOARD_METRICS_EVENT = 'cnc-keyboard-metrics';
+export const KEYBOARD_HEIGHT_CSS_VAR = '--cnc-keyboard-height';
+
+export const DEFAULT_KEYBOARD_HEIGHT_PX = 300;
+export const MIN_TRAY_HEIGHT_PX = 240;
+export const MAX_TRAY_HEIGHT_PX = 420;
+export const MAX_VIEWPORT_FRACTION = 0.5;
+export const MIN_MEASURED_KEYBOARD_HEIGHT_PX = 120;
+export const MAX_MEASURED_KEYBOARD_HEIGHT_PX = 520;
+export const VIEWPORT_WIDTH_RESET_THRESHOLD_PX = 40;
+
+export interface KeyboardMetricsDetail {
+  heightDp: number;
+  visible: boolean;
+  measured: boolean;
+  viewportHeight?: number;
+  viewportWidth?: number;
+}
+
+interface AndroidKeyboardBridgeLike {
+  getKeyboardHeightDp?: () => number;
+  hideKeyboard?: () => boolean | void;
+  isKeyboardVisible?: () => boolean;
+}
+
+interface KeyboardWindowLike {
+  AndroidBridge?: AndroidKeyboardBridgeLike;
+  __CNC_KEYBOARD_HEIGHT_DP__?: number;
+  innerHeight?: number;
+  localStorage?: Storage;
+  getComputedStyle?: (el: Element) => CSSStyleDeclaration;
+  visualViewport?: {
+    height?: number;
+  };
+}
+
+function parsePositivePx(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.round(raw);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const parsed = Number.parseFloat(trimmed.replace(/px$/i, ''));
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.round(parsed);
+    }
+  }
+  return null;
+}
+
+export function normalizeMeasuredKeyboardHeight(raw: unknown): number | null {
+  const parsed = parsePositivePx(raw);
+  if (parsed === null || parsed < MIN_MEASURED_KEYBOARD_HEIGHT_PX) {
+    return null;
+  }
+  return Math.min(MAX_MEASURED_KEYBOARD_HEIGHT_PX, parsed);
+}
+
+export function clampKeyboardTrayHeight(
+  rawHeightPx: number | null | undefined,
+  viewportHeightPx?: number | null,
+): number {
+  const candidate =
+    typeof rawHeightPx === 'number' && Number.isFinite(rawHeightPx) && rawHeightPx > 0
+      ? Math.round(rawHeightPx)
+      : DEFAULT_KEYBOARD_HEIGHT_PX;
+
+  const hasViewport =
+    typeof viewportHeightPx === 'number' &&
+    Number.isFinite(viewportHeightPx) &&
+    viewportHeightPx > 0;
+  const maxByViewport = hasViewport
+    ? Math.max(180, Math.floor(viewportHeightPx * MAX_VIEWPORT_FRACTION))
+    : MAX_TRAY_HEIGHT_PX;
+  const safeMax = Math.min(MAX_TRAY_HEIGHT_PX, maxByViewport);
+  const safeMin = Math.min(MIN_TRAY_HEIGHT_PX, safeMax);
+
+  return Math.max(safeMin, Math.min(safeMax, candidate));
+}
+
+export function readPersistedKeyboardHeight(): number | null {
+  try {
+    const win =
+      typeof window !== 'undefined' ? (window as unknown as KeyboardWindowLike) : undefined;
+    const saved = win?.localStorage?.getItem(KEYBOARD_HEIGHT_STORAGE_KEY);
+    return normalizeMeasuredKeyboardHeight(saved);
+  } catch {
+    return null;
+  }
+}
+
+export function persistKeyboardHeight(heightPx: number): number | null {
+  const normalized = normalizeMeasuredKeyboardHeight(heightPx);
+  if (normalized === null) {
+    return null;
+  }
+  try {
+    const win =
+      typeof window !== 'undefined' ? (window as unknown as KeyboardWindowLike) : undefined;
+    win?.localStorage?.setItem(KEYBOARD_HEIGHT_STORAGE_KEY, String(normalized));
+  } catch {
+    // Ignore storage restrictions in private or worker contexts.
+  }
+  return normalized;
+}
+
+export function readCssVarKeyboardHeight(): number | null {
+  try {
+    if (typeof document === 'undefined' || !document.documentElement) {
+      return null;
+    }
+    const inlineVal = document.documentElement.style?.getPropertyValue(KEYBOARD_HEIGHT_CSS_VAR);
+    const fromInline = normalizeMeasuredKeyboardHeight(inlineVal);
+    if (fromInline !== null) {
+      return fromInline;
+    }
+    const win =
+      typeof window !== 'undefined' ? (window as unknown as KeyboardWindowLike) : undefined;
+    if (win && typeof win.getComputedStyle === 'function') {
+      const computed = win
+        .getComputedStyle(document.documentElement)
+        .getPropertyValue(KEYBOARD_HEIGHT_CSS_VAR);
+      return normalizeMeasuredKeyboardHeight(computed);
+    }
+  } catch {
+    // Ignore in non-DOM worker contexts.
+  }
+  return null;
+}
+
+export function readInitialKeyboardMetrics(): KeyboardMetricsDetail {
+  const win =
+    typeof window !== 'undefined' ? (window as unknown as KeyboardWindowLike) : undefined;
+
+  let nativeHeight: number | null = null;
+  let visible = false;
+
+  try {
+    const bridge = win?.AndroidBridge;
+    if (bridge && typeof bridge.getKeyboardHeightDp === 'function') {
+      nativeHeight = normalizeMeasuredKeyboardHeight(bridge.getKeyboardHeightDp());
+    }
+    if (bridge && typeof bridge.isKeyboardVisible === 'function') {
+      visible = Boolean(bridge.isKeyboardVisible());
+    }
+  } catch {
+    // Ignore bridge lookup errors.
+  }
+
+  const fromWindowGlobal = normalizeMeasuredKeyboardHeight(win?.__CNC_KEYBOARD_HEIGHT_DP__);
+  const fromCssVar = readCssVarKeyboardHeight();
+
+  let fromGlobalProps: number | null = null;
+  let propsVisible = false;
+  try {
+    const gp = getLynxRuntime()?.__globalProps as
+      | { keyboardHeightDp?: unknown; keyboardVisible?: unknown }
+      | undefined;
+    fromGlobalProps = normalizeMeasuredKeyboardHeight(gp?.keyboardHeightDp);
+    propsVisible = Boolean(gp?.keyboardVisible);
+  } catch {
+    // Ignore runtime lookup errors.
+  }
+
+  const fromStorage = readPersistedKeyboardHeight();
+
+  const resolved =
+    nativeHeight ?? fromWindowGlobal ?? fromCssVar ?? fromGlobalProps ?? fromStorage ?? 0;
+
+  return {
+    heightDp: resolved,
+    visible: visible || propsVisible,
+    measured: resolved > 0,
+  };
+}
+
+export function parseKeyboardMetricsPayload(raw: unknown): KeyboardMetricsDetail | null {
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  if (!first || typeof first !== 'object') {
+    return null;
+  }
+  const rec = first as Record<string, unknown>;
+  const rawHeight = rec.heightDp ?? rec.height ?? 0;
+  const normalized = normalizeMeasuredKeyboardHeight(rawHeight) ?? 0;
+  const visible = Boolean(rec.visible);
+  const measured = typeof rec.measured === 'boolean' ? rec.measured : normalized > 0;
+  const viewportHeight = parsePositivePx(rec.viewportHeight) ?? undefined;
+  const viewportWidth = parsePositivePx(rec.viewportWidth) ?? undefined;
+  return {
+    heightDp: normalized,
+    visible,
+    measured,
+    ...(viewportHeight ? { viewportHeight } : {}),
+    ...(viewportWidth ? { viewportWidth } : {}),
+  };
+}
+
+function isEditableDomNode(node: unknown): boolean {
+  if (!node || typeof node !== 'object') {
+    return false;
+  }
+  const el = node as {
+    tagName?: unknown;
+    isContentEditable?: unknown;
+    getAttribute?: (name: string) => string | null;
+    shadowRoot?: { activeElement?: unknown } | null;
+  };
+  if (el.shadowRoot?.activeElement && isEditableDomNode(el.shadowRoot.activeElement)) {
+    return true;
+  }
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'X-INPUT' || tag === 'X-TEXTAREA') {
+    return true;
+  }
+  if (el.isContentEditable === true) {
+    return true;
+  }
+  try {
+    const ce = el.getAttribute?.('contenteditable');
+    if (ce !== null && ce !== undefined && ce !== 'false') {
+      return true;
+    }
+  } catch {
+    // Ignore attribute lookup errors.
+  }
+  return false;
+}
+
+export function isEditableElementFocused(): boolean {
+  try {
+    if (typeof document === 'undefined') {
+      return false;
+    }
+    if (isEditableDomNode(document.activeElement)) {
+      return true;
+    }
+    if (typeof document.querySelectorAll === 'function') {
+      const lynxViews = document.querySelectorAll('lynx-view');
+      for (let i = 0; i < lynxViews.length; i += 1) {
+        const sr = (lynxViews[i] as HTMLElement & { shadowRoot?: ShadowRoot | null }).shadowRoot;
+        if (sr && isEditableDomNode(sr.activeElement)) {
+          return true;
+        }
+      }
+    }
+  } catch {
+    // Ignore in worker-only runtimes.
+  }
+  return false;
+}
+
+export function dismissSoftKeyboard(inputSelector = '#chat-message-input'): void {
+  // 1. Blur input inside Lynx via SelectorQuery if supported
+  try {
+    const lynxRuntime = getLynxRuntime() as
+      | {
+          createSelectorQuery?: () => {
+            select: (selector: string) => {
+              invoke: (args: { method: string; params?: Record<string, unknown> }) => {
+                exec: () => void;
+              };
+            };
+          };
+        }
+      | undefined;
+    if (typeof lynxRuntime?.createSelectorQuery === 'function') {
+      lynxRuntime
+        .createSelectorQuery()
+        .select(inputSelector)
+        .invoke({ method: 'blur', params: {} })
+        .exec();
+    }
+  } catch {
+    // Ignore when SelectorQuery blur is unsupported.
+  }
+
+  // 2. Blur active DOM element when running in DOM / jsdom runtime
+  try {
+    if (typeof document !== 'undefined') {
+      const activeEl = document.activeElement as { blur?: () => void } | null;
+      if (activeEl && typeof activeEl.blur === 'function') {
+        activeEl.blur();
+      }
+      const targetEl = document.querySelector(inputSelector) as { blur?: () => void } | null;
+      if (targetEl && typeof targetEl.blur === 'function') {
+        targetEl.blur();
+      }
+    }
+  } catch {
+    // Ignore in non-DOM worker contexts.
+  }
+
+  // 3. Call native AndroidBridge.hideKeyboard directly if available on window
+  try {
+    const win =
+      typeof window !== 'undefined' ? (window as unknown as KeyboardWindowLike) : undefined;
+    win?.AndroidBridge?.hideKeyboard?.();
+  } catch {
+    // Ignore bridge errors.
+  }
+
+  // 4. Notify host shell (android-web-shell / web-preview) so it calls AndroidBridge.hideKeyboard()
+  //    and blurs any focused element inside <lynx-view> shadowRoot from the main UI thread.
+  try {
+    const nm = getNativeModulesRuntime();
+    if (nm?.bridge && typeof nm.bridge.call === 'function') {
+      nm.bridge.call('keyboard.hide', { selector: inputSelector }, () => {});
+    }
+  } catch {
+    // Ignore when NativeModules bridge is unavailable.
+  }
+}
+
+export function requestHostKeyboardMetrics(
+  onResult: (metrics: KeyboardMetricsDetail) => void,
+): void {
+  try {
+    const nm = getNativeModulesRuntime();
+    if (nm?.bridge && typeof nm.bridge.call === 'function') {
+      nm.bridge.call('keyboard.getMetrics', {}, (res: unknown) => {
+        const parsed = parseKeyboardMetricsPayload(res);
+        if (parsed) {
+          onResult(parsed);
+        }
+      });
+    }
+  } catch {
+    // Ignore when NativeModules bridge is unavailable.
+  }
+}
