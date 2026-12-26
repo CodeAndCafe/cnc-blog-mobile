@@ -8,6 +8,7 @@ import {
   loginUser,
   logoutAuth,
   registerUser,
+  requestPasswordReset,
   resolveMediaUrl,
 } from '../api/client';
 import { BrandLogo } from '../components/BrandLogo';
@@ -1773,8 +1774,45 @@ export function CreateAccountScreen() {
 }
 
 export function ForgotPasswordScreen() {
-  const { t, auth, navigateReplace, openExternalUrl } = useApp();
+  const { t, locale, auth, navigateReplace, openExternalUrl } = useApp();
+  const [email, setEmail] = useState('');
+  const [emailError, setEmailError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [sentNotice, setSentNotice] = useState('');
+  const [errorNotice, setErrorNotice] = useState('');
   const [ssoNotice, setSsoNotice] = useState('');
+
+  const handleEmailChange = useCallback((value: string) => {
+    setEmail(value);
+    setEmailError('');
+    setErrorNotice('');
+  }, []);
+
+  const handleSendResetEmail = useCallback(async () => {
+    if (submitting) return;
+    const trimmed = email.trim();
+    if (!trimmed || !trimmed.includes('@')) {
+      setEmailError(t('pages.forgotPassword.validation_email'));
+      return;
+    }
+
+    setSubmitting(true);
+    setEmailError('');
+    setErrorNotice('');
+    setSentNotice('');
+    try {
+      await requestPasswordReset(trimmed, locale);
+      setSentNotice(t('pages.forgotPassword.sentMessage', { email: trimmed }));
+    } catch (err) {
+      if (err instanceof ApiError && err.message) {
+        setErrorNotice(err.message);
+      } else {
+        setErrorNotice(t('pages.forgotPassword.errorGeneric'));
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  }, [email, locale, submitting, t]);
 
   const handleOpenSsoPortal = useCallback(async () => {
     setSsoNotice('');
@@ -1802,6 +1840,44 @@ export function ForgotPasswordScreen() {
             <text className="auth-card-subtitle">{t('pages.forgotPassword.subtitle')}</text>
           </view>
 
+          {!!sentNotice && (
+            <view className="status-banner auth-info-banner">
+              <text className="status-banner-text auth-info-banner-text">{sentNotice}</text>
+            </view>
+          )}
+
+          {!!errorNotice && (
+            <view className="status-banner status-banner--error">
+              <text className="status-banner-text status-banner-text--error">{errorNotice}</text>
+            </view>
+          )}
+
+          <view className="auth-form">
+            <LynxInput
+              label={t('pages.forgotPassword.email')}
+              placeholder={t('pages.forgotPassword.emailPlaceholder')}
+              value={email}
+              onChange={handleEmailChange}
+              error={emailError}
+              disabled={submitting}
+              confirmType="send"
+              onConfirm={() => {
+                void handleSendResetEmail();
+              }}
+            />
+
+            <view
+              className={submitting ? 'btn-primary btn-primary--disabled' : 'btn-primary'}
+              bindtap={() => {
+                void handleSendResetEmail();
+              }}
+            >
+              <text className="btn-primary-text">
+                {submitting ? t('pages.forgotPassword.sending') : t('pages.forgotPassword.submitBtn')}
+              </text>
+            </view>
+          </view>
+
           <view className="status-banner auth-info-banner">
             <text className="status-banner-text auth-info-banner-text">
               {t('pages.forgotPassword.infoNote')}
@@ -1826,12 +1902,12 @@ export function ForgotPasswordScreen() {
 
           <view className="auth-action-stack">
             <view
-              className="btn-primary"
+              className="btn-outline"
               bindtap={() => {
                 void handleOpenSsoPortal();
               }}
             >
-              <text className="btn-primary-text">{t('pages.forgotPassword.openSsoRecovery')}</text>
+              <text className="btn-outline-text">{t('pages.forgotPassword.openSsoRecovery')}</text>
             </view>
 
             <view className="btn-outline" bindtap={() => navigateReplace('login')}>

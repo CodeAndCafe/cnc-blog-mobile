@@ -95,6 +95,7 @@ export const API_ENDPOINTS = {
   CHAT: '/api/chat',
   CREATE_USER: '/api/users',
   LOGIN: '/api/users/login',
+  FORGOT_PASSWORD: '/api/auth/forgot-password',
   PROFILE: '/api/users/profile',
   ME_CV: '/api/me/cv',
   ME_POSTS: '/api/me/posts',
@@ -951,6 +952,19 @@ export async function loginUser(payload: ILoginPayload): Promise<ILoginResponse>
   return apiRequest<ILoginResponse>(API_ENDPOINTS.LOGIN, {
     method: 'POST',
     body: payload,
+  });
+}
+
+export async function requestPasswordReset(
+  email: string,
+  locale?: LanguageCode,
+): Promise<{ message: string; sent: boolean }> {
+  return apiRequest<{ message: string; sent: boolean }>(API_ENDPOINTS.FORGOT_PASSWORD, {
+    method: 'POST',
+    body: {
+      email: email.trim(),
+      locale: locale || 'vi',
+    },
   });
 }
 

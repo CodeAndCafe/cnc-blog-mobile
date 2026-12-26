@@ -817,8 +817,14 @@ describe('AuthScreens & NewPostScreen security / validation', () => {
     });
   });
 
-  it('ForgotPasswordScreen guides users to Rauthy SSO recovery without fake reset email banner', () => {
-    const { getByText, queryByText } = render(
+  it('ForgotPasswordScreen sends real password reset email via API and keeps CNC SSO recovery', async () => {
+    setApiBaseUrl(DEFAULT_PRODUCTION_API_URL);
+    const fetchSpy = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ message: 'Sent', sent: true }), { status: 200 }),
+    );
+    globalThis.fetch = fetchSpy as unknown as typeof fetch;
+
+    const { container, getByText } = render(
       <AppProvider initialLocale="en" initialRoute={{ name: 'forgot-password' }}>
         <ForgotPasswordScreen />
       </AppProvider>,
@@ -826,7 +832,18 @@ describe('AuthScreens & NewPostScreen security / validation', () => {
 
     expect(getByText('https://sso.codeandcafe.com')).toBeTruthy();
     expect(getByText('Open CNC SSO Portal')).toBeTruthy();
-    expect(queryByText('Send Reset Request')).toBeNull();
+    expect(getByText('Send Reset Link')).toBeTruthy();
+
+    triggerLynxInput(findInputByPlaceholder(container, 'you@example.com'), 'dev@codeandcafe.com');
+    fireEvent.tap(getByText('Send Reset Link'));
+
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('/api/auth/forgot-password'),
+        expect.objectContaining({ method: 'POST' }),
+      );
+      expect(getByText(/password reset link \(valid 30 minutes\) has been sent/i)).toBeTruthy();
+    });
   });
 
   it('LoginScreen wires Rauthy SSO button to auth.openRauthySso() and AboutScreen displays localized API endpoint', async () => {
