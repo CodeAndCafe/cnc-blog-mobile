@@ -2,6 +2,7 @@
   display: flex;
   align-items: center;
   flex-shrink: 0;
+  overflow: visible;
 }
 
 .brand-logo--header {
@@ -24,6 +25,35 @@
 
 .brand-logo--badge-compact {
   gap: 0;
+}
+
+.brand-logo-mark-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: visible;
+}
+
+.brand-logo-mark-wrap--header {
+  width: 26px;
+  height: 26px;
+}
+
+.brand-logo-mark-wrap--auth {
+  width: 56px;
+  height: 56px;
+}
+
+.brand-logo-mark-wrap--badge {
+  width: 34px;
+  height: 34px;
+}
+
+.brand-logo-mark-wrap--badge-compact {
+  width: 30px;
+  height: 30px;
 }
 
 .brand-logo-mark {
@@ -49,6 +79,24 @@
 .brand-logo-mark--badge-compact {
   width: 30px;
   height: 30px;
+}
+
+.brand-logo-snow-cap {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.brand-logo-snow-cap--fallback {
+  top: -3px;
+}
+
+.brand-logo-snow-cap--auth.brand-logo-snow-cap--fallback {
+  top: -5px;
 }
 
 .brand-logo-fallback {
@@ -104,10 +152,38 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  overflow: visible;
 }
 
 .brand-logo-text-col--center {
   align-items: center;
+}
+
+.brand-logo-wordmark-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  overflow: visible;
+}
+
+.brand-logo-wordmark-snow {
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  width: calc(100% + 2px);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.brand-logo-wordmark-snow--header {
+  top: -1px;
+  height: 9.5px;
+}
+
+.brand-logo-wordmark-snow--auth {
+  top: -2px;
+  height: 13px;
 }
 
 .brand-logo-wordmark {

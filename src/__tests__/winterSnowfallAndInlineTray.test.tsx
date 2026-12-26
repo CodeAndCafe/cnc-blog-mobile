@@ -7,6 +7,7 @@ import { act, createEvent, fireEvent, render, waitFor } from '@lynx-js/react/tes
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { setApiBaseUrl, setAuthToken } from '../api/client';
+import { BrandLogo } from '../components/BrandLogo';
 import { NavIcon } from '../components/NavIcons';
 import {
   DEFAULT_KEYBOARD_HEIGHT_PX,
@@ -599,15 +600,39 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
       path.join(PROJECT_ROOT, 'src', 'lib', 'keyboardMetrics.ts'),
       'utf8',
     );
+    const brandLogoTsx = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'src', 'components', 'BrandLogo.tsx'),
+      'utf8',
+    );
+    const brandLogoScss = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'src', 'components', 'BrandLogo.scss'),
+      'utf8',
+    );
+    const headerBarScss = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'src', 'components', 'HeaderBar.scss'),
+      'utf8',
+    );
+    const authScreensScss = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'src', 'screens', 'AuthScreens.scss'),
+      'utf8',
+    );
 
     expect(snowfallCss).toContain('position: fixed;');
+    expect(snowfallCss).toContain('z-index: 12;');
     expect(snowfallCss).toContain('pointer-events: none;');
     expect(snowfallTsx).toContain('MAX_DPR = 1.5');
-    expect(snowfallTsx).toContain('MIN_FLAKES = 40');
-    expect(snowfallTsx).toContain('MAX_FLAKES = 55');
+    expect(snowfallTsx).toContain('MIN_FLAKES = 14');
+    expect(snowfallTsx).toContain('MAX_FLAKES = 18');
+    expect(snowfallTsx).toContain('SPRITE_SIZE = 64');
+    expect(snowfallTsx).toContain('DRAW_SCALE = 2.15');
+    expect(snowfallTsx).not.toContain('radius * 3.1');
+    expect(snowfallTsx).toContain('CONTENT_ZONE_ALPHA_FACTOR = 0.55');
+    expect(snowfallTsx).toContain('drawSixPointCrystalPaths');
     expect(snowfallTsx).toContain('document.hidden');
     expect(snowfallTsx).toContain('prefers-reduced-motion: reduce');
     expect(snowfallTsx).toContain("theme === 'dark'");
+    expect(brandLogoScss).toContain('overflow: visible;');
+    expect(headerBarScss).toContain('overflow: visible;');
 
     expect(androidShellApp).toContain('WinterSnowfallOverlay');
     expect(androidShellApp).toContain("case 'snowfall.set'");
@@ -632,9 +657,91 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
       ['keyboardMetrics.ts', keyboardMetricsTs],
       ['android-web-shell/src/App.tsx', androidShellApp],
       ['web-preview/src/App.tsx', webPreviewApp],
+      ['BrandLogo.tsx', brandLogoTsx],
+      ['BrandLogo.scss', brandLogoScss],
+      ['HeaderBar.scss', headerBarScss],
+      ['AuthScreens.scss', authScreensScss],
     ] as const) {
       expect(content, `Unexpected em/en dash in ${label}`).not.toMatch(/[\u2013\u2014]/);
     }
+  });
+
+  it('renders snow cap overlays on BrandLogo when snowfallEnabled is true and hides them when snowfallEnabled is false across header and auth variants', async () => {
+    function BrandLogoToggleHarness() {
+      const { toggleSnowfall } = useApp();
+      return (
+        <view>
+          <view className="test-toggle-snow-btn" bindtap={toggleSnowfall} />
+          <BrandLogo variant="header" />
+          <BrandLogo variant="auth" showTagline />
+          <BrandLogo variant="badge" />
+        </view>
+      );
+    }
+
+    const darkView = render(
+      <AppProvider initialTheme="dark" initialLocale="en">
+        <BrandLogoToggleHarness />
+      </AppProvider>,
+    );
+
+    // Default snowfallEnabled === true -> snow caps visible on header, auth, and badge
+    const headerCap = darkView.container.querySelector('.brand-logo-snow-cap--header');
+    const authCap = darkView.container.querySelector('.brand-logo-snow-cap--auth');
+    const badgeCap = darkView.container.querySelector('.brand-logo-snow-cap--badge');
+    const headerWordmarkSnow = darkView.container.querySelector('.brand-logo-wordmark-snow--header');
+    const authWordmarkSnow = darkView.container.querySelector('.brand-logo-wordmark-snow--auth');
+
+    expect(headerCap).not.toBeNull();
+    expect(authCap).not.toBeNull();
+    expect(badgeCap).not.toBeNull();
+    expect(headerWordmarkSnow).not.toBeNull();
+    expect(authWordmarkSnow).not.toBeNull();
+
+    expect(headerCap?.tagName.toLowerCase()).toBe('image');
+    expect(headerCap?.getAttribute('src')?.startsWith('data:image/svg+xml;utf8,')).toBe(true);
+    expect(headerWordmarkSnow?.tagName.toLowerCase()).toBe('image');
+    expect(headerWordmarkSnow?.getAttribute('src')?.startsWith('data:image/svg+xml;utf8,')).toBe(true);
+
+    // Toggle snowfallEnabled OFF -> hides all BrandLogo snow caps cleanly
+    fireEvent.tap(darkView.container.querySelector('.test-toggle-snow-btn')!);
+    await waitFor(() => {
+      expect(darkView.container.querySelector('.brand-logo-snow-cap')).toBeNull();
+      expect(darkView.container.querySelector('.brand-logo-wordmark-snow')).toBeNull();
+    });
+
+    // Toggle snowfallEnabled back ON -> restores snow caps
+    fireEvent.tap(darkView.container.querySelector('.test-toggle-snow-btn')!);
+    await waitFor(() => {
+      expect(darkView.container.querySelector('.brand-logo-snow-cap--header')).not.toBeNull();
+      expect(darkView.container.querySelector('.brand-logo-snow-cap--auth')).not.toBeNull();
+      expect(darkView.container.querySelector('.brand-logo-wordmark-snow--header')).not.toBeNull();
+      expect(darkView.container.querySelector('.brand-logo-wordmark-snow--auth')).not.toBeNull();
+    });
+    darkView.unmount();
+
+    // Light theme uses crisp light frost outline and respects explicit winterSnow prop override
+    const lightView = render(
+      <AppProvider initialTheme="light" initialLocale="en">
+        <BrandLogo variant="header" />
+      </AppProvider>,
+    );
+    const lightCapSrc =
+      lightView.container.querySelector('.brand-logo-snow-cap--header')?.getAttribute('src') ?? '';
+    expect(lightCapSrc.startsWith('data:image/svg+xml;utf8,')).toBe(true);
+    const decodedLightSvg = decodeURIComponent(lightCapSrc.slice('data:image/svg+xml;utf8,'.length));
+    expect(decodedLightSvg).toContain('#88B0D8');
+    lightView.unmount();
+
+    const overrideOffView = render(
+      <AppProvider initialTheme="dark" initialLocale="en">
+        <BrandLogo variant="header" winterSnow={false} />
+        <BrandLogo variant="auth" winterSnow={false} />
+      </AppProvider>,
+    );
+    expect(overrideOffView.container.querySelector('.brand-logo-snow-cap')).toBeNull();
+    expect(overrideOffView.container.querySelector('.brand-logo-wordmark-snow')).toBeNull();
+    overrideOffView.unmount();
   });
 
   it('survives IME shrink-before-metrics race without clobbering tray height, and resets baseline on orientation change without persisting bogus keyboard height', async () => {
