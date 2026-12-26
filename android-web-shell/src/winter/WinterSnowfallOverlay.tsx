@@ -28,12 +28,12 @@ interface Snowflake {
 }
 
 const MAX_DPR = 1.5;
-const MIN_FLAKES = 14;
-const MAX_FLAKES = 18;
+const MIN_FLAKES = 26;
+const MAX_FLAKES = 34;
 const MAX_DT_SECONDS = 0.05;
 const SPRITE_SIZE = 64;
-const DRAW_SCALE = 2.15;
-const CONTENT_ZONE_ALPHA_FACTOR = 0.55;
+const DRAW_SCALE = 2.25;
+const CONTENT_ZONE_ALPHA_FACTOR = 0.78;
 
 function detectReducedMotion(): boolean {
   try {
@@ -56,7 +56,7 @@ function smoothstep(edge0: number, edge1: number, x: number): number {
 
 function computeFlakeCount(width: number, height: number): number {
   const area = Math.max(1, width * height);
-  const scaled = Math.round(area / 21000);
+  const scaled = Math.round(area / 11000);
   return Math.max(MIN_FLAKES, Math.min(MAX_FLAKES, scaled));
 }
 
@@ -89,10 +89,10 @@ function computeContentProtectionFactor(
 
 function pickEdgeFavoredX(width: number): number {
   const edgeRoll = Math.random();
-  if (edgeRoll < 0.28) {
+  if (edgeRoll < 0.18) {
     return Math.random() * width * 0.24;
   }
-  if (edgeRoll < 0.56) {
+  if (edgeRoll < 0.36) {
     return width * (0.76 + Math.random() * 0.24);
   }
   return Math.random() * width;
@@ -170,32 +170,29 @@ function createFlakeSprite(theme: SnowfallThemeMode, variant: number): HTMLCanva
       ctx.arc(center, center, 28, 0, Math.PI * 2);
       ctx.fill();
     } else {
-      // Light mode: luminous pearl-white core with whisper-thin cool frost outline
+      // Light mode: crisp frosted sky-ice core + clean icy outline so flakes stay legible on bright themes
       const shadowGrad = ctx.createRadialGradient(center, center + 1.5, 14, center, center + 1.5, 30);
-      shadowGrad.addColorStop(0, 'rgba(100, 130, 168, 0.16)');
-      shadowGrad.addColorStop(1, 'rgba(100, 130, 168, 0)');
+      shadowGrad.addColorStop(0, 'rgba(42, 82, 136, 0.24)');
+      shadowGrad.addColorStop(1, 'rgba(42, 82, 136, 0)');
       ctx.fillStyle = shadowGrad;
       ctx.beginPath();
       ctx.arc(center, center + 1.5, 30, 0, Math.PI * 2);
       ctx.fill();
 
-      const coreGrad = ctx.createRadialGradient(center - 2, center - 2, 1, center, center, 22);
+      const coreGrad = ctx.createRadialGradient(center - 2, center - 2, 1, center, center, 21);
       coreGrad.addColorStop(0, '#FFFFFF');
-      coreGrad.addColorStop(0.68, 'rgba(255, 255, 255, 0.98)');
-      coreGrad.addColorStop(1, 'rgba(220, 236, 252, 0.96)');
+      coreGrad.addColorStop(0.38, 'rgba(228, 242, 255, 0.98)');
+      coreGrad.addColorStop(0.75, 'rgba(150, 196, 240, 0.96)');
+      coreGrad.addColorStop(1, 'rgba(102, 158, 218, 0.94)');
       ctx.fillStyle = coreGrad;
       ctx.beginPath();
-      ctx.arc(center, center, 22, 0, Math.PI * 2);
+      ctx.arc(center, center, 21, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = 'rgba(148, 178, 210, 0.52)';
-      ctx.lineWidth = 7.2;
+      ctx.strokeStyle = 'rgba(66, 120, 188, 0.9)';
+      ctx.lineWidth = 6.2;
       ctx.beginPath();
-      ctx.arc(center, center, 22, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.lineWidth = 4.2;
-      ctx.beginPath();
-      ctx.arc(center, center, 22, 0, Math.PI * 2);
+      ctx.arc(center, center, 21, 0, Math.PI * 2);
       ctx.stroke();
     }
     return canvas;
@@ -221,30 +218,27 @@ function createFlakeSprite(theme: SnowfallThemeMode, variant: number): HTMLCanva
       ctx.fill();
     } else {
       const haloGrad = ctx.createRadialGradient(center, center + 1.5, 16, center, center + 1.5, 30);
-      haloGrad.addColorStop(0, 'rgba(100, 130, 168, 0.16)');
-      haloGrad.addColorStop(1, 'rgba(100, 130, 168, 0)');
+      haloGrad.addColorStop(0, 'rgba(42, 82, 136, 0.24)');
+      haloGrad.addColorStop(1, 'rgba(42, 82, 136, 0)');
       ctx.fillStyle = haloGrad;
       ctx.beginPath();
       ctx.arc(center, center + 1.5, 30, 0, Math.PI * 2);
       ctx.fill();
 
-      const bodyGrad = ctx.createRadialGradient(center - 2.5, center - 2.5, 2, center, center, 23);
+      const bodyGrad = ctx.createRadialGradient(center - 2.5, center - 2.5, 2, center, center, 22);
       bodyGrad.addColorStop(0, '#FFFFFF');
-      bodyGrad.addColorStop(0.64, 'rgba(250, 253, 255, 0.98)');
-      bodyGrad.addColorStop(1, 'rgba(218, 235, 250, 0.94)');
+      bodyGrad.addColorStop(0.36, 'rgba(232, 244, 255, 0.98)');
+      bodyGrad.addColorStop(0.74, 'rgba(152, 198, 240, 0.96)');
+      bodyGrad.addColorStop(1, 'rgba(104, 160, 220, 0.94)');
       ctx.fillStyle = bodyGrad;
       ctx.beginPath();
-      ctx.arc(center, center, 23, 0, Math.PI * 2);
+      ctx.arc(center, center, 22, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = 'rgba(148, 178, 210, 0.52)';
-      ctx.lineWidth = 6.2;
+      ctx.strokeStyle = 'rgba(68, 122, 190, 0.9)';
+      ctx.lineWidth = 5.6;
       ctx.beginPath();
-      ctx.arc(center, center, 23, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.lineWidth = 3.6;
-      ctx.beginPath();
-      ctx.arc(center, center, 23, 0, Math.PI * 2);
+      ctx.arc(center, center, 22, 0, Math.PI * 2);
       ctx.stroke();
     }
     return canvas;
@@ -273,32 +267,32 @@ function createFlakeSprite(theme: SnowfallThemeMode, variant: number): HTMLCanva
     ctx.arc(center, center, 3.4, 0, Math.PI * 2);
     ctx.fill();
   } else {
-    // Ultra-faint cool shadow underneath so crystal stays crisp over bright surfaces
+    // Crisp soft icy shadow underneath so lacy crystal stands out cleanly on bright surfaces
     ctx.save();
-    ctx.translate(0, 1.4);
+    ctx.translate(0, 1.5);
     drawSixPointCrystalPaths(ctx, center);
-    ctx.strokeStyle = 'rgba(100, 130, 168, 0.16)';
-    ctx.lineWidth = 7.2;
+    ctx.strokeStyle = 'rgba(42, 82, 136, 0.24)';
+    ctx.lineWidth = 7.4;
     ctx.stroke();
     ctx.restore();
 
-    // Whisper-thin cool frost outline (layered subtly so hairline survives 2x downsampling)
+    // Crisp winter-blue frost outline + icy sky body + bright snow inner core
     drawSixPointCrystalPaths(ctx, center);
-    ctx.strokeStyle = 'rgba(148, 178, 210, 0.52)';
-    ctx.lineWidth = 6.4;
+    ctx.strokeStyle = 'rgba(62, 116, 184, 0.92)';
+    ctx.lineWidth = 6.8;
     ctx.stroke();
+    ctx.strokeStyle = 'rgba(98, 156, 220, 0.96)';
     ctx.lineWidth = 4.6;
     ctx.stroke();
 
-    // Luminous pearl-white crystal core
     drawSixPointCrystalPaths(ctx, center);
     ctx.strokeStyle = '#FFFFFF';
-    ctx.lineWidth = 2.3;
+    ctx.lineWidth = 1.9;
     ctx.stroke();
 
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.arc(center, center, 3.2, 0, Math.PI * 2);
+    ctx.arc(center, center, 2.9, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -323,19 +317,19 @@ function rollLayer(stratifiedIndex?: number, totalCount?: number): FlakeLayer {
     totalCount > 0
   ) {
     const ratio = (stratifiedIndex + 0.5) / totalCount;
-    if (ratio < 0.55) {
+    if (ratio < 0.36) {
       return 'far';
     }
-    if (ratio < 0.85) {
+    if (ratio < 0.68) {
       return 'mid';
     }
     return 'near';
   }
   const roll = Math.random();
-  if (roll < 0.55) {
+  if (roll < 0.36) {
     return 'far';
   }
-  if (roll < 0.85) {
+  if (roll < 0.68) {
     return 'mid';
   }
   return 'near';
@@ -343,12 +337,12 @@ function rollLayer(stratifiedIndex?: number, totalCount?: number): FlakeLayer {
 
 function sampleLayerAlpha(layer: FlakeLayer, theme: SnowfallThemeMode): number {
   if (layer === 'far') {
-    return theme === 'dark' ? 0.18 + Math.random() * 0.1 : 0.22 + Math.random() * 0.06;
+    return theme === 'dark' ? 0.38 + Math.random() * 0.14 : 0.56 + Math.random() * 0.14;
   }
   if (layer === 'mid') {
-    return theme === 'dark' ? 0.26 + Math.random() * 0.1 : 0.3 + Math.random() * 0.06;
+    return theme === 'dark' ? 0.52 + Math.random() * 0.16 : 0.68 + Math.random() * 0.14;
   }
-  return theme === 'dark' ? 0.34 + Math.random() * 0.1 : 0.32 + Math.random() * 0.06;
+  return theme === 'dark' ? 0.66 + Math.random() * 0.16 : 0.8 + Math.random() * 0.12;
 }
 
 function createSnowflake(
@@ -369,30 +363,30 @@ function createSnowflake(
   let spinSpeed: number;
 
   if (layer === 'far') {
-    // Far powder dust (~55%): tiny delicate specs
-    radius = 0.9 + Math.random() * 0.5;
-    speedY = 10 + Math.random() * 6;
-    swayAmp = 4 + Math.random() * 5;
-    swayFreq = 0.28 + Math.random() * 0.34;
-    windDrift = 1.5 + Math.random() * 3.5;
+    // Far powder dust (~36%): crisp delicate specks
+    radius = 1.4 + Math.random() * 0.6;
+    speedY = 14 + Math.random() * 8;
+    swayAmp = 5 + Math.random() * 6;
+    swayFreq = 0.3 + Math.random() * 0.36;
+    windDrift = 2.0 + Math.random() * 4.0;
     spriteIndex = 0;
     spinSpeed = 0;
   } else if (layer === 'mid') {
-    // Mid soft flakes (~30%): serene drifting flakes
-    radius = 1.5 + Math.random() * 0.6;
-    speedY = 15 + Math.random() * 7;
-    swayAmp = 6 + Math.random() * 6;
-    swayFreq = 0.32 + Math.random() * 0.38;
-    windDrift = 2.2 + Math.random() * 4.2;
+    // Mid soft flakes (~32%): serene drifting flakes
+    radius = 2.1 + Math.random() * 0.8;
+    speedY = 20 + Math.random() * 10;
+    swayAmp = 7 + Math.random() * 7;
+    swayFreq = 0.34 + Math.random() * 0.4;
+    windDrift = 2.6 + Math.random() * 4.8;
     spriteIndex = 1;
     spinSpeed = 0;
   } else {
-    // Near fine 6-point crystal (~15%): slow-spinning delicate ice star
-    radius = 2.4 + Math.random() * 0.8;
-    speedY = 20 + Math.random() * 10;
-    swayAmp = 8 + Math.random() * 7;
-    swayFreq = 0.35 + Math.random() * 0.4;
-    windDrift = 2.8 + Math.random() * 4.8;
+    // Near fine 6-point crystal (~32%): slow-spinning delicate ice star
+    radius = 3.4 + Math.random() * 1.4;
+    speedY = 26 + Math.random() * 12;
+    swayAmp = 9 + Math.random() * 8;
+    swayFreq = 0.36 + Math.random() * 0.42;
+    windDrift = 3.2 + Math.random() * 5.2;
     spriteIndex = 2;
     spinSpeed = (Math.random() < 0.5 ? -1 : 1) * (0.22 + Math.random() * 0.36);
   }

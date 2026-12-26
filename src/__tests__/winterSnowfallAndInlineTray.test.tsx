@@ -621,12 +621,12 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
     expect(snowfallCss).toContain('z-index: 12;');
     expect(snowfallCss).toContain('pointer-events: none;');
     expect(snowfallTsx).toContain('MAX_DPR = 1.5');
-    expect(snowfallTsx).toContain('MIN_FLAKES = 14');
-    expect(snowfallTsx).toContain('MAX_FLAKES = 18');
+    expect(snowfallTsx).toContain('MIN_FLAKES = 26');
+    expect(snowfallTsx).toContain('MAX_FLAKES = 34');
     expect(snowfallTsx).toContain('SPRITE_SIZE = 64');
-    expect(snowfallTsx).toContain('DRAW_SCALE = 2.15');
+    expect(snowfallTsx).toContain('DRAW_SCALE = 2.25');
     expect(snowfallTsx).not.toContain('radius * 3.1');
-    expect(snowfallTsx).toContain('CONTENT_ZONE_ALPHA_FACTOR = 0.55');
+    expect(snowfallTsx).toContain('CONTENT_ZONE_ALPHA_FACTOR = 0.78');
     expect(snowfallTsx).toContain('drawSixPointCrystalPaths');
     expect(snowfallTsx).toContain('document.hidden');
     expect(snowfallTsx).toContain('prefers-reduced-motion: reduce');
