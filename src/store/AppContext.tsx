@@ -40,6 +40,7 @@ import {
 } from '../api/client';
 import { getNextLocale, translate } from '../i18n';
 import { isOptimisticStickerMessageId } from '../lib/chatStickers';
+import { isWinterSnowSeason, msUntilNextLocalMidnight } from '../lib/winterSeason';
 import {
   DEFAULT_THEME_PRESET,
   getPresetPaletteColors,
@@ -95,6 +96,7 @@ export interface AppContextValue {
   setThemePreset: (preset: ThemePresetId) => void;
   setTheme: (mode: ThemeMode) => void;
   toggleTheme: () => void;
+  isWinterSeason: boolean;
   snowfallEnabled: boolean;
   setSnowfallEnabled: (enabled: boolean) => void;
   toggleSnowfall: () => void;
@@ -427,7 +429,7 @@ function readPersistedSnowfallEnabled(): boolean | undefined {
   return undefined;
 }
 
-function syncSnowfallDomAndStorage(enabled: boolean): void {
+function syncSnowfallDomAndStorage(enabled: boolean, inWinterSeason: boolean): void {
   try {
     const win =
       typeof window !== 'undefined' ? (window as unknown as SystemThemeWindowLike) : undefined;
@@ -440,7 +442,7 @@ function syncSnowfallDomAndStorage(enabled: boolean): void {
   }
   try {
     if (typeof document !== 'undefined' && document.documentElement) {
-      document.documentElement.dataset.snowfall = enabled ? 'on' : 'off';
+      document.documentElement.dataset.snowfall = enabled && inWinterSeason ? 'on' : 'off';
     }
   } catch {
     // Ignore DOM dataset errors in worker-only runtimes
@@ -950,6 +952,7 @@ export interface AppProviderProps {
   initialTheme?: ThemeMode;
   initialThemePreference?: ThemePreference;
   initialThemePreset?: ThemePresetId;
+  initialWinterSeason?: boolean;
   initialSnowfallEnabled?: boolean;
   initialLocale?: LanguageCode;
   initialRoute?: ScreenRoute;
@@ -960,6 +963,7 @@ export function AppProvider({
   initialTheme,
   initialThemePreference,
   initialThemePreset,
+  initialWinterSeason,
   initialSnowfallEnabled,
   initialLocale,
   initialRoute,
@@ -1020,6 +1024,12 @@ export function AppProvider({
   );
   const themePresetRef = useRef<ThemePresetId>(themePreset);
   themePresetRef.current = themePreset;
+
+  const [isWinterSeason, setIsWinterSeason] = useState<boolean>(
+    () => initialWinterSeason ?? isWinterSnowSeason(),
+  );
+  const isWinterSeasonRef = useRef<boolean>(isWinterSeason);
+  isWinterSeasonRef.current = isWinterSeason;
 
   const [snowfallEnabled, setSnowfallEnabledState] = useState<boolean>(
     () =>
@@ -1336,17 +1346,65 @@ export function AppProvider({
     });
   }, [theme, themePreference, themePreset]);
 
-  // Keep host snowfall overlay synced with persisted snowfall preference
+  // Refresh annual winter snowfall window (Dec 10 - Jan 6) at local midnight and foreground resume
+  useEffect(() => {
+    if (initialWinterSeason !== undefined) {
+      return;
+    }
+
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const syncSeason = () => {
+      const next = isWinterSnowSeason();
+      isWinterSeasonRef.current = next;
+      setIsWinterSeason((prev) => (prev === next ? prev : next));
+    };
+
+    const scheduleMidnightSync = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+      timerId = setTimeout(() => {
+        syncSeason();
+        scheduleMidnightSync();
+      }, msUntilNextLocalMidnight());
+    };
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        syncSeason();
+        scheduleMidnightSync();
+      }
+    };
+
+    syncSeason();
+    scheduleMidnightSync();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    return () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+    };
+  }, [initialWinterSeason]);
+
+  // Keep host snowfall overlay synced with persisted snowfall preference and seasonal window
   useEffect(() => {
     callNativeBridge('snowfall.set', { enabled: snowfallEnabled });
     try {
       if (typeof document !== 'undefined' && document.documentElement) {
-        document.documentElement.dataset.snowfall = snowfallEnabled ? 'on' : 'off';
+        document.documentElement.dataset.snowfall =
+          isWinterSeason && snowfallEnabled ? 'on' : 'off';
       }
     } catch {
       // Ignore DOM dataset errors in worker-only runtimes
     }
-  }, [snowfallEnabled]);
+  }, [isWinterSeason, snowfallEnabled]);
 
   // Keep Android OnBackPressedCallback synced with back-navigation availability
   useEffect(() => {
@@ -1409,7 +1467,7 @@ export function AppProvider({
     snowfallEnabledRef.current = next;
     persistStorageKey('snowfallEnabled', next ? 'true' : 'false');
     callNativeBridge('snowfall.set', { enabled: next });
-    syncSnowfallDomAndStorage(next);
+    syncSnowfallDomAndStorage(next, isWinterSeasonRef.current);
   }, []);
 
   const toggleSnowfall = useCallback(() => {
@@ -3545,6 +3603,7 @@ export function AppProvider({
       setThemePreset,
       setTheme,
       toggleTheme,
+      isWinterSeason,
       snowfallEnabled,
       setSnowfallEnabled,
       toggleSnowfall,
@@ -3634,6 +3693,7 @@ export function AppProvider({
       setThemePreset,
       setTheme,
       toggleTheme,
+      isWinterSeason,
       snowfallEnabled,
       setSnowfallEnabled,
       toggleSnowfall,

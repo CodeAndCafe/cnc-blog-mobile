@@ -17,6 +17,18 @@ import {
 } from '../lib/keyboardMetrics';
 import { resetChatStickerStateForTest } from '../lib/chatStickers';
 import { resetRecentEmojisForTest } from '../lib/emojiCatalog';
+import {
+  WINTER_SNOW_END_DAY,
+  WINTER_SNOW_END_MONTH,
+  WINTER_SNOW_START_DAY,
+  WINTER_SNOW_START_MONTH,
+  isWinterSnowSeason,
+  msUntilNextLocalMidnight,
+} from '../lib/winterSeason';
+import {
+  isWinterSnowSeason as isShellWinterSnowSeason,
+  msUntilNextLocalMidnight as shellMsUntilNextLocalMidnight,
+} from '../../android-web-shell/src/winter/winterSeason';
 import { LoginScreen } from '../screens/AuthScreens';
 import { ChatScreen } from '../screens/ChatScreen';
 import { AppProvider, useApp } from '../store/AppContext';
@@ -221,6 +233,8 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
   }
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 26, 12, 0, 0));
     const lynxObj = getLynxObj();
     prevGlobalProps = lynxObj.__globalProps;
     prevCreateSelectorQuery = lynxObj.createSelectorQuery;
@@ -267,6 +281,7 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
     setAuthToken(null);
     resetRecentEmojisForTest();
     resetChatStickerStateForTest();
+    vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
@@ -617,6 +632,15 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
       'utf8',
     );
 
+    const winterSeasonTs = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'src', 'lib', 'winterSeason.ts'),
+      'utf8',
+    );
+    const shellWinterSeasonTs = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'winter', 'winterSeason.ts'),
+      'utf8',
+    );
+
     expect(snowfallCss).toContain('position: fixed;');
     expect(snowfallCss).toContain('z-index: 12;');
     expect(snowfallCss).toContain('pointer-events: none;');
@@ -630,6 +654,7 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
     expect(snowfallTsx).toContain('drawSixPointCrystalPaths');
     expect(snowfallTsx).toContain('document.hidden');
     expect(snowfallTsx).toContain('prefers-reduced-motion: reduce');
+    expect(snowfallTsx).toContain('isWinterSnowSeason');
     expect(snowfallTsx).toContain("theme === 'dark'");
     expect(brandLogoScss).toContain('overflow: visible;');
     expect(headerBarScss).toContain('overflow: visible;');
@@ -661,6 +686,8 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
       ['BrandLogo.scss', brandLogoScss],
       ['HeaderBar.scss', headerBarScss],
       ['AuthScreens.scss', authScreensScss],
+      ['winterSeason.ts', winterSeasonTs],
+      ['android-web-shell/winterSeason.ts', shellWinterSeasonTs],
     ] as const) {
       expect(content, `Unexpected em/en dash in ${label}`).not.toMatch(/[\u2013\u2014]/);
     }
@@ -893,5 +920,88 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
     });
 
     fallbackRender.unmount();
+  });
+
+  it('activates annual winter snowfall strictly from Dec 10 through Jan 6 every year and hides snow + toggle outside season without overwriting user preference', () => {
+    expect(WINTER_SNOW_START_MONTH).toBe(12);
+    expect(WINTER_SNOW_START_DAY).toBe(10);
+    expect(WINTER_SNOW_END_MONTH).toBe(1);
+    expect(WINTER_SNOW_END_DAY).toBe(6);
+
+    const cases: Array<[Date, boolean]> = [
+      [new Date(2026, 11, 9, 23, 59, 59), false],
+      [new Date(2026, 11, 10, 0, 0, 0), true],
+      [new Date(2026, 11, 26, 12, 0, 0), true],
+      [new Date(2026, 11, 31, 23, 59, 59), true],
+      [new Date(2027, 0, 1, 0, 0, 0), true],
+      [new Date(2027, 0, 6, 23, 59, 59), true],
+      [new Date(2027, 0, 7, 0, 0, 0), false],
+      [new Date(2027, 6, 15, 12, 0, 0), false],
+      [new Date(2027, 11, 10, 0, 0, 0), true],
+      [new Date(2028, 0, 6, 23, 59, 59), true],
+      [new Date(2028, 0, 7, 0, 0, 0), false],
+    ];
+
+    for (const [date, expected] of cases) {
+      expect(isWinterSnowSeason(date), date.toISOString()).toBe(expected);
+      expect(isShellWinterSnowSeason(date), date.toISOString()).toBe(expected);
+    }
+
+    expect(isWinterSnowSeason(new Date('invalid'))).toBe(false);
+    expect(isShellWinterSnowSeason(new Date('invalid'))).toBe(false);
+
+    const midnightDelay = msUntilNextLocalMidnight(new Date(2026, 11, 9, 23, 59, 50));
+    expect(midnightDelay).toBe(11_000);
+    expect(shellMsUntilNextLocalMidnight(new Date(2026, 11, 9, 23, 59, 50))).toBe(11_000);
+
+    // Move system date outside the annual window (Jan 7, 2027) with persisted preference = true
+    window.localStorage.setItem('codeandcafe_mobile_snowfallEnabled', 'true');
+    vi.setSystemTime(new Date(2027, 0, 7, 8, 30, 0));
+
+    let observedInSeason = true;
+    let observedPref = false;
+    function OffSeasonProbe() {
+      const { isWinterSeason, snowfallEnabled } = useApp();
+      observedInSeason = isWinterSeason;
+      observedPref = snowfallEnabled;
+      return (
+        <view>
+          <BrandLogo variant="header" />
+          <LoginScreen />
+        </view>
+      );
+    }
+
+    const offSeasonView = render(
+      <AppProvider initialLocale="en">
+        <OffSeasonProbe />
+      </AppProvider>,
+    );
+
+    expect(observedInSeason).toBe(false);
+    expect(observedPref).toBe(true);
+    expect(document.documentElement.dataset.snowfall).toBe('off');
+    expect(offSeasonView.container.querySelector('.account-snowfall-row')).toBeNull();
+    expect(offSeasonView.container.querySelector('.brand-logo-snow-cap')).toBeNull();
+    expect(offSeasonView.container.querySelector('.brand-logo-wordmark-snow')).toBeNull();
+    // User preference stays preserved for next December 10!
+    expect(window.localStorage.getItem('codeandcafe_mobile_snowfallEnabled')).toBe('true');
+    offSeasonView.unmount();
+
+    // Move system date into next year's Dec 10 window -> snow + logo caps + toggle automatically return!
+    vi.setSystemTime(new Date(2027, 11, 10, 0, 5, 0));
+    const nextSeasonView = render(
+      <AppProvider initialLocale="en">
+        <OffSeasonProbe />
+      </AppProvider>,
+    );
+
+    expect(observedInSeason).toBe(true);
+    expect(observedPref).toBe(true);
+    expect(document.documentElement.dataset.snowfall).toBe('on');
+    expect(nextSeasonView.container.querySelector('.account-snowfall-row')).not.toBeNull();
+    expect(nextSeasonView.container.querySelector('.brand-logo-snow-cap--header')).not.toBeNull();
+    expect(nextSeasonView.container.querySelector('.brand-logo-wordmark-snow--header')).not.toBeNull();
+    nextSeasonView.unmount();
   });
 });

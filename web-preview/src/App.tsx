@@ -29,6 +29,7 @@ import {
 } from '../../android-web-shell/src/media/mediaBridgeTypes';
 import { MediaViewerOverlay } from '../../android-web-shell/src/media/MediaViewerOverlay';
 import { WinterSnowfallOverlay } from '../../android-web-shell/src/winter/WinterSnowfallOverlay';
+import { isWinterSnowSeason } from '../../android-web-shell/src/winter/winterSeason';
 
 type ViewportMode = 'mobile' | 'fullscreen';
 type BundleStatus = 'loading' | 'ready' | 'error';
@@ -248,7 +249,8 @@ function parseSnowfallEnabled(raw: unknown): boolean {
 
 function applySnowfallDomState(enabled: boolean): void {
   try {
-    document.documentElement.dataset.snowfall = enabled ? 'on' : 'off';
+    document.documentElement.dataset.snowfall =
+      enabled && isWinterSnowSeason() ? 'on' : 'off';
   } catch {
     // Ignore DOM attribute errors.
   }

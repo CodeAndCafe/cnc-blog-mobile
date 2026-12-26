@@ -270,6 +270,7 @@ function PreferencesCard() {
     themePreset,
     setThemePreference,
     setThemePreset,
+    isWinterSeason,
     snowfallEnabled,
     toggleSnowfall,
     locale,
@@ -580,44 +581,48 @@ function PreferencesCard() {
 
         <view className="account-row-divider account-row-divider--inset" />
 
-        <view
-          className="account-list-row account-snowfall-row"
-          accessibility-element={true}
-          accessibility-label={t('pages.profile.winterSnowfallTitle')}
-          accessibility-traits={snowfallEnabled ? 'selected' : 'button'}
-          bindtap={toggleSnowfall}
-        >
-          <view className="account-row-icon account-row-icon--accent">
-            <NavIcon name="snowflake" size={16} color="var(--accent-ink)" />
-          </view>
-
-          <view className="account-row-content">
-            <text className="account-row-title account-row-title--single" text-maxline="1">
-              {t('pages.profile.winterSnowfallTitle')}
-            </text>
-            <text className="account-row-subtitle account-row-subtitle--single" text-maxline="1">
-              {t('pages.profile.winterSnowfallSubtitle')}
-            </text>
-          </view>
-
-          <view
-            className={
-              snowfallEnabled
-                ? 'profile-bubble-switch profile-bubble-switch--on account-snowfall-switch'
-                : 'profile-bubble-switch account-snowfall-switch'
-            }
-          >
+        {isWinterSeason && (
+          <>
             <view
-              className={
-                snowfallEnabled
-                  ? 'profile-bubble-switch-thumb profile-bubble-switch-thumb--on'
-                  : 'profile-bubble-switch-thumb'
-              }
-            />
-          </view>
-        </view>
+              className="account-list-row account-snowfall-row"
+              accessibility-element={true}
+              accessibility-label={t('pages.profile.winterSnowfallTitle')}
+              accessibility-traits={snowfallEnabled ? 'selected' : 'button'}
+              bindtap={toggleSnowfall}
+            >
+              <view className="account-row-icon account-row-icon--accent">
+                <NavIcon name="snowflake" size={16} color="var(--accent-ink)" />
+              </view>
 
-        <view className="account-row-divider account-row-divider--inset" />
+              <view className="account-row-content">
+                <text className="account-row-title account-row-title--single" text-maxline="1">
+                  {t('pages.profile.winterSnowfallTitle')}
+                </text>
+                <text className="account-row-subtitle account-row-subtitle--single" text-maxline="1">
+                  {t('pages.profile.winterSnowfallSubtitle')}
+                </text>
+              </view>
+
+              <view
+                className={
+                  snowfallEnabled
+                    ? 'profile-bubble-switch profile-bubble-switch--on account-snowfall-switch'
+                    : 'profile-bubble-switch account-snowfall-switch'
+                }
+              >
+                <view
+                  className={
+                    snowfallEnabled
+                      ? 'profile-bubble-switch-thumb profile-bubble-switch-thumb--on'
+                      : 'profile-bubble-switch-thumb'
+                  }
+                />
+              </view>
+            </view>
+
+            <view className="account-row-divider account-row-divider--inset" />
+          </>
+        )}
 
         <LanguageSegmentedRow
           locale={locale}

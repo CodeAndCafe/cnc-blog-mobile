@@ -29,6 +29,7 @@ import {
 } from './media/mediaBridgeTypes';
 import { MediaViewerOverlay } from './media/MediaViewerOverlay';
 import { WinterSnowfallOverlay } from './winter/WinterSnowfallOverlay';
+import { isWinterSnowSeason } from './winter/winterSeason';
 
 type ThemeMode = 'dark' | 'light';
 type ThemePreference = 'system' | 'dark' | 'light';
@@ -355,7 +356,8 @@ function parseSnowfallEnabled(raw: unknown): boolean {
 
 function applySnowfallDomState(enabled: boolean): void {
   try {
-    document.documentElement.dataset.snowfall = enabled ? 'on' : 'off';
+    document.documentElement.dataset.snowfall =
+      enabled && isWinterSnowSeason() ? 'on' : 'off';
   } catch {
     // Ignore DOM attribute errors.
   }

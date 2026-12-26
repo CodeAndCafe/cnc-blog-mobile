@@ -1,6 +1,7 @@
 import { useState } from '@lynx-js/react';
 
 import brandLogoMark from '../assets/brand/logo-mark-512.png';
+import { isWinterSnowSeason } from '../lib/winterSeason';
 import { useOptionalApp } from '../store/AppContext';
 import type { ThemeMode } from '../types/models';
 import './BrandLogo.scss';
@@ -150,7 +151,8 @@ export function BrandLogo({
 }: BrandLogoProps) {
   const [imgError, setImgError] = useState(false);
   const app = useOptionalApp();
-  const showWinterSnow = winterSnow ?? (app?.snowfallEnabled ?? true);
+  const showWinterSnow =
+    winterSnow ?? Boolean(app ? app.isWinterSeason && app.snowfallEnabled : isWinterSnowSeason());
   const theme: ThemeMode = app?.theme ?? 'dark';
 
   const emblemSnowUri = showWinterSnow ? buildEmblemSnowCapUri(theme, imgError) : '';

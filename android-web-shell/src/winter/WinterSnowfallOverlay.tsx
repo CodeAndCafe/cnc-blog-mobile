@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { isWinterSnowSeason, msUntilNextLocalMidnight } from './winterSeason';
 import './WinterSnowfallOverlay.css';
 
 export type SnowfallThemeMode = 'dark' | 'light';
@@ -418,6 +419,58 @@ export function WinterSnowfallOverlay({
   const spritesRef = useRef<HTMLCanvasElement[]>([]);
   const flakesRef = useRef<Snowflake[]>([]);
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => detectReducedMotion());
+  const [inWinterSeason, setInWinterSeason] = useState<boolean>(() => isWinterSnowSeason());
+
+  useEffect(() => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+
+    const syncSeason = () => {
+      const next = isWinterSnowSeason();
+      setInWinterSeason((prev) => (prev === next ? prev : next));
+    };
+
+    const scheduleMidnightSync = () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+      timerId = setTimeout(() => {
+        syncSeason();
+        scheduleMidnightSync();
+      }, msUntilNextLocalMidnight());
+    };
+
+    const handleVisibilityChange = () => {
+      if (typeof document !== 'undefined' && !document.hidden) {
+        syncSeason();
+        scheduleMidnightSync();
+      }
+    };
+
+    syncSeason();
+    scheduleMidnightSync();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
+    return () => {
+      if (timerId !== null) {
+        clearTimeout(timerId);
+      }
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (typeof document !== 'undefined' && document.documentElement) {
+        document.documentElement.dataset.snowfall = enabled && inWinterSeason ? 'on' : 'off';
+      }
+    } catch {
+      // Ignore DOM dataset errors.
+    }
+  }, [enabled, inWinterSeason]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -449,7 +502,7 @@ export function WinterSnowfallOverlay({
     }
   }, [theme]);
 
-  const shouldRender = enabled && !reducedMotion;
+  const shouldRender = enabled && inWinterSeason && !reducedMotion;
 
   useEffect(() => {
     if (!shouldRender) {
