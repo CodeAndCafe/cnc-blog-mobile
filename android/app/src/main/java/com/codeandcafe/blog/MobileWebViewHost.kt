@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Looper
@@ -1135,6 +1136,11 @@ class MobileWebViewHost(
     private fun applyTheme(theme: String, preset: String = vault.getThemePreset()) {
         val isLight = theme == "light"
         val bgColor = resolvePresetCanvasColor(isLight, preset)
+        try {
+            activity.window.setBackgroundDrawable(ColorDrawable(bgColor))
+        } catch (_: Throwable) {
+            // Ignore window background update errors during teardown.
+        }
         rootContainer.setBackgroundColor(bgColor)
         webViewContainer.setBackgroundColor(bgColor)
         webView?.setBackgroundColor(bgColor)

@@ -3,6 +3,7 @@ import { useEffect, useState } from '@lynx-js/react';
 import { resolveMediaUrl, canEditPost } from '../api/client';
 import { useOptionalApp } from '../store/AppContext';
 import type { IPostItem } from '../types/models';
+import { getMobileAvatarImageSources, getMobileCoverImageSources } from '../utils/imageOpt';
 import { resolveLocalizedPost } from '../utils/postLocalization';
 import { formatPostDate, getAuthorInitials } from '../utils/time';
 import { BrandLogo } from './BrandLogo';
@@ -17,6 +18,7 @@ export interface PostCardProps {
   variant?: 'featured' | 'compact';
   showActions?: boolean;
   onTap?: (post: IPostItem) => void;
+  onPrefetch?: (post: IPostItem) => void;
   onSharePost?: (post: IPostItem) => void;
   onDmAuthor?: (post: IPostItem) => void;
   onEditPost?: (post: IPostItem) => void;
@@ -27,6 +29,7 @@ export function PostCard({
   variant = 'featured',
   showActions,
   onTap,
+  onPrefetch,
   onSharePost,
   onDmAuthor,
   onEditPost,
@@ -48,16 +51,28 @@ export function PostCard({
     post.authorProfile?.username,
   );
   const resolvedCoverUrl = resolveMediaUrl(post.image);
+  const coverSources = getMobileCoverImageSources(
+    resolvedCoverUrl,
+    isCompact ? 'compact' : 'featured',
+  );
+  const avatarSources = getMobileAvatarImageSources(authorAvatarUrl, 24);
+  const [useFallbackCover, setUseFallbackCover] = useState(false);
   const [imageError, setImageError] = useState(false);
+  const [useFallbackAvatar, setUseFallbackAvatar] = useState(false);
   const [authorAvatarError, setAuthorAvatarError] = useState(false);
 
   useEffect(() => {
+    setUseFallbackCover(false);
     setImageError(false);
   }, [resolvedCoverUrl]);
 
   useEffect(() => {
+    setUseFallbackAvatar(false);
     setAuthorAvatarError(false);
   }, [authorAvatarUrl]);
+
+  const effectiveCoverSrc = useFallbackCover ? coverSources.fallbackSrc : coverSources.src;
+  const effectiveAvatarSrc = useFallbackAvatar ? avatarSources.fallbackSrc : avatarSources.src;
 
   const shareLabel = app ? app.t('share.button') : 'Share';
   const dmLabel = app ? app.t('chat.dmAuthor') : 'DM Author';
@@ -103,14 +118,21 @@ export function PostCard({
     <view className={isCompact ? 'post-card post-card--compact' : 'post-card post-card--featured'}>
       <view
         className={isCompact ? 'post-card-main post-card-main--compact' : 'post-card-main'}
+        bindtouchstart={onPrefetch ? () => onPrefetch(post) : undefined}
         bindtap={() => onTap?.(post)}
       >
-        {resolvedCoverUrl && !imageError ? (
+        {effectiveCoverSrc && !imageError ? (
           <image
             className={isCompact ? 'post-card-image post-card-image--compact' : 'post-card-image'}
-            src={resolvedCoverUrl}
+            src={effectiveCoverSrc}
             mode="aspectFill"
-            binderror={() => setImageError(true)}
+            binderror={() => {
+              if (coverSources.isOptimized && !useFallbackCover) {
+                setUseFallbackCover(true);
+              } else {
+                setImageError(true);
+              }
+            }}
           />
         ) : (
           <view
@@ -129,12 +151,18 @@ export function PostCard({
             <view className="post-card-meta-row">
               {!!authorLabel && (
                 <view className="post-card-author-wrap">
-                  {authorAvatarUrl && !authorAvatarError ? (
+                  {effectiveAvatarSrc && !authorAvatarError ? (
                     <image
                       className="post-card-author-avatar"
-                      src={authorAvatarUrl}
+                      src={effectiveAvatarSrc}
                       mode="aspectFill"
-                      binderror={() => setAuthorAvatarError(true)}
+                      binderror={() => {
+                        if (avatarSources.isOptimized && !useFallbackAvatar) {
+                          setUseFallbackAvatar(true);
+                        } else {
+                          setAuthorAvatarError(true);
+                        }
+                      }}
                     />
                   ) : (
                     <view className="post-card-author-avatar post-card-author-avatar--fallback">

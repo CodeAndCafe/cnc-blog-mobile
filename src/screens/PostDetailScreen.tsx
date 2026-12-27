@@ -6,10 +6,14 @@ import {
   createPostComment,
   deleteComment,
   deletePost,
+  getCachedPostDetail,
+  getCachedRecentPosts,
   getLynxRuntime,
   getPostComments,
   getPostDetail,
   getPosts,
+  hydratePostDetailCache,
+  prefetchPostDetail,
   resolveMediaUrl,
   subscribePostComments,
   toggleCommentLike,
@@ -28,6 +32,7 @@ import type {
   IPostItem,
   IReplyToUser,
 } from '../types/models';
+import { getMobileAvatarImageSources, getMobileCoverImageSources } from '../utils/imageOpt';
 import { POST_LOCALE_SHORT_LABELS, resolveLocalizedPost } from '../utils/postLocalization';
 import { formatPostDate, formatRelativeTime, getAuthorInitials } from '../utils/time';
 import './PostDetailScreen.scss';
@@ -357,14 +362,23 @@ export function PostDetailScreen({
 
   const primaryIconColor = 'var(--color-01)';
 
+  const initialCachedDetailRef = useRef(getCachedPostDetail(slugOrTitle, auth.token));
+  const initialCachedRecentRef = useRef(getCachedRecentPosts(3, auth.token));
+
   const [dmSubmitting, setDmSubmitting] = useState<boolean>(false);
   const [deleteSheetOpen, setDeleteSheetOpen] = useState<boolean>(false);
   const [deletingPost, setDeletingPost] = useState<boolean>(false);
   const [deletePostError, setDeletePostError] = useState<string | null>(null);
-  const [post, setPost] = useState<IPostItem | null>(initialPost ?? null);
+  const [post, setPost] = useState<IPostItem | null>(
+    () => initialCachedDetailRef.current?.data ?? initialPost ?? null,
+  );
+  const [useFallbackCover, setUseFallbackCover] = useState<boolean>(false);
   const [coverImageError, setCoverImageError] = useState<boolean>(false);
+  const [fallbackAvatars, setFallbackAvatars] = useState<Record<string, boolean>>({});
   const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(
+    () => !(initialCachedDetailRef.current && initialCachedDetailRef.current.data.content.trim().length > 0),
+  );
   const [errorKind, setErrorKind] = useState<DetailErrorKind>(null);
   const [errorDetail, setErrorDetail] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState<number>(0);
@@ -400,8 +414,12 @@ export function PostDetailScreen({
     highlightCommentId ?? null,
   );
 
-  const [recentPosts, setRecentPosts] = useState<IPostItem[]>([]);
-  const [recentLoading, setRecentLoading] = useState<boolean>(true);
+  const [recentPosts, setRecentPosts] = useState<IPostItem[]>(
+    () => initialCachedRecentRef.current?.posts ?? [],
+  );
+  const [recentLoading, setRecentLoading] = useState<boolean>(
+    () => !(initialCachedRecentRef.current && initialCachedRecentRef.current.posts.length > 0),
+  );
   const [recentError, setRecentError] = useState<boolean>(false);
   const [recentReloadTick, setRecentReloadTick] = useState<number>(0);
 
@@ -409,6 +427,8 @@ export function PostDetailScreen({
   initialPostRef.current = initialPost;
   const authUserIdRef = useRef<string | null>(auth.userId);
   authUserIdRef.current = auth.userId;
+  const prevDetailForceRef = useRef({ reloadTick: 0, postsVersion });
+  const prevRecentForceRef = useRef({ recentReloadTick: 0, postsVersion });
 
   // Stabilize activePostRef so comments & SSE do not double-fetch when getPostDetail resolves
   const activePostRef = useMemo(
@@ -427,11 +447,17 @@ export function PostDetailScreen({
 
   useEffect(() => {
     if (initialPost) {
-      setPost(initialPost);
+      setPost((current) => {
+        if (current && current.content.trim().length > 0 && !initialPost.content.trim()) {
+          return current;
+        }
+        return initialPost;
+      });
     }
   }, [initialPost]);
 
   useEffect(() => {
+    setUseFallbackCover(false);
     setCoverImageError(false);
   }, [post?.image]);
 
@@ -450,49 +476,94 @@ export function PostDetailScreen({
 
   useEffect(() => {
     let cancelled = false;
+    let networkResolved = false;
     const seedPost = initialPostRef.current;
 
-    setLoading(true);
-    setErrorKind(null);
-    setErrorDetail(null);
+    const prevForce = prevDetailForceRef.current;
+    const isExplicitForce =
+      reloadTick !== prevForce.reloadTick || postsVersion !== prevForce.postsVersion;
+    prevDetailForceRef.current = { reloadTick, postsVersion };
 
-    getPostDetail(slugOrTitle, auth.token ?? undefined)
+    const mergeWithSeed = (fresh: IPostItem): IPostItem => ({
+      ...fresh,
+      title: fresh.title || seedPost?.title || slugOrTitle,
+      description: fresh.description || seedPost?.description || '',
+      content: fresh.content || seedPost?.content || '',
+      image: fresh.image || seedPost?.image || '',
+      ...(fresh.rawImage || (!fresh.image && seedPost?.rawImage)
+        ? { rawImage: fresh.rawImage ?? seedPost?.rawImage }
+        : {}),
+      ...(fresh.defaultLocale ?? seedPost?.defaultLocale
+        ? { defaultLocale: fresh.defaultLocale ?? seedPost?.defaultLocale }
+        : {}),
+      ...(fresh.availableLocales ?? seedPost?.availableLocales
+        ? { availableLocales: fresh.availableLocales ?? seedPost?.availableLocales }
+        : {}),
+      ...(fresh.translations ?? seedPost?.translations
+        ? { translations: fresh.translations ?? seedPost?.translations }
+        : {}),
+      categories:
+        fresh.categories.length > 0 ? fresh.categories : (seedPost?.categories ?? []),
+      createdAt: fresh.createdAt || seedPost?.createdAt || '',
+      updatedAt: fresh.updatedAt || seedPost?.updatedAt,
+      user_id: fresh.user_id || seedPost?.user_id,
+      author: fresh.author || seedPost?.author,
+      authorProfile: fresh.authorProfile ?? seedPost?.authorProfile,
+    });
+
+    const cached = isExplicitForce
+      ? null
+      : getCachedPostDetail(slugOrTitle, auth.token);
+
+    if (cached) {
+      setPost(mergeWithSeed(cached.data));
+      setErrorKind(null);
+      setErrorDetail(null);
+      setLoading(false);
+      if (cached.isFresh) {
+        return () => {
+          cancelled = true;
+        };
+      }
+    } else {
+      setLoading(true);
+      setErrorKind(null);
+      setErrorDetail(null);
+
+      // Hydrate persistent L2 post detail in parallel so previously read articles appear immediately
+      if (!isExplicitForce) {
+        void hydratePostDetailCache(slugOrTitle, auth.token)
+          .then((hydrated) => {
+            if (cancelled || networkResolved || !hydrated) {
+              return;
+            }
+            setPost(mergeWithSeed(hydrated.data));
+            setLoading(false);
+          })
+          .catch(() => {
+            // Non-fatal if persistent cache is unavailable
+          });
+      }
+    }
+
+    getPostDetail(slugOrTitle, auth.token ?? undefined, {
+      forceRefresh: isExplicitForce,
+    })
       .then((fresh) => {
         if (cancelled) {
           return;
         }
-        setPost({
-          ...fresh,
-          title: fresh.title || seedPost?.title || slugOrTitle,
-          description: fresh.description || seedPost?.description || '',
-          content: fresh.content || seedPost?.content || '',
-          image: fresh.image || seedPost?.image || '',
-          ...(fresh.rawImage || (!fresh.image && seedPost?.rawImage)
-            ? { rawImage: fresh.rawImage ?? seedPost?.rawImage }
-            : {}),
-          ...(fresh.defaultLocale ?? seedPost?.defaultLocale
-            ? { defaultLocale: fresh.defaultLocale ?? seedPost?.defaultLocale }
-            : {}),
-          ...(fresh.availableLocales ?? seedPost?.availableLocales
-            ? { availableLocales: fresh.availableLocales ?? seedPost?.availableLocales }
-            : {}),
-          ...(fresh.translations ?? seedPost?.translations
-            ? { translations: fresh.translations ?? seedPost?.translations }
-            : {}),
-          categories:
-            fresh.categories.length > 0 ? fresh.categories : (seedPost?.categories ?? []),
-          createdAt: fresh.createdAt || seedPost?.createdAt || '',
-          updatedAt: fresh.updatedAt || seedPost?.updatedAt,
-          user_id: fresh.user_id || seedPost?.user_id,
-          author: fresh.author || seedPost?.author,
-          authorProfile: fresh.authorProfile ?? seedPost?.authorProfile,
-        });
+        networkResolved = true;
+        setPost(mergeWithSeed(fresh));
+        setErrorKind(null);
+        setErrorDetail(null);
         setLoading(false);
       })
       .catch((err: unknown) => {
         if (cancelled) {
           return;
         }
+        networkResolved = true;
         if (err instanceof ApiError && err.status === 404) {
           setErrorKind('not_found');
           setErrorDetail(null);
@@ -604,29 +675,50 @@ export function PostDetailScreen({
   useEffect(() => {
     let cancelled = false;
 
-    setRecentLoading(true);
-    setRecentError(false);
+    const prevForce = prevRecentForceRef.current;
+    const isExplicitForce =
+      recentReloadTick !== prevForce.recentReloadTick ||
+      postsVersion !== prevForce.postsVersion;
+    prevRecentForceRef.current = { recentReloadTick, postsVersion };
 
-    getPosts(1, 3)
+    const cachedRecent = isExplicitForce ? null : getCachedRecentPosts(3, auth.token);
+    if (cachedRecent && cachedRecent.posts.length > 0) {
+      setRecentPosts(cachedRecent.posts);
+      setRecentError(false);
+      setRecentLoading(false);
+      if (cachedRecent.isFresh) {
+        return () => {
+          cancelled = true;
+        };
+      }
+    } else {
+      setRecentLoading(true);
+      setRecentError(false);
+    }
+
+    getPosts(1, 3, auth.token ?? undefined, { forceRefresh: isExplicitForce })
       .then((res) => {
         if (cancelled) {
           return;
         }
         setRecentPosts(res.posts);
+        setRecentError(false);
         setRecentLoading(false);
       })
       .catch(() => {
         if (cancelled) {
           return;
         }
-        setRecentError(true);
+        if (!cachedRecent || cachedRecent.posts.length === 0) {
+          setRecentError(true);
+        }
         setRecentLoading(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [postsVersion, recentReloadTick]);
+  }, [postsVersion, recentReloadTick, auth.token]);
 
   const displayedRecentPosts = useMemo(() => {
     if (recentPosts.length === 0) {
@@ -689,8 +781,27 @@ export function PostDetailScreen({
     [openPost],
   );
 
-  const handleAvatarError = useCallback((commentId: string) => {
-    setFailedAvatars((prev) => (prev[commentId] ? prev : { ...prev, [commentId]: true }));
+  const handlePrefetchRecentPost = useCallback(
+    (item: IPostItem) => {
+      prefetchPostDetail(item.slug || item.id || item._id, auth.token ?? undefined);
+    },
+    [auth.token],
+  );
+
+  const handleAvatarError = useCallback((avatarKey: string, isOptimized = false) => {
+    if (isOptimized) {
+      setFallbackAvatars((prev) => {
+        if (prev[avatarKey]) {
+          setFailedAvatars((failedPrev) =>
+            failedPrev[avatarKey] ? failedPrev : { ...failedPrev, [avatarKey]: true },
+          );
+          return prev;
+        }
+        return { ...prev, [avatarKey]: true };
+      });
+      return;
+    }
+    setFailedAvatars((prev) => (prev[avatarKey] ? prev : { ...prev, [avatarKey]: true }));
   }, []);
 
   const handleStartReply = useCallback(
@@ -1024,8 +1135,12 @@ export function PostDetailScreen({
 
   const renderCommentNode = (item: ICommentItem, isReply: boolean) => {
     const resolvedAvatar = resolveMediaUrl(item.author.avatarUrl);
+    const commentAvatarSources = getMobileAvatarImageSources(resolvedAvatar, isReply ? 28 : 34);
     const avatarFailureKey = `${item.id}-${resolvedAvatar}`;
-    const showAvatar = Boolean(resolvedAvatar) && !failedAvatars[avatarFailureKey];
+    const effectiveCommentAvatar = fallbackAvatars[avatarFailureKey]
+      ? commentAvatarSources.fallbackSrc
+      : commentAvatarSources.src;
+    const showAvatar = Boolean(effectiveCommentAvatar) && !failedAvatars[avatarFailureKey];
     const initials = getAuthorInitials(item.author.fullName, item.author.username);
     const authorDisplayName = item.author.fullName?.trim() || item.author.username;
     const showAuthorHandle = Boolean(
@@ -1058,9 +1173,9 @@ export function PostDetailScreen({
         {showAvatar ? (
           <image
             className={isReply ? 'comment-avatar comment-avatar--reply' : 'comment-avatar'}
-            src={resolvedAvatar}
+            src={effectiveCommentAvatar}
             mode="aspectFill"
-            binderror={() => handleAvatarError(avatarFailureKey)}
+            binderror={() => handleAvatarError(avatarFailureKey, commentAvatarSources.isOptimized)}
           />
         ) : (
           <view
@@ -1235,15 +1350,24 @@ export function PostDetailScreen({
     post?.author?.trim() ||
     '';
   const postAuthorAvatar = resolveMediaUrl(post?.authorProfile?.avatarUrl);
+  const postAuthorAvatarSources = getMobileAvatarImageSources(postAuthorAvatar, 24);
   const postAuthorInitials = getAuthorInitials(
     post?.authorProfile?.fullName || postAuthorDisplay,
     post?.authorProfile?.username,
   );
   const postAuthorAvatarKey = `post-author-${post?.id || 'current'}-${postAuthorAvatar}`;
-  const showPostAuthorAvatar = Boolean(postAuthorAvatar) && !failedAvatars[postAuthorAvatarKey];
+  const effectivePostAuthorAvatar = fallbackAvatars[postAuthorAvatarKey]
+    ? postAuthorAvatarSources.fallbackSrc
+    : postAuthorAvatarSources.src;
+  const showPostAuthorAvatar =
+    Boolean(effectivePostAuthorAvatar) && !failedAvatars[postAuthorAvatarKey];
   const postAuthorHandle = post?.authorProfile?.username ? `@${post.authorProfile.username}` : '';
   const resolvedCoverImage = resolveMediaUrl(post?.image);
-  const showCoverImage = Boolean(resolvedCoverImage) && !coverImageError;
+  const coverImageSources = getMobileCoverImageSources(resolvedCoverImage, 'detail');
+  const effectiveCoverImage = useFallbackCover
+    ? coverImageSources.fallbackSrc
+    : coverImageSources.src;
+  const showCoverImage = Boolean(effectiveCoverImage) && !coverImageError;
   const errorHeading =
     errorKind === 'not_found' ? t('pages.detail.not_found') : t('pages.detail.load_error');
   const showRecentSection = recentLoading || recentError || displayedRecentPosts.length > 0;
@@ -1400,9 +1524,14 @@ export function PostDetailScreen({
                       {showPostAuthorAvatar ? (
                         <image
                           className="post-detail-author-avatar"
-                          src={postAuthorAvatar}
+                          src={effectivePostAuthorAvatar}
                           mode="aspectFill"
-                          binderror={() => handleAvatarError(postAuthorAvatarKey)}
+                          binderror={() =>
+                            handleAvatarError(
+                              postAuthorAvatarKey,
+                              postAuthorAvatarSources.isOptimized,
+                            )
+                          }
                         />
                       ) : (
                         <view className="post-detail-author-avatar post-detail-author-avatar--fallback">
@@ -1548,9 +1677,15 @@ export function PostDetailScreen({
               <view className="post-detail-cover-wrap">
                 <image
                   className="post-detail-cover"
-                  src={resolvedCoverImage}
+                  src={effectiveCoverImage}
                   mode="aspectFill"
-                  binderror={() => setCoverImageError(true)}
+                  binderror={() => {
+                    if (coverImageSources.isOptimized && !useFallbackCover) {
+                      setUseFallbackCover(true);
+                    } else {
+                      setCoverImageError(true);
+                    }
+                  }}
                 />
               </view>
             )}
@@ -1568,6 +1703,7 @@ export function PostDetailScreen({
                 <HtmlRichContent
                   html={localizedPost.content}
                   emptyText={t('pages.detail.empty_content')}
+                  optimizeImages
                 />
               )}
             </view>
@@ -1801,6 +1937,7 @@ export function PostDetailScreen({
                     post={item}
                     variant="compact"
                     onTap={handleOpenRecentPost}
+                    onPrefetch={handlePrefetchRecentPost}
                   />
                 ))}
               </view>

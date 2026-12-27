@@ -8,6 +8,56 @@
     />
     <meta name="theme-color" content="#07080c" />
     <title>Code &amp; Cafe</title>
+    <script>
+      (function () {
+        try {
+          var presets = {
+            'apple-glass': ['#f2f2f7', '#07080c', '#1c1c1e', '#f5f5f7'],
+            'espresso-roast': ['#f6f1ea', '#110d0b', '#261b14', '#f5ede4'],
+            'cyber-indigo': ['#f4f5fb', '#090d1f', '#111322', '#f4f6ff'],
+            'matcha-zen': ['#f2f5f0', '#0b120e', '#19241b', '#ecf4ee'],
+            'nordic-aurora': ['#eef3f8', '#0c131d', '#14202e', '#edf4fb'],
+            'rose-noir': ['#faf2f4', '#141019', '#281820', '#f7eef3'],
+            catppuccin: ['#eff1f5', '#181825', '#353852', '#cdd6f4'],
+            'tokyo-night': ['#eceef5', '#1a1b26', '#1f2c52', '#c0caf5'],
+            dracula: ['#f5f0dc', '#21222c', '#1f1f1f', '#f8f8f2'],
+            gruvbox: ['#f5edcc', '#1d2021', '#282828', '#ebdbb2'],
+            solarized: ['#fdf6e3', '#002b36', '#173c47', '#e4ecea'],
+            kanagawa: ['#f2ecbc', '#1f1f28', '#2d2d3d', '#dcd7ba'],
+            'monokai-pro': ['#f5efec', '#2d2a2e', '#29242a', '#fcfcfa'],
+            'geist-mono': ['#fafafa', '#000000', '#171717', '#ededed'],
+          };
+          var raw = {};
+          if (window.AndroidBridge && typeof window.AndroidBridge.getInitialPropsJson === 'function') {
+            raw = JSON.parse(window.AndroidBridge.getInitialPropsJson() || '{}') || {};
+          } else {
+            try {
+              raw.themePreference = window.localStorage.getItem('codeandcafe_mobile_theme');
+              raw.themePreset = window.localStorage.getItem('codeandcafe_mobile_themePreset');
+            } catch (e) {}
+          }
+          var sysDark =
+            typeof window.matchMedia === 'function'
+              ? window.matchMedia('(prefers-color-scheme: dark)').matches
+              : true;
+          var sysTheme = raw.systemTheme === 'light' || raw.systemTheme === 'dark'
+            ? raw.systemTheme
+            : sysDark
+              ? 'dark'
+              : 'light';
+          var pref = raw.themePreference || raw.theme || 'system';
+          var theme = pref === 'light' || pref === 'dark' ? pref : sysTheme;
+          var preset = raw.themePreset && presets[raw.themePreset] ? raw.themePreset : 'apple-glass';
+          var palette = presets[preset];
+          var bg = theme === 'light' ? palette[0] : palette[1];
+          var fg = theme === 'light' ? palette[2] : palette[3];
+          document.documentElement.style.backgroundColor = bg;
+          document.documentElement.style.color = fg;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', bg);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body style="margin: 0; padding: 0; overflow: hidden">
     <div id="root"></div>

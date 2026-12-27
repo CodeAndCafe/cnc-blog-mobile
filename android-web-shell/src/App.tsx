@@ -155,6 +155,9 @@ const DEFAULT_API_BASE_URL = 'https://api.codeandcafe.com';
 const MOBILE_PREFIX = '/_mobile/';
 const BUNDLE_URL = '/_mobile/main.web.bundle';
 const STORAGE_PREFIX = 'codeandcafe_mobile_';
+const POST_CACHE_PREFIX = 'cnc_post_cache_v1_';
+const POST_CACHE_MAX_KEYS = 24;
+const POST_CACHE_MAX_CHARS = 120_000;
 const KEYBOARD_HEIGHT_STORAGE_KEY = 'cnc_mobile_keyboard_height_dp';
 const SNOWFALL_EVENT_NAME = 'cnc-snowfall-changed';
 const KEYBOARD_METRICS_EVENT_NAME = 'cnc-keyboard-metrics';
@@ -337,6 +340,85 @@ function fallbackStorageRemove(key: string): void {
     window.localStorage.removeItem(`${STORAGE_PREFIX}${key}`);
   } catch {
     // Ignore WebView storage restrictions.
+  }
+}
+
+function sanitizeCacheKey(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 128 || !/^[a-zA-Z0-9_.:-]+$/.test(trimmed)) {
+    return '';
+  }
+  return trimmed;
+}
+
+function postCacheGet(rawKey: unknown): string | null {
+  const key = sanitizeCacheKey(rawKey);
+  if (!key) return null;
+  try {
+    const val = window.localStorage.getItem(`${POST_CACHE_PREFIX}${key}`);
+    return typeof val === 'string' && val.length > 0 ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+function postCacheSet(rawKey: unknown, rawValue: unknown): boolean {
+  const key = sanitizeCacheKey(rawKey);
+  const value = typeof rawValue === 'string' ? rawValue : '';
+  if (!key || !value || value.length > POST_CACHE_MAX_CHARS) {
+    return false;
+  }
+  try {
+    const fullKey = `${POST_CACHE_PREFIX}${key}`;
+    const existingKeys: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(POST_CACHE_PREFIX) && k !== fullKey) {
+        existingKeys.push(k);
+      }
+    }
+    while (existingKeys.length >= POST_CACHE_MAX_KEYS) {
+      const oldest = existingKeys.shift();
+      if (oldest) {
+        window.localStorage.removeItem(oldest);
+      }
+    }
+    window.localStorage.setItem(fullKey, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function postCacheRemove(rawKey: unknown): boolean {
+  const key = sanitizeCacheKey(rawKey);
+  if (!key) return false;
+  try {
+    window.localStorage.removeItem(`${POST_CACHE_PREFIX}${key}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function postCacheClear(rawPrefix?: unknown): boolean {
+  const subPrefix = sanitizeCacheKey(rawPrefix);
+  const targetPrefix = `${POST_CACHE_PREFIX}${subPrefix}`;
+  try {
+    const toRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(targetPrefix)) {
+        toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) {
+      window.localStorage.removeItem(k);
+    }
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -828,6 +910,7 @@ export function App() {
   const initialProps = useMemo(() => readInitialGlobalProps(), [reloadKey]);
   const initialPropsJson = useMemo(() => JSON.stringify(initialProps), [initialProps]);
   const [activeTheme, setActiveTheme] = useState<ThemeMode>(initialProps.theme);
+  const [activePreset, setActivePreset] = useState<ThemePresetId>(initialProps.themePreset);
   const activeThemeRef = useRef<ThemeMode>(activeTheme);
   activeThemeRef.current = activeTheme;
   const [snowfallEnabled, setSnowfallEnabled] = useState<boolean>(initialProps.snowfallEnabled);
@@ -906,6 +989,7 @@ export function App() {
       safeAreaBottom: initialProps.safeAreaBottom,
     });
     setActiveTheme(initialProps.theme);
+    setActivePreset(initialProps.themePreset);
     setSnowfallEnabled(initialProps.snowfallEnabled);
     applySnowfallDomState(initialProps.snowfallEnabled);
     if (initialProps.keyboardHeightDp > 0) {
@@ -944,6 +1028,7 @@ export function App() {
           } else if (key === 'themePreset') {
             const preset = normalizeThemePreset(value);
             themePresetRef.current = preset;
+            setActivePreset(preset);
             const resolved = resolveTheme(themePreferenceRef.current, systemThemeRef.current);
             applyDocumentTheme(resolved, preset);
           } else if (key === 'locale') {
@@ -1034,6 +1119,26 @@ export function App() {
           return { ok: true };
         }
 
+        case 'cache.get': {
+          const value = postCacheGet(data?.key);
+          return { value };
+        }
+
+        case 'cache.set': {
+          const ok = postCacheSet(data?.key, data?.value);
+          return { ok };
+        }
+
+        case 'cache.remove': {
+          const ok = postCacheRemove(data?.key);
+          return { ok };
+        }
+
+        case 'cache.clear': {
+          const ok = postCacheClear(data?.prefix);
+          return { ok };
+        }
+
         case 'auth.openSso': {
           const url = typeof data?.url === 'string' ? data.url.trim() : '';
           if (!url) return { launched: false };
@@ -1115,6 +1220,7 @@ export function App() {
           if (typeof data?.themePreset === 'string') {
             const nextPreset = normalizeThemePreset(data.themePreset);
             themePresetRef.current = nextPreset;
+            setActivePreset(nextPreset);
             if (bridge && typeof bridge.setThemePreset === 'function') {
               bridge.setThemePreset(nextPreset);
             } else {
@@ -2043,6 +2149,7 @@ export function App() {
     let observer: MutationObserver | null = null;
     let pollTimer: number | null = null;
     let fallbackTimer: number | null = null;
+    let readyRafId: number | null = null;
 
     const markReady = () => {
       if (settled) return;
@@ -2115,6 +2222,19 @@ export function App() {
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      if (readyRafId !== null) window.cancelAnimationFrame(readyRafId);
+    };
+
+    const scheduleMarkReady = () => {
+      if (settled || readyRafId !== null) return;
+      if (typeof window.requestAnimationFrame === 'function') {
+        readyRafId = window.requestAnimationFrame(() => {
+          readyRafId = null;
+          markReady();
+        });
+      } else {
+        markReady();
+      }
     };
 
     const markError = (msg: string) => {
@@ -2124,26 +2244,34 @@ export function App() {
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      if (readyRafId !== null) window.cancelAnimationFrame(readyRafId);
     };
 
     const hasRenderedContent = (): boolean => {
       const sr = el.shadowRoot;
       if (!sr) return false;
-      const page = sr.querySelector('[part="page"]');
-      if (page && page.childNodes.length > 0) return true;
-      return sr.children.length > 2;
+      const hasCompiledStyles =
+        (Array.isArray(sr.adoptedStyleSheets) && sr.adoptedStyleSheets.length > 0) ||
+        Array.from(sr.querySelectorAll('style')).some(
+          (styleEl) => (styleEl.textContent?.length ?? 0) > 100,
+        );
+      if (!hasCompiledStyles) return false;
+      const shell = sr.querySelector('.app-shell') ?? sr.querySelector('[part="page"] > *');
+      if (!shell) return false;
+      const rect = shell.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
     };
 
     const attachShadowObserver = () => {
       if (settled) return;
       if (hasRenderedContent()) {
-        markReady();
+        scheduleMarkReady();
         return;
       }
       if (el.shadowRoot && !observer) {
         observer = new MutationObserver(() => {
           if (hasRenderedContent()) {
-            markReady();
+            scheduleMarkReady();
           }
         });
         observer.observe(el.shadowRoot, { childList: true, subtree: true });
@@ -2172,6 +2300,7 @@ export function App() {
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      if (readyRafId !== null) window.cancelAnimationFrame(readyRafId);
     };
   }, [reloadKey]);
 
@@ -2223,9 +2352,17 @@ export function App() {
     activeTheme === 'light'
       ? 'shell-overlay shell-overlay--light'
       : 'shell-overlay shell-overlay--dark';
+  const activeCanvas = PRESET_CANVAS[activePreset] ?? PRESET_CANVAS['apple-glass'];
+  const activeSurfaceStyle = {
+    backgroundColor: activeTheme === 'light' ? activeCanvas.light : activeCanvas.dark,
+    color: activeTheme === 'light' ? activeCanvas.fgLight : activeCanvas.fgDark,
+  };
 
   return (
-    <div className={activeTheme === 'light' ? 'shell-root shell-root--light' : 'shell-root shell-root--dark'}>
+    <div
+      className={activeTheme === 'light' ? 'shell-root shell-root--light' : 'shell-root shell-root--dark'}
+      style={activeSurfaceStyle}
+    >
       <lynx-view
         key={reloadKey}
         ref={lynxViewRef}
@@ -2235,6 +2372,7 @@ export function App() {
         transform-vh=""
         style={{
           width: '100%',
+          minWidth: '100%',
           height: '100%',
           display: 'flex',
         }}
@@ -2247,7 +2385,12 @@ export function App() {
       />
 
       {shellState === 'loading' && (
-        <div className={overlayClassName} role="status" aria-live="polite">
+        <div
+          className={overlayClassName}
+          style={activeSurfaceStyle}
+          role="status"
+          aria-live="polite"
+        >
           <div className="shell-logo-badge">
             <BrandMarkSvg theme={activeTheme} />
           </div>
@@ -2260,7 +2403,7 @@ export function App() {
       )}
 
       {shellState === 'error' && (
-        <div className={overlayClassName} role="alert">
+        <div className={overlayClassName} style={activeSurfaceStyle} role="alert">
           <div className="shell-logo-badge">
             <BrandMarkSvg theme={activeTheme} />
           </div>

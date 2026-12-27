@@ -2,6 +2,7 @@ import { useEffect, useState } from '@lynx-js/react';
 
 import { resolveMediaUrl } from '../api/client';
 import { useOptionalApp } from '../store/AppContext';
+import { getMobileArticleImageSources } from '../utils/imageOpt';
 import { NavIcon } from './NavIcons';
 import './HtmlRichContent.scss';
 
@@ -1398,14 +1399,22 @@ interface RichImageBlockProps {
   src: string;
   alt?: string;
   mutedIconColor: string;
+  optimizeImages?: boolean;
 }
 
-function RichImageBlock({ src, alt, mutedIconColor }: RichImageBlockProps) {
+function RichImageBlock({ src, alt, mutedIconColor, optimizeImages }: RichImageBlockProps) {
+  const imgSources = optimizeImages
+    ? getMobileArticleImageSources(src)
+    : { src, fallbackSrc: src, isOptimized: false };
+  const [useFallback, setUseFallback] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    setUseFallback(false);
+    setLoaded(false);
     setFailed(false);
-  }, [src]);
+  }, [src, optimizeImages]);
 
   if (failed) {
     return (
@@ -1418,15 +1427,28 @@ function RichImageBlock({ src, alt, mutedIconColor }: RichImageBlockProps) {
     );
   }
 
+  const effectiveSrc = useFallback ? imgSources.fallbackSrc : imgSources.src;
+
   return (
     <view className="rich-image-wrap">
-      <view className="rich-image-frame">
+      <view
+        className={
+          loaded ? 'rich-image-frame' : 'rich-image-frame rich-image-frame--loading'
+        }
+      >
         <image
           auto-size
           className="rich-image"
-          src={src}
+          src={effectiveSrc}
           mode="aspectFit"
-          binderror={() => setFailed(true)}
+          bindload={() => setLoaded(true)}
+          binderror={() => {
+            if (imgSources.isOptimized && !useFallback) {
+              setUseFallback(true);
+            } else {
+              setFailed(true);
+            }
+          }}
         />
       </view>
       {!!alt && <text className="rich-image-caption">{alt}</text>}
@@ -1437,9 +1459,10 @@ function RichImageBlock({ src, alt, mutedIconColor }: RichImageBlockProps) {
 export interface HtmlRichContentProps {
   html: string;
   emptyText?: string;
+  optimizeImages?: boolean;
 }
 
-export function HtmlRichContent({ html, emptyText }: HtmlRichContentProps) {
+export function HtmlRichContent({ html, emptyText, optimizeImages }: HtmlRichContentProps) {
   const app = useOptionalApp();
   const accentIconColor = 'var(--accent-ink)';
   const mutedIconColor = 'var(--color-05)';
@@ -1549,6 +1572,7 @@ export function HtmlRichContent({ html, emptyText }: HtmlRichContentProps) {
                 src={block.src}
                 alt={block.alt}
                 mutedIconColor={mutedIconColor}
+                optimizeImages={optimizeImages}
               />
             );
 

@@ -1,8 +1,12 @@
 .home-screen {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  max-width: 100%;
   padding-top: calc(10px + var(--chrome-top, 0px));
   gap: 14px;
+  box-sizing: border-box;
 }
 
 /* Editorial Luxury Apple Newsroom Masthead (clean top, subtle rule + copper accent underneath) */
@@ -266,15 +270,21 @@
 .home-feed {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   width: 100%;
+  max-width: 100%;
   gap: 18px;
+  box-sizing: border-box;
 }
 
 .home-section {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   width: 100%;
+  max-width: 100%;
   gap: 12px;
+  box-sizing: border-box;
 }
 
 .home-section-header {
@@ -323,8 +333,11 @@
 .home-compact-list {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   width: 100%;
+  max-width: 100%;
   gap: 12px;
+  box-sizing: border-box;
 }
 
 /* Error & Empty States */

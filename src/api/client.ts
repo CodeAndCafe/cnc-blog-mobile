@@ -82,6 +82,23 @@ import type {
   RawPostItem,
 } from '../types/models';
 import { POST_LOCALE_ORDER, isSupportedPostLocale } from '../utils/postLocalization';
+import {
+  buildPostDetailCacheKey,
+  buildPostListCacheKey,
+  clearAllPostCaches,
+  hydratePostDetailFromStorage,
+  hydratePostListFromStorage,
+  invalidatePostDetailCache,
+  invalidatePostListCache,
+  readCachedPostDetail,
+  readCachedPostList,
+  readCachedRecentPosts,
+  runSingleflightPostDetail,
+  runSingleflightPostList,
+  writeCachedPostDetail,
+  writeCachedPostList,
+  type CachedLookupResult,
+} from './postCache';
 
 export const DEFAULT_PRODUCTION_API_URL = 'https://api.codeandcafe.com';
 
@@ -316,7 +333,13 @@ function isWebHttpRuntime(): boolean {
 }
 
 export function setApiBaseUrl(url: string | null): void {
-  customBaseUrl = url === null ? null : url.replace(/\/+$/, '');
+  const next = url === null ? null : url.replace(/\/+$/, '');
+  if (next === null) {
+    clearAllPostCaches(true);
+  } else if (customBaseUrl !== null && customBaseUrl !== next) {
+    clearAllPostCaches(false);
+  }
+  customBaseUrl = next;
 }
 
 export function getApiBaseUrl(): string {
@@ -821,26 +844,101 @@ interface RawPostListResponse {
   currentPage?: number;
 }
 
-export async function getPosts(pageNumber = 1, pageSize = 6, token?: string): Promise<IPostList> {
-  const query = `?pageNumber=${encodeURIComponent(String(pageNumber))}&pageSize=${encodeURIComponent(String(pageSize))}`;
-  const raw = await apiRequest<RawPostListResponse>(`${API_ENDPOINTS.POSTS}${query}`, {
-    ...(token !== undefined ? { token } : {}),
-  });
-  const posts = Array.isArray(raw?.posts) ? raw.posts.map(normalizePost) : [];
-  const totalPosts = typeof raw?.totalPosts === 'number' ? raw.totalPosts : posts.length;
-  const totalPage =
-    typeof raw?.totalPage === 'number' && raw.totalPage > 0
-      ? raw.totalPage
-      : Math.max(1, Math.ceil(totalPosts / Math.max(1, pageSize)));
-  const currentPage =
-    typeof raw?.currentPage === 'number' && raw.currentPage > 0 ? raw.currentPage : pageNumber;
+export interface PostFetchOptions {
+  forceRefresh?: boolean;
+}
 
-  return {
-    posts,
-    totalPosts,
-    totalPage,
-    currentPage,
+export function getCachedPosts(
+  pageNumber = 1,
+  pageSize = 6,
+  token?: string | null,
+): CachedLookupResult<IPostList> | null {
+  const effectiveToken = token !== undefined ? token : currentAuthToken;
+  return readCachedPostList(getApiBaseUrl(), pageNumber, pageSize, effectiveToken);
+}
+
+export function hydratePostListCache(
+  pageNumber = 1,
+  pageSize = 6,
+  token?: string | null,
+): Promise<CachedLookupResult<IPostList> | null> {
+  const effectiveToken = token !== undefined ? token : currentAuthToken;
+  return hydratePostListFromStorage(getApiBaseUrl(), pageNumber, pageSize, effectiveToken);
+}
+
+export function getCachedRecentPosts(
+  limit = 3,
+  token?: string | null,
+): { posts: IPostItem[]; isFresh: boolean } | null {
+  const effectiveToken = token !== undefined ? token : currentAuthToken;
+  return readCachedRecentPosts(getApiBaseUrl(), limit, effectiveToken);
+}
+
+export function getCachedPostDetail(
+  slugOrTitle: string,
+  token?: string | null,
+): CachedLookupResult<IPostItem> | null {
+  const effectiveToken = token !== undefined ? token : currentAuthToken;
+  return readCachedPostDetail(getApiBaseUrl(), slugOrTitle, effectiveToken);
+}
+
+export function hydratePostDetailCache(
+  slugOrTitle: string,
+  token?: string | null,
+): Promise<CachedLookupResult<IPostItem> | null> {
+  const effectiveToken = token !== undefined ? token : currentAuthToken;
+  return hydratePostDetailFromStorage(getApiBaseUrl(), slugOrTitle, effectiveToken);
+}
+
+export function invalidatePostCache(idOrSlug?: string): void {
+  invalidatePostListCache();
+  if (idOrSlug) {
+    invalidatePostDetailCache(idOrSlug);
+  }
+}
+
+export function clearPostCache(clearPersistent = true): void {
+  clearAllPostCaches(clearPersistent);
+}
+
+export async function getPosts(
+  pageNumber = 1,
+  pageSize = 6,
+  token?: string,
+  options?: PostFetchOptions,
+): Promise<IPostList> {
+  const baseUrl = getApiBaseUrl();
+  const effectiveToken = token !== undefined ? token : currentAuthToken;
+  const cacheKey = buildPostListCacheKey(baseUrl, pageNumber, pageSize, effectiveToken);
+  const query = `?pageNumber=${encodeURIComponent(String(pageNumber))}&pageSize=${encodeURIComponent(String(pageSize))}`;
+
+  const fetchNetwork = async (): Promise<IPostList> => {
+    const raw = await apiRequest<RawPostListResponse>(`${API_ENDPOINTS.POSTS}${query}`, {
+      ...(token !== undefined ? { token } : {}),
+    });
+    const posts = Array.isArray(raw?.posts) ? raw.posts.map(normalizePost) : [];
+    const totalPosts = typeof raw?.totalPosts === 'number' ? raw.totalPosts : posts.length;
+    const totalPage =
+      typeof raw?.totalPage === 'number' && raw.totalPage > 0
+        ? raw.totalPage
+        : Math.max(1, Math.ceil(totalPosts / Math.max(1, pageSize)));
+    const currentPage =
+      typeof raw?.currentPage === 'number' && raw.currentPage > 0 ? raw.currentPage : pageNumber;
+
+    const result: IPostList = {
+      posts,
+      totalPosts,
+      totalPage,
+      currentPage,
+    };
+    writeCachedPostList(baseUrl, pageNumber, pageSize, effectiveToken, result);
+    return result;
   };
+
+  if (options?.forceRefresh) {
+    return fetchNetwork();
+  }
+  return runSingleflightPostList(cacheKey, fetchNetwork);
 }
 
 export async function getMyPosts(token?: string): Promise<IMyPostsResponse> {
@@ -852,14 +950,46 @@ export async function getMyPosts(token?: string): Promise<IMyPostsResponse> {
   return { posts };
 }
 
-export async function getPostDetail(slugOrTitle: string, token?: string): Promise<IPostItem> {
-  const raw = await apiRequest<RawPostItem>(
-    `${API_ENDPOINTS.POSTS}/${encodeURIComponent(slugOrTitle)}`,
-    {
-      ...(token !== undefined ? { token } : {}),
-    },
-  );
-  return normalizePost(raw);
+export async function getPostDetail(
+  slugOrTitle: string,
+  token?: string,
+  options?: PostFetchOptions,
+): Promise<IPostItem> {
+  const baseUrl = getApiBaseUrl();
+  const effectiveToken = token !== undefined ? token : currentAuthToken;
+  const cacheKey = buildPostDetailCacheKey(baseUrl, slugOrTitle, effectiveToken);
+
+  const fetchNetwork = async (): Promise<IPostItem> => {
+    const raw = await apiRequest<RawPostItem>(
+      `${API_ENDPOINTS.POSTS}/${encodeURIComponent(slugOrTitle)}`,
+      {
+        ...(token !== undefined ? { token } : {}),
+      },
+    );
+    const normalized = normalizePost(raw);
+    writeCachedPostDetail(baseUrl, slugOrTitle, effectiveToken, normalized);
+    return normalized;
+  };
+
+  if (options?.forceRefresh) {
+    return fetchNetwork();
+  }
+  return runSingleflightPostDetail(cacheKey, fetchNetwork);
+}
+
+export function prefetchPostDetail(slugOrTitle: string, token?: string): void {
+  const cleanRef = (slugOrTitle || '').trim();
+  if (!cleanRef) {
+    return;
+  }
+  const effectiveToken = token !== undefined ? token : currentAuthToken;
+  const cached = readCachedPostDetail(getApiBaseUrl(), cleanRef, effectiveToken);
+  if (cached?.isFresh) {
+    return;
+  }
+  void getPostDetail(cleanRef, token).catch(() => {
+    // Prefetch failures are non-fatal; PostDetailScreen handles active errors.
+  });
 }
 
 interface RawCreatePostResponse {
@@ -876,9 +1006,15 @@ export async function createPost(
     body: payload,
     token,
   });
+  const post = normalizePost(raw?.post ?? {});
+  invalidatePostListCache();
+  if (post.slug || post.id) {
+    const effectiveToken = token !== undefined ? token : currentAuthToken;
+    writeCachedPostDetail(getApiBaseUrl(), post.slug || post.id, effectiveToken, post);
+  }
   return {
     message: raw?.message ?? 'Post created successfully',
-    post: normalizePost(raw?.post ?? {}),
+    post,
   };
 }
 
@@ -895,9 +1031,16 @@ export async function updatePost(
       token,
     },
   );
+  const post = normalizePost(raw?.post ?? {});
+  invalidatePostListCache();
+  invalidatePostDetailCache(idOrSlug);
+  if (post.slug || post.id) {
+    const effectiveToken = token !== undefined ? token : currentAuthToken;
+    writeCachedPostDetail(getApiBaseUrl(), post.slug || post.id, effectiveToken, post);
+  }
   return {
     message: raw?.message ?? 'Post updated successfully',
-    post: normalizePost(raw?.post ?? {}),
+    post,
   };
 }
 
@@ -919,6 +1062,14 @@ export async function deletePost(
       token,
     },
   );
+  invalidatePostListCache();
+  invalidatePostDetailCache(idOrSlug);
+  if (typeof raw?.slug === 'string' && raw.slug) {
+    invalidatePostDetailCache(raw.slug);
+  }
+  if (typeof raw?.postId === 'string' && raw.postId) {
+    invalidatePostDetailCache(raw.postId);
+  }
   return {
     message: raw?.message ?? 'Post deleted successfully',
     ...(typeof raw?.deleted === 'boolean' ? { deleted: raw.deleted } : {}),

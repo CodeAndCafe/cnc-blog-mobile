@@ -1,15 +1,21 @@
 .post-detail-screen {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
+  width: 100%;
+  max-width: 100%;
   gap: 18px;
+  box-sizing: border-box;
 }
 
 .post-detail-article {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   width: 100%;
   max-width: 100%;
   gap: 16px;
+  box-sizing: border-box;
 }
 
 .post-detail-header {
@@ -312,6 +318,7 @@
 .post-detail-body-card {
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   width: 100%;
   max-width: 100%;
   padding: 22px 18px;

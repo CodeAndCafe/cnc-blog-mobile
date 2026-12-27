@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from '@lynx-js/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from '@lynx-js/react';
 
-import { ApiError, getCategories, getPosts } from '../api/client';
+import {
+  ApiError,
+  getCachedPosts,
+  getCategories,
+  getPosts,
+  hydratePostListCache,
+  prefetchPostDetail,
+} from '../api/client';
 import { CategoryTag } from '../components/CategoryTag';
 import { LynxInput } from '../components/LynxInput';
 import { NavIcon } from '../components/NavIcons';
@@ -87,12 +94,23 @@ export function HomeScreen() {
 
   const [refreshTick, setRefreshTick] = useState(0);
   const [page, setPage] = useState(1);
-  const [posts, setPosts] = useState<IPostItem[]>([]);
-  const [totalPage, setTotalPage] = useState(1);
-  const [totalPosts, setTotalPosts] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const initialCachedRef = useRef(getCachedPosts(1, POSTS_PAGE_SIZE, auth.token));
+  const [posts, setPosts] = useState<IPostItem[]>(() => initialCachedRef.current?.data.posts ?? []);
+  const [totalPage, setTotalPage] = useState(() =>
+    Math.max(1, initialCachedRef.current?.data.totalPage ?? 1),
+  );
+  const [totalPosts, setTotalPosts] = useState(
+    () => initialCachedRef.current?.data.totalPosts ?? 0,
+  );
+  const [loading, setLoading] = useState(() => !initialCachedRef.current);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
+
+  const prevForceStateRef = useRef({ refreshTick: 0, retryTick: 0, postsVersion });
+  const postsRef = useRef<IPostItem[]>(posts);
+  postsRef.current = posts;
+  const loadedPageRef = useRef<number | null>(initialCachedRef.current ? 1 : null);
 
   // Category & text search filter state
   const [searchQuery, setSearchQuery] = useState('');
@@ -102,33 +120,101 @@ export function HomeScreen() {
 
   const primaryIconColor = 'var(--color-01)';
 
-  // Single paginated posts request (page, 6)
+  // Single paginated posts request (page, 6) with L1/L2 SWR caching and background revalidation
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError(null);
+    let networkResolved = false;
 
-    getPosts(page, POSTS_PAGE_SIZE, auth.token ?? undefined)
+    const prevForce = prevForceStateRef.current;
+    const isExplicitForce =
+      refreshTick !== prevForce.refreshTick ||
+      retryTick !== prevForce.retryTick ||
+      postsVersion !== prevForce.postsVersion;
+    prevForceStateRef.current = { refreshTick, retryTick, postsVersion };
+
+    const cached = isExplicitForce
+      ? null
+      : getCachedPosts(page, POSTS_PAGE_SIZE, auth.token);
+
+    if (cached) {
+      setPosts(cached.data.posts);
+      setTotalPosts(cached.data.totalPosts);
+      const safeCachedTotal = Math.max(1, cached.data.totalPage);
+      setTotalPage(safeCachedTotal);
+      loadedPageRef.current = page;
+      setError(null);
+      setLoading(false);
+      if (cached.isFresh) {
+        setIsRefreshing(false);
+        return () => {
+          cancelled = true;
+        };
+      }
+      setIsRefreshing(true);
+    } else {
+      const keepVisibleDuringRefresh =
+        isExplicitForce && loadedPageRef.current === page && postsRef.current.length > 0;
+      if (keepVisibleDuringRefresh) {
+        setIsRefreshing(true);
+      } else {
+        setLoading(true);
+        setIsRefreshing(false);
+      }
+      setError(null);
+
+      // Hydrate persistent L2 cache asynchronously on cold start without blocking network
+      if (!isExplicitForce && page === 1) {
+        void hydratePostListCache(page, POSTS_PAGE_SIZE, auth.token)
+          .then((hydrated) => {
+            if (cancelled || networkResolved || !hydrated) {
+              return;
+            }
+            setPosts(hydrated.data.posts);
+            setTotalPosts(hydrated.data.totalPosts);
+            setTotalPage(Math.max(1, hydrated.data.totalPage));
+            loadedPageRef.current = page;
+            setLoading(false);
+            setIsRefreshing(true);
+          })
+          .catch(() => {
+            // Non-fatal if persistent cache is unavailable
+          });
+      }
+    }
+
+    getPosts(page, POSTS_PAGE_SIZE, auth.token ?? undefined, {
+      forceRefresh: isExplicitForce,
+    })
       .then((res) => {
         if (cancelled) {
           return;
         }
+        networkResolved = true;
         setPosts(res.posts);
         setTotalPosts(res.totalPosts);
         const safeTotalPage = Math.max(1, res.totalPage);
         setTotalPage(safeTotalPage);
+        loadedPageRef.current = page;
         if (page > safeTotalPage) {
           setPage(safeTotalPage);
         }
+        setError(null);
         setLoading(false);
+        setIsRefreshing(false);
       })
       .catch((err: unknown) => {
         if (cancelled) {
           return;
         }
-        const detail = err instanceof ApiError ? err.message : '';
-        setError(detail);
+        networkResolved = true;
+        const hasVisiblePosts =
+          loadedPageRef.current === page && postsRef.current.length > 0;
+        if (!hasVisiblePosts) {
+          const detail = err instanceof ApiError ? err.message : '';
+          setError(detail);
+        }
         setLoading(false);
+        setIsRefreshing(false);
       });
 
     return () => {
@@ -281,12 +367,19 @@ export function HomeScreen() {
     [openPost],
   );
 
+  const handlePrefetchPost = useCallback(
+    (post: IPostItem) => {
+      prefetchPostDetail(getCanonicalPostRef(post), auth.token ?? undefined);
+    },
+    [auth.token],
+  );
+
   const handleRefresh = useCallback(() => {
-    if (loading) {
+    if (loading || isRefreshing) {
       return;
     }
     setRefreshTick((prev) => prev + 1);
-  }, [loading]);
+  }, [loading, isRefreshing]);
 
   const handleRetry = useCallback(() => {
     setRetryTick((prev) => prev + 1);
@@ -387,7 +480,7 @@ export function HomeScreen() {
 
             <view
               className={
-                loading
+                loading || isRefreshing
                   ? 'home-icon-btn home-refresh-btn home-icon-btn--loading'
                   : 'home-icon-btn home-refresh-btn'
               }
@@ -474,7 +567,7 @@ export function HomeScreen() {
           )}
         </view>
 
-        {/* Single unified feed — zero duplicate posts */}
+        {/* Single unified feed - zero duplicate posts */}
         {loading ? (
           <view className="home-feed">
             <FeaturedSkeletonCard />
@@ -522,6 +615,7 @@ export function HomeScreen() {
                   variant="featured"
                   showActions={true}
                   onTap={handleOpenPost}
+                  onPrefetch={handlePrefetchPost}
                 />
               </view>
             )}
@@ -547,6 +641,7 @@ export function HomeScreen() {
                       variant="compact"
                       showActions={false}
                       onTap={handleOpenPost}
+                      onPrefetch={handlePrefetchPost}
                     />
                   ))}
                 </view>
