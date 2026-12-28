@@ -12,11 +12,10 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
-  height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
-  background-color: #07080c;
-  color: #f5f5f7;
+  background-color: var(--boot-bg, #07080c);
+  color: var(--boot-fg, #f5f5f7);
   font-family:
     -apple-system,
     BlinkMacSystemFont,
@@ -29,11 +28,9 @@ body,
 }
 
 @media (prefers-color-scheme: light) {
-  html,
-  body,
-  #root {
-    background-color: #f2f2f7;
-    color: #1c1c1e;
+  :root {
+    --boot-bg: #f2f2f7;
+    --boot-fg: #1c1c1e;
   }
 }
 
@@ -41,18 +38,17 @@ body,
   position: relative;
   width: 100%;
   height: 100%;
-  height: 100dvh;
   overflow: hidden;
 }
 
 .shell-root--dark {
-  background-color: #07080c;
-  color: #f5f5f7;
+  background-color: var(--boot-bg, #07080c);
+  color: var(--boot-fg, #f5f5f7);
 }
 
 .shell-root--light {
-  background-color: #f2f2f7;
-  color: #1c1c1e;
+  background-color: var(--boot-bg, #f2f2f7);
+  color: var(--boot-fg, #1c1c1e);
 }
 
 .shell-overlay {
@@ -69,17 +65,17 @@ body,
     calc(28px + env(safe-area-inset-bottom, 0px))
     calc(28px + env(safe-area-inset-left, 0px));
   text-align: center;
-  transition: opacity 0.22s ease;
+  transition: opacity 0.18s ease-out;
 }
 
 .shell-overlay--dark {
-  background-color: #07080c;
-  color: #f5f5f7;
+  background-color: var(--boot-bg, #07080c);
+  color: var(--boot-fg, #f5f5f7);
 }
 
 .shell-overlay--light {
-  background-color: #f2f2f7;
-  color: #1c1c1e;
+  background-color: var(--boot-bg, #f2f2f7);
+  color: var(--boot-fg, #1c1c1e);
 }
 
 .shell-overlay--hidden {

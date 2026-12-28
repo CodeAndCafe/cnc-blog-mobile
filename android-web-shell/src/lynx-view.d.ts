@@ -35,6 +35,8 @@ export interface NativeAndroidBridge {
   getKeyboardHeightDp?: () => number;
   hideKeyboard?: () => boolean | void;
   isKeyboardVisible?: () => boolean;
+  notifyWebReady?: () => void;
+  getSafeAreaInsetsJson?: () => string;
 }
 
 interface LynxViewJSXProps
@@ -75,6 +77,7 @@ declare global {
     __cncCallAction?: (payloadJson: string) => void;
     __cncAppResumed?: () => void;
     __cncFileUploadResult?: (payloadJson: string) => void;
+    __cncPendingSafeArea?: { safeAreaTop: number; safeAreaBottom: number } | null;
   }
 }
 

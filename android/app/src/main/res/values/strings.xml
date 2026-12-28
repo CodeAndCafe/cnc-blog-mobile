@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Code &amp; Cafe</string>
+    <string name="splash_tagline">Brewing Ideas. Building Futures.</string>
     <string name="sso_dialog_title">CNC SSO · Code &amp; Cafe</string>
     <string name="sso_close_desc">Close sign-in window</string>
     <string name="error_title">Unable to load Code &amp; Cafe</string>

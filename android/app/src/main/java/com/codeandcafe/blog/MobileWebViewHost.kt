@@ -1,5 +1,8 @@
 package com.codeandcafe.blog
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.ClipData
@@ -12,7 +15,11 @@ import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Looper
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -32,6 +39,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -83,8 +91,18 @@ class MobileWebViewHost(
     lateinit var rootContainer: FrameLayout
         private set
     private lateinit var webViewContainer: FrameLayout
+    private lateinit var splashOverlay: FrameLayout
+    private var splashBadgeView: FrameLayout? = null
+    private var splashIconView: ImageView? = null
+    private var splashWordmarkView: TextView? = null
+    private var splashTaglineView: TextView? = null
     private lateinit var errorOverlay: LinearLayout
     private lateinit var errorMessageView: TextView
+
+    @Volatile
+    private var splashDismissed: Boolean = false
+
+    private var splashFailsafeRunnable: Runnable? = null
 
     var webView: WebView? = null
         private set
@@ -157,9 +175,11 @@ class MobileWebViewHost(
             )
         }
 
+        splashOverlay = buildSplashOverlay()
         errorOverlay = buildErrorOverlay()
 
         rootContainer.addView(webViewContainer)
+        rootContainer.addView(splashOverlay)
         rootContainer.addView(errorOverlay)
 
         activity.setContentView(rootContainer)
@@ -231,6 +251,7 @@ class MobileWebViewHost(
     fun mountWebView() {
         hideErrorOverlay()
         destroyWebView()
+        showSplashOverlay()
 
         val created = try {
             WebView(activity)
@@ -387,6 +408,8 @@ class MobileWebViewHost(
             readKeyboardHeightDp = { getPersistedKeyboardHeightDp() },
             readKeyboardVisible = { isKeyboardVisible() },
             onHideKeyboard = { hideKeyboard() },
+            hasNativeSplash = true,
+            onWebReady = { dismissSplashOverlay(immediate = false) },
         )
         created.addJavascriptInterface(bridge, BRIDGE_NAME)
 
@@ -566,6 +589,7 @@ class MobileWebViewHost(
     }
 
     fun destroyWebView() {
+        cancelSplashFailsafe()
         val pendingPerm = pendingWebRtcPermissionRequest
         pendingWebRtcPermissionRequest = null
         if (pendingPerm != null) {
@@ -1144,6 +1168,7 @@ class MobileWebViewHost(
         rootContainer.setBackgroundColor(bgColor)
         webViewContainer.setBackgroundColor(bgColor)
         webView?.setBackgroundColor(bgColor)
+        updateSplashOverlayTheme(isLight, bgColor)
 
         val controller = WindowInsetsControllerCompat(activity.window, activity.window.decorView)
         controller.isAppearanceLightStatusBars = isLight
@@ -1234,6 +1259,182 @@ class MobileWebViewHost(
         return true
     }
 
+    private fun buildSplashOverlay(): FrameLayout {
+        val overlay = FrameLayout(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            )
+            visibility = View.VISIBLE
+            alpha = 1f
+            isClickable = true
+            isFocusable = false
+        }
+
+        if (isBubble) {
+            splashBadgeView = null
+            splashIconView = null
+            splashWordmarkView = null
+            splashTaglineView = null
+            return overlay
+        }
+
+        val content = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            )
+            setPadding(dp(28), dp(28), dp(28), dp(28))
+        }
+
+        val badge = FrameLayout(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(78), dp(78))
+        }
+
+        val icon = ImageView(activity).apply {
+            layoutParams = FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = null
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        badge.addView(icon)
+
+        val wordmark = TextView(activity).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            setTypeface(typeface, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            letterSpacing = -0.02f
+            setPadding(0, dp(18), 0, 0)
+        }
+
+        val tagline = TextView(activity).apply {
+            text = activity.getString(R.string.splash_tagline)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, 0)
+        }
+
+        content.addView(badge)
+        content.addView(wordmark)
+        content.addView(tagline)
+        overlay.addView(content)
+
+        splashBadgeView = badge
+        splashIconView = icon
+        splashWordmarkView = wordmark
+        splashTaglineView = tagline
+        return overlay
+    }
+
+    private fun updateSplashOverlayTheme(isLight: Boolean, bgColor: Int) {
+        if (!::splashOverlay.isInitialized) return
+        splashOverlay.setBackgroundColor(bgColor)
+        if (isBubble) return
+
+        val badgeBg = GradientDrawable().apply {
+            cornerRadius = dp(24).toFloat()
+            if (isLight) {
+                setColor(Color.argb(180, 255, 255, 255))
+                setStroke(dp(1), Color.argb(30, 28, 28, 30))
+            } else {
+                setColor(Color.argb(140, 28, 29, 36))
+                setStroke(dp(1), Color.argb(46, 255, 255, 255))
+            }
+        }
+        splashBadgeView?.background = badgeBg
+        splashIconView?.setImageResource(
+            if (isLight) R.drawable.ic_splash_brand_light else R.drawable.ic_splash_brand_dark,
+        )
+
+        val fgColor = if (isLight) Color.parseColor("#1C1C1E") else Color.parseColor("#F5F5F7")
+        val ampColor = if (isLight) Color.parseColor("#A85218") else COLOR_AMBER
+        val mutedColor = if (isLight) Color.parseColor("#636366") else Color.parseColor("#A1A1A6")
+
+        val brandText = activity.getString(R.string.app_name)
+        val spannable = SpannableString(brandText)
+        val ampIdx = brandText.indexOf('&')
+        if (ampIdx >= 0) {
+            spannable.setSpan(
+                ForegroundColorSpan(ampColor),
+                ampIdx,
+                ampIdx + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+        splashWordmarkView?.setTextColor(fgColor)
+        splashWordmarkView?.text = spannable
+        splashTaglineView?.setTextColor(mutedColor)
+    }
+
+    private fun cancelSplashFailsafe() {
+        val pending = splashFailsafeRunnable
+        splashFailsafeRunnable = null
+        if (pending != null && ::rootContainer.isInitialized) {
+            rootContainer.removeCallbacks(pending)
+        }
+    }
+
+    private fun showSplashOverlay() {
+        if (!::splashOverlay.isInitialized) return
+        cancelSplashFailsafe()
+        splashDismissed = false
+        splashOverlay.animate().cancel()
+        splashOverlay.alpha = 1f
+        splashOverlay.visibility = View.VISIBLE
+        val failsafe = Runnable {
+            if (!activity.isFinishing && !activity.isDestroyed) {
+                dismissSplashOverlay(immediate = false)
+            }
+        }
+        splashFailsafeRunnable = failsafe
+        rootContainer.postDelayed(failsafe, SPLASH_FAILSAFE_TIMEOUT_MS)
+    }
+
+    fun dismissSplashOverlay(immediate: Boolean = false) {
+        val runDismiss = {
+            if (!activity.isDestroyed && ::splashOverlay.isInitialized && !splashDismissed) {
+                splashDismissed = true
+                cancelSplashFailsafe()
+                splashOverlay.animate().cancel()
+                val shouldAnimate =
+                    !immediate &&
+                        !isBubble &&
+                        splashOverlay.visibility == View.VISIBLE &&
+                        ValueAnimator.areAnimatorsEnabled()
+                if (!shouldAnimate) {
+                    splashOverlay.alpha = 0f
+                    splashOverlay.visibility = View.GONE
+                } else {
+                    splashOverlay.animate()
+                        .alpha(0f)
+                        .setDuration(SPLASH_FADE_DURATION_MS)
+                        .setListener(
+                            object : AnimatorListenerAdapter() {
+                                override fun onAnimationEnd(animation: Animator) {
+                                    splashOverlay.visibility = View.GONE
+                                    splashOverlay.animate().setListener(null)
+                                }
+
+                                override fun onAnimationCancel(animation: Animator) {
+                                    splashOverlay.visibility = View.GONE
+                                    splashOverlay.animate().setListener(null)
+                                }
+                            },
+                        )
+                        .start()
+                }
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            runDismiss()
+        } else {
+            activity.runOnUiThread(runDismiss)
+        }
+    }
+
     private fun buildErrorOverlay(): LinearLayout {
         val layout = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
@@ -1296,6 +1497,7 @@ class MobileWebViewHost(
     }
 
     private fun showErrorOverlay(message: String) {
+        dismissSplashOverlay(immediate = true)
         errorMessageView.text = message
         errorOverlay.visibility = View.VISIBLE
     }
@@ -1331,6 +1533,33 @@ class MobileWebViewHost(
         const val MAX_CLAMPED_KEYBOARD_HEIGHT_DP = SecurePrefsVault.MAX_PERSISTED_KEYBOARD_HEIGHT_DP
 
         private const val SERVICE_STATUS_SYNC_DELAY_MS = 250L
+        const val SPLASH_FAILSAFE_TIMEOUT_MS = 3000L
+        const val SPLASH_FADE_DURATION_MS = 160L
+        const val INITIAL_INSETS_WAIT_FAILSAFE_MS = 150L
+
+        internal fun resolveSafeAreaInsetsDp(
+            topPx: Int,
+            bottomPx: Int,
+            density: Float,
+            imeVisible: Boolean,
+        ): Pair<Int, Int> {
+            val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+            val topDp = ceil(topPx.coerceAtLeast(0) / safeDensity).toInt().coerceAtLeast(0)
+            val bottomDp = if (imeVisible) {
+                0
+            } else {
+                ceil(bottomPx.coerceAtLeast(0) / safeDensity).toInt().coerceAtLeast(0)
+            }
+            return topDp to bottomDp
+        }
+
+        internal fun shouldDeferInitialWebViewMount(
+            sdkInt: Int,
+            initialTopDp: Int,
+            initialBottomDp: Int,
+        ): Boolean {
+            return sdkInt >= Build.VERSION_CODES.R && initialTopDp <= 0 && initialBottomDp <= 0
+        }
 
         internal data class KeyboardMetricsSnapshot(
             val liveHeightDp: Int,

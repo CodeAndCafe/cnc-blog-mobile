@@ -17,6 +17,7 @@ import {
   setAuthToken,
   updatePost,
 } from '../api/client';
+import { App } from '../App';
 import { PostCard } from '../components/PostCard';
 import { HomeScreen } from '../screens/HomeScreen';
 import { PostDetailScreen } from '../screens/PostDetailScreen';
@@ -545,21 +546,193 @@ describe('Mobile Image Optimizer, SWR Post Cache, and Reload Layout Stability (v
     expect(webViewHostKt).toContain('activity.window.setBackgroundDrawable(ColorDrawable(bgColor))');
 
     const modifiedFiles = [
+      'src/App.tsx',
+      'src/types/models.ts',
       'src/api/postCache.ts',
       'src/api/client.ts',
       'src/utils/imageOpt.ts',
       'src/screens/HomeScreen.tsx',
+      'src/screens/HomeScreen.scss',
       'src/screens/PostDetailScreen.tsx',
       'src/components/PostCard.tsx',
       'src/components/HtmlRichContent.tsx',
       'src/data/aboutTeam.ts',
       'android-web-shell/index.html',
+      'android-web-shell/src/App.css',
       'android-web-shell/src/App.tsx',
+      'android-web-shell/src/lynx-view.d.ts',
       'web-preview/src/App.tsx',
+      'android/app/src/main/java/com/codeandcafe/blog/MainActivity.kt',
+      'android/app/src/main/java/com/codeandcafe/blog/MobileWebViewHost.kt',
+      'android/app/src/main/java/com/codeandcafe/blog/bridge/AndroidBridge.kt',
     ];
     for (const relPath of modifiedFiles) {
       const content = fs.readFileSync(path.join(PROJECT_ROOT, relPath), 'utf8');
       expect(content, `Unexpected em/en dash in ${relPath}`).not.toMatch(/[\u2013\u2014]/);
     }
+  });
+
+  it('hydrates preloaded globalProps page-1 cache synchronously in worker-like runtime and reserves fresh skeleton geometry', async () => {
+    const g = globalThis as unknown as {
+      lynx?: { __globalProps?: Record<string, unknown> };
+      NativeModules?: { bridge?: { call?: (...args: unknown[]) => void } };
+    };
+    const prevLynx = g.lynx;
+    const prevNm = g.NativeModules;
+
+    // Seed page-1 cache to inspect the exact persisted key and envelope format
+    const baseUrl = 'https://api.codeandcafe.com';
+    setApiBaseUrl(baseUrl);
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          posts: SAMPLE_LIST_POSTS,
+          totalPosts: SAMPLE_LIST_POSTS.length,
+          totalPage: 1,
+          currentPage: 1,
+        }),
+        { status: 200 },
+      ),
+    ) as unknown as typeof fetch;
+
+    await getPosts(1, 6);
+    let storedPersistKey = '';
+    let storedRaw = '';
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i) || '';
+      if (k.startsWith('cnc_post_cache_v1_list_')) {
+        storedPersistKey = k.slice('cnc_post_cache_v1_'.length);
+        storedRaw = window.localStorage.getItem(k) || '';
+      }
+    }
+    expect(storedPersistKey).toContain('list_');
+    expect(storedRaw.length).toBeGreaterThan(20);
+    const parsedEnvelope = JSON.parse(storedRaw) as {
+      savedAt: number;
+      data: { posts: IPostItem[]; totalPosts: number; totalPage: number; currentPage: number };
+    };
+
+    // Simulate Lynx Background Thread (BTS Web Worker): empty in-memory cache + empty localStorage,
+    // relying ONLY on host-preloaded lynx.__globalProps.initialPostListCache
+    clearPostCache(false);
+    window.localStorage.clear();
+    g.lynx = {
+      ...(prevLynx ?? {}),
+      __globalProps: {
+        apiBaseUrl: baseUrl,
+        initialPostListCache: {
+          persistKey: storedPersistKey,
+          savedAt: parsedEnvelope.savedAt,
+          data: parsedEnvelope.data,
+        },
+      },
+    };
+
+    try {
+      const preloadedHit = getCachedPosts(1, 6);
+      expect(preloadedHit).not.toBeNull();
+      expect(preloadedHit?.data.posts.length).toBe(2);
+      expect(preloadedHit?.data.posts[0].title).toBe('Go Valkey Cache Guide');
+
+      // Clearing persistent cache invalidates preloaded token so stale data is never resurrected
+      clearPostCache(true);
+      expect(getCachedPosts(1, 6)).toBeNull();
+
+      // Fresh install (no cache): HomeScreen loading state reserves category strip, section headers, and action pills
+      let resolvePendingPosts!: (res: Response) => void;
+      globalThis.fetch = vi.fn().mockImplementation(
+        () =>
+          new Promise<Response>((resolve) => {
+            resolvePendingPosts = resolve;
+          }),
+      ) as unknown as typeof fetch;
+
+      const bridgeCalls: Array<{ name: string; data: unknown }> = [];
+      g.NativeModules = {
+        bridge: {
+          call: (name: unknown, data: unknown) => {
+            bridgeCalls.push({ name: String(name), data });
+          },
+        },
+      };
+
+      const freshView = render(<App />);
+      expect(freshView.container.querySelector('.home-cat-scroll')).not.toBeNull();
+      expect(freshView.container.querySelector('.home-skeleton-cat-pill')).not.toBeNull();
+      expect(freshView.container.querySelector('.home-skeleton-section-title')).not.toBeNull();
+      expect(freshView.container.querySelector('.home-skeleton-actions')).not.toBeNull();
+
+      await waitFor(() => {
+        expect(bridgeCalls.some((c) => c.name === 'app.ready')).toBe(true);
+      });
+
+      resolvePendingPosts(
+        new Response(
+          JSON.stringify({
+            posts: SAMPLE_LIST_POSTS,
+            totalPosts: SAMPLE_LIST_POSTS.length,
+            totalPage: 1,
+            currentPage: 1,
+          }),
+          { status: 200 },
+        ),
+      );
+      await waitFor(() => {
+        expect(freshView.getByText('Go Valkey Cache Guide')).toBeTruthy();
+      });
+      freshView.unmount();
+    } finally {
+      g.lynx = prevLynx;
+      g.NativeModules = prevNm;
+    }
+  });
+
+  it('enforces synchronized native splash, pre-paint CSS boot variables, and BTS ready gate invariants', () => {
+    const androidIndexHtml = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell/index.html'),
+      'utf8',
+    );
+    const androidAppCss = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell/src/App.css'),
+      'utf8',
+    );
+    const androidShellApp = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell/src/App.tsx'),
+      'utf8',
+    );
+    const mainActivityKt = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android/app/src/main/java/com/codeandcafe/blog/MainActivity.kt'),
+      'utf8',
+    );
+    const webViewHostKt = fs.readFileSync(
+      path.join(
+        PROJECT_ROOT,
+        'android/app/src/main/java/com/codeandcafe/blog/MobileWebViewHost.kt',
+      ),
+      'utf8',
+    );
+    const bridgeKt = fs.readFileSync(
+      path.join(
+        PROJECT_ROOT,
+        'android/app/src/main/java/com/codeandcafe/blog/bridge/AndroidBridge.kt',
+      ),
+      'utf8',
+    );
+
+    expect(androidIndexHtml).toContain('id="cnc-boot-splash"');
+    expect(androidIndexHtml).toContain('--boot-bg');
+    expect(androidIndexHtml).toContain('__cncPendingSafeArea');
+    expect(androidAppCss).toContain('var(--boot-bg');
+    expect(androidAppCss).not.toContain('100dvh');
+    expect(androidShellApp).toContain("case 'app.ready':");
+    expect(androidShellApp).toContain('initialPostListCache');
+    expect(androidShellApp).toContain('notifyWebReady');
+    expect(androidShellApp).toContain('snowfallEnabled && shellState === \'ready\'');
+    expect(mainActivityKt).toContain('seedInitialSafeAreaInsetsFromWindowMetrics');
+    expect(mainActivityKt).toContain('applyInitialEdgeToEdgeBarStyle');
+    expect(webViewHostKt).toContain('dismissSplashOverlay');
+    expect(webViewHostKt).toContain('SPLASH_FAILSAFE_TIMEOUT_MS');
+    expect(bridgeKt).toContain('fun notifyWebReady()');
+    expect(bridgeKt).toContain('fun getSafeAreaInsetsJson()');
   });
 });

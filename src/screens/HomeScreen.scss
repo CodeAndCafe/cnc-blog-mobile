@@ -386,13 +386,52 @@
   border-radius: var(--radius-capsule, 999px);
 }
 
-/* Skeleton Blocks (matching concentric 24px / 20px PostCard geometry) */
+/* Skeleton Blocks (matching concentric 24px / 20px PostCard and category strip geometry) */
+.home-skeleton-cat-pill {
+  height: 38px;
+  border-radius: var(--radius-capsule, 999px);
+  flex-shrink: 0;
+}
+
+.home-skeleton-cat-pill--all {
+  width: 66px;
+}
+
+.home-skeleton-cat-pill--sm {
+  width: 74px;
+}
+
+.home-skeleton-cat-pill--md {
+  width: 88px;
+}
+
+.home-skeleton-cat-pill--lg {
+  width: 104px;
+}
+
+.home-skeleton-section-title {
+  width: 152px;
+  height: 27px;
+  border-radius: 8px;
+}
+
+.home-skeleton-section-title--wide {
+  width: 168px;
+}
+
+.home-skeleton-section-badge {
+  width: 78px;
+  height: 28px;
+  border-radius: var(--radius-capsule, 999px);
+  flex-shrink: 0;
+}
+
 .home-skeleton-card {
   display: flex;
   flex-direction: column;
   width: 100%;
   padding: 10px;
-  gap: 12px;
+  gap: 10px;
   border-radius: 24px;
   background-color: var(--surface-card);
   border: none;
@@ -417,7 +456,7 @@
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 188px;
+  height: 192px;
   border-radius: 15px;
 }
 
@@ -436,53 +475,77 @@
   flex: 1;
   min-width: 0;
   padding: 4px 6px;
-  gap: 8px;
+  gap: 6px;
   box-sizing: border-box;
 }
 
 .home-skeleton-date {
   display: flex;
   flex-direction: column;
-  width: 38%;
-  height: 12px;
+  width: 44%;
+  height: 18px;
 }
 
 .home-skeleton-title {
   display: flex;
   flex-direction: column;
-  width: 86%;
-  height: 18px;
+  width: 92%;
+  height: 21px;
+}
+
+.home-skeleton-title--second {
+  width: 68%;
 }
 
 .home-skeleton-line {
   display: flex;
   flex-direction: column;
   width: 100%;
-  height: 13px;
+  height: 17px;
 }
 
 .home-skeleton-line--short {
-  width: 68%;
+  width: 76%;
 }
 
 .home-skeleton-tags {
   display: flex;
   flex-direction: row;
   align-items: center;
-  gap: 8px;
-  margin-top: 2px;
+  gap: 6px;
+  margin-top: 4px;
 }
 
 .home-skeleton-tag {
   display: flex;
   flex-direction: column;
-  width: 58px;
-  height: 22px;
+  width: 64px;
+  height: 26px;
   border-radius: var(--radius-capsule, 999px);
 }
 
 .home-skeleton-tag--wide {
-  width: 78px;
+  width: 84px;
+}
+
+.home-skeleton-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 6px 4px 6px;
+  border-top: 1px solid var(--border-subtle);
+  box-sizing: border-box;
+}
+
+.home-skeleton-action-pill {
+  width: 96px;
+  height: 40px;
+  border-radius: var(--radius-capsule, 999px);
+}
+
+.home-skeleton-action-pill--wide {
+  width: 122px;
 }
 
 /* Pagination Bar (refined pill/capsule controls with crisp hairline + soft lift) */

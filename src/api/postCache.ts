@@ -42,6 +42,67 @@ const listCache = new Map<string, CacheEntry<IPostList>>();
 const detailCache = new Map<string, CacheEntry<IPostItem>>();
 const inFlightLists = new Map<string, Promise<IPostList>>();
 const inFlightDetails = new Map<string, Promise<IPostItem>>();
+const invalidatedPreloadTokens = new Set<string>();
+
+function readGlobalPropsPreloadedPostList(): {
+  persistKey: string;
+  savedAt: number;
+  data: IPostList;
+} | null {
+  let rawGlobalProps: Record<string, unknown> | undefined;
+  try {
+    if (typeof lynx !== 'undefined' && lynx) {
+      rawGlobalProps = (lynx as unknown as { __globalProps?: Record<string, unknown> })
+        .__globalProps;
+    }
+  } catch {
+    // Ignore when lexical lynx is unavailable
+  }
+  if (!rawGlobalProps) {
+    try {
+      rawGlobalProps = (
+        globalThis as unknown as { lynx?: { __globalProps?: Record<string, unknown> } }
+      ).lynx?.__globalProps;
+    } catch {
+      // Ignore
+    }
+  }
+  let candidate = rawGlobalProps?.initialPostListCache;
+  if (typeof candidate === 'string' && candidate.length > 0) {
+    try {
+      candidate = JSON.parse(candidate);
+    } catch {
+      return null;
+    }
+  }
+  if (!candidate || typeof candidate !== 'object') {
+    return null;
+  }
+  const rec = candidate as {
+    persistKey?: unknown;
+    savedAt?: unknown;
+    data?: unknown;
+  };
+  if (
+    typeof rec.persistKey !== 'string' ||
+    !rec.persistKey ||
+    typeof rec.savedAt !== 'number' ||
+    !Number.isFinite(rec.savedAt) ||
+    !rec.data ||
+    typeof rec.data !== 'object'
+  ) {
+    return null;
+  }
+  const data = rec.data as IPostList;
+  if (!Array.isArray(data.posts)) {
+    return null;
+  }
+  return {
+    persistKey: rec.persistKey,
+    savedAt: rec.savedAt,
+    data,
+  };
+}
 
 function fnv1aHash(input: string): string {
   let hash = 0x811c9dc5;
@@ -357,9 +418,28 @@ export function readCachedPostList(
     listCache.delete(key);
   }
 
-  // Synchronous localStorage fallback on cold start (browser/jsdom)
+  // Synchronous cold-start fallback: check host-preloaded globalProps first (works identically
+  // in both Lynx Main Thread and Background Thread Web Worker), then direct localStorage.
   if (pageNumber === 1) {
     const persistKey = buildPersistListKey(baseUrl, pageNumber, pageSize, token);
+    const preloaded = readGlobalPropsPreloadedPostList();
+    if (preloaded && preloaded.persistKey === persistKey) {
+      const preloadToken = `${preloaded.persistKey}:${preloaded.savedAt}`;
+      const age = now - preloaded.savedAt;
+      if (!invalidatedPreloadTokens.has(preloadToken) && age >= 0 && age <= POST_LIST_STALE_MS) {
+        const hydrated: CacheEntry<IPostList> = {
+          data: preloaded.data,
+          savedAt: preloaded.savedAt,
+        };
+        touchLru(listCache, key, hydrated, MAX_LIST_CACHE_ENTRIES);
+        return {
+          data: preloaded.data,
+          isFresh: age <= POST_LIST_FRESH_MS,
+          savedAt: preloaded.savedAt,
+        };
+      }
+    }
+
     const envelope = parsePersistedEnvelope<IPostList>(
       readPersistedStringSync(persistKey),
       POST_LIST_STALE_MS,
@@ -655,6 +735,10 @@ export function runSingleflightPostDetail(
 }
 
 export function invalidatePostListCache(): void {
+  const preloaded = readGlobalPropsPreloadedPostList();
+  if (preloaded) {
+    invalidatedPreloadTokens.add(`${preloaded.persistKey}:${preloaded.savedAt}`);
+  }
   listCache.clear();
   inFlightLists.clear();
   const storage = getDirectLocalStorage();
@@ -745,6 +829,12 @@ export function invalidatePostDetailCache(idOrSlug?: string): void {
 }
 
 export function clearAllPostCaches(clearPersistent = false): void {
+  if (clearPersistent) {
+    const preloaded = readGlobalPropsPreloadedPostList();
+    if (preloaded) {
+      invalidatedPreloadTokens.add(`${preloaded.persistKey}:${preloaded.savedAt}`);
+    }
+  }
   listCache.clear();
   detailCache.clear();
   inFlightLists.clear();

@@ -29,6 +29,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -39,7 +40,6 @@ import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.lang.ref.WeakReference
-import kotlin.math.ceil
 
 class MainActivity : AppCompatActivity() {
 
@@ -80,6 +80,12 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile
     private var isRequestingCallPermissions: Boolean = false
+
+    @Volatile
+    private var initialWebViewMounted: Boolean = false
+
+    private var pendingInitialMountRunnable: Runnable? = null
+    private var pendingInitialCallActionJson: String? = null
 
     private val backPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -132,6 +138,8 @@ class MainActivity : AppCompatActivity() {
             null
         }
         vault = SecurePrefsVault(this)
+        applyInitialEdgeToEdgeBarStyle()
+        seedInitialSafeAreaInsetsFromWindowMetrics()
         bubbleManager = ChatBubbleManager(this).apply { ensureChannel() }
         callAudioManager = CallAudioManager(this)
         callNotificationManager = CallNotificationManager(this).apply { ensureChannel() }
@@ -227,9 +235,91 @@ class MainActivity : AppCompatActivity() {
         val rootContainer = webViewHost.installRootViews()
         installEdgeToEdgeInsets(rootContainer)
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
+        pendingInitialCallActionJson = initialCallActionJson
+        if (MobileWebViewHost.shouldDeferInitialWebViewMount(
+                Build.VERSION.SDK_INT,
+                currentSafeAreaTopDp,
+                currentSafeAreaBottomDp,
+            )
+        ) {
+            val failsafeMount = Runnable {
+                mountInitialWebViewOnce()
+            }
+            pendingInitialMountRunnable = failsafeMount
+            rootContainer.postDelayed(
+                failsafeMount,
+                MobileWebViewHost.INITIAL_INSETS_WAIT_FAILSAFE_MS,
+            )
+        } else {
+            mountInitialWebViewOnce()
+        }
+    }
+
+    private fun applyInitialEdgeToEdgeBarStyle() {
+        val pref = vault.getThemePreference()
+        val isLight = when (pref) {
+            "light" -> true
+            "dark" -> false
+            else -> {
+                val nightModeFlags =
+                    resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+                nightModeFlags != Configuration.UI_MODE_NIGHT_YES
+            }
+        }
+        val barStyle = if (isLight) {
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        }
+        try {
+            enableEdgeToEdge(
+                statusBarStyle = barStyle,
+                navigationBarStyle = barStyle,
+            )
+        } catch (_: Throwable) {
+            // Fall back to default edge-to-edge configuration if OEM window rejects update.
+        }
+    }
+
+    private fun seedInitialSafeAreaInsetsFromWindowMetrics() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return
+        }
+        try {
+            val metricsInsets = windowManager.currentWindowMetrics.windowInsets
+            val compatInsets = WindowInsetsCompat.toWindowInsetsCompat(metricsInsets)
+            val systemBars = compatInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val displayCutout = compatInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            val topPx = maxOf(systemBars.top, displayCutout.top)
+            val bottomPx = maxOf(systemBars.bottom, displayCutout.bottom)
+            val density = resources.displayMetrics.density
+            val (topDp, bottomDp) = MobileWebViewHost.resolveSafeAreaInsetsDp(
+                topPx = topPx,
+                bottomPx = bottomPx,
+                density = density,
+                imeVisible = false,
+            )
+            currentSafeAreaTopDp = topDp
+            currentSafeAreaBottomDp = bottomDp
+        } catch (_: Throwable) {
+            // Ignore when currentWindowMetrics is unavailable; OnApplyWindowInsetsListener will populate.
+        }
+    }
+
+    private fun mountInitialWebViewOnce() {
+        if (initialWebViewMounted || isFinishing || isDestroyed) {
+            return
+        }
+        initialWebViewMounted = true
+        pendingInitialMountRunnable?.let { runnable ->
+            pendingInitialMountRunnable = null
+            webViewHost.rootContainer.removeCallbacks(runnable)
+        }
         webViewHost.mountWebView()
-        if (!initialCallActionJson.isNullOrBlank()) {
-            webViewHost.dispatchCallAction(initialCallActionJson)
+        val queuedCallAction = pendingInitialCallActionJson
+        pendingInitialCallActionJson = null
+        if (!queuedCallAction.isNullOrBlank()) {
+            webViewHost.dispatchCallAction(queuedCallAction)
         }
     }
 
@@ -257,18 +347,20 @@ class MainActivity : AppCompatActivity() {
                 // the live canvas behind transparent system bars. Pad only side cutouts and active IME.
                 view.setPadding(sideLeft, 0, sideRight, if (imeVisible) imeInsets.bottom else 0)
 
-                val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
-                val topDp = ceil(topPx / density).toInt().coerceAtLeast(0)
-                val bottomDp = if (imeVisible) {
-                    0
-                } else {
-                    ceil(navBarBottomPx / density).toInt().coerceAtLeast(0)
-                }
+                val density = resources.displayMetrics.density
+                val (topDp, bottomDp) = MobileWebViewHost.resolveSafeAreaInsetsDp(
+                    topPx = topPx,
+                    bottomPx = navBarBottomPx,
+                    density = density,
+                    imeVisible = imeVisible,
+                )
 
                 val changed = topDp != currentSafeAreaTopDp || bottomDp != currentSafeAreaBottomDp
                 currentSafeAreaTopDp = topDp
                 currentSafeAreaBottomDp = bottomDp
-                if (changed) {
+                if (!initialWebViewMounted) {
+                    mountInitialWebViewOnce()
+                } else if (changed) {
                     dispatchSafeAreaInsetsToWebView(topDp, bottomDp)
                 }
 
@@ -431,6 +523,12 @@ class MainActivity : AppCompatActivity() {
         }
         dismissSsoDialog()
         clearPendingFilePickers()
+        pendingInitialMountRunnable?.let { runnable ->
+            pendingInitialMountRunnable = null
+            if (::webViewHost.isInitialized) {
+                webViewHost.rootContainer.removeCallbacks(runnable)
+            }
+        }
         webViewHost.onDestroy()
         super.onDestroy()
     }

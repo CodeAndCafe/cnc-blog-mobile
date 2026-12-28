@@ -55,6 +55,17 @@ type LocaleCode = 'en' | 'vi' | 'ja';
 type BubblePreferenceMode = 'all' | 'selected' | 'none';
 type MockAndroidBubbleMode = 'none' | 'setup' | 'ready' | 'selected';
 
+type InitialPostListCachePayload = {
+  persistKey: string;
+  savedAt: number;
+  data: {
+    posts: unknown[];
+    totalPosts: number;
+    totalPage: number;
+    currentPage: number;
+  };
+};
+
 type HostGlobalProps = {
   apiBaseUrl?: string;
   token?: string;
@@ -69,6 +80,7 @@ type HostGlobalProps = {
   ssoSupported: boolean;
   safeAreaTop: number;
   safeAreaBottom: number;
+  initialPostListCache?: string;
   isBubble: boolean;
   initialConversationId?: string;
   bubblesSupported: boolean;
@@ -110,6 +122,8 @@ const STORAGE_PREFIX = 'codeandcafe_mobile_';
 const POST_CACHE_PREFIX = 'cnc_post_cache_v1_';
 const POST_CACHE_MAX_KEYS = 24;
 const POST_CACHE_MAX_CHARS = 120_000;
+const POST_LIST_STALE_MS = 15 * 60_000;
+const POST_LIST_PAGE_SIZE = 6;
 const KEYBOARD_HEIGHT_STORAGE_KEY = 'cnc_mobile_keyboard_height_dp';
 const SNOWFALL_EVENT_NAME = 'cnc-snowfall-changed';
 const KEYBOARD_METRICS_EVENT_NAME = 'cnc-keyboard-metrics';
@@ -292,6 +306,78 @@ function postCacheRemove(rawKey: unknown): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+function fnv1aHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function readPreloadedPostListCache(
+  apiBaseUrl?: string,
+  token?: string,
+): string | undefined {
+  const normalizedBase = (apiBaseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+  const baseScope = normalizedBase ? fnv1aHash(normalizedBase) : 'rel';
+  const trimmedToken = typeof token === 'string' ? token.trim() : '';
+  const authScope = trimmedToken ? `u_${fnv1aHash(trimmedToken)}` : 'anon';
+  const persistKey = `list_${baseScope}_${authScope}_1_${POST_LIST_PAGE_SIZE}`;
+  const raw = postCacheGet(persistKey);
+  if (!raw) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(raw) as {
+      v?: unknown;
+      savedAt?: unknown;
+      data?: {
+        posts?: unknown;
+        totalPosts?: unknown;
+        totalPage?: unknown;
+        currentPage?: unknown;
+      };
+    };
+    if (
+      !parsed ||
+      parsed.v !== 1 ||
+      typeof parsed.savedAt !== 'number' ||
+      !Number.isFinite(parsed.savedAt) ||
+      !parsed.data ||
+      !Array.isArray(parsed.data.posts)
+    ) {
+      return undefined;
+    }
+    const age = Date.now() - parsed.savedAt;
+    if (age < 0 || age > POST_LIST_STALE_MS) {
+      return undefined;
+    }
+    const payload: InitialPostListCachePayload = {
+      persistKey,
+      savedAt: parsed.savedAt,
+      data: {
+        posts: parsed.data.posts,
+        totalPosts:
+          typeof parsed.data.totalPosts === 'number' && Number.isFinite(parsed.data.totalPosts)
+            ? parsed.data.totalPosts
+            : parsed.data.posts.length,
+        totalPage:
+          typeof parsed.data.totalPage === 'number' && Number.isFinite(parsed.data.totalPage)
+            ? parsed.data.totalPage
+            : 1,
+        currentPage:
+          typeof parsed.data.currentPage === 'number' && Number.isFinite(parsed.data.currentPage)
+            ? parsed.data.currentPage
+            : 1,
+      },
+    };
+    return JSON.stringify(payload);
+  } catch {
+    return undefined;
   }
 }
 
@@ -640,12 +726,16 @@ function readInitialGlobalProps(): {
     normalizeMeasuredKeyboardDp(window.__CNC_KEYBOARD_HEIGHT_DP__) ||
     readStoredKeyboardHeightDp();
 
+  const effectiveApiBaseUrl = isLocalDev ? '' : 'https://api.codeandcafe.com';
+  const initialPostListCache = readPreloadedPostListCache(effectiveApiBaseUrl, token);
+
   return {
     props: {
       ...(isLocalDev ? {} : { apiBaseUrl: 'https://api.codeandcafe.com' }),
       ...(token ? { token } : {}),
       ...(userId ? { userId } : {}),
       ...(chatBubblePrefs ? { chatBubblePrefs } : {}),
+      ...(initialPostListCache ? { initialPostListCache } : {}),
       theme,
       themePreference,
       themePreset,

@@ -61,6 +61,8 @@ class AndroidBridge(
     private val readKeyboardHeightDp: () -> Int = { 0 },
     private val readKeyboardVisible: () -> Boolean = { false },
     private val onHideKeyboard: () -> Boolean = { false },
+    private val hasNativeSplash: Boolean = false,
+    private val onWebReady: () -> Unit = {},
 ) {
 
     @JavascriptInterface
@@ -90,6 +92,7 @@ class AndroidBridge(
         json.put("ssoSupported", true)
         json.put("safeAreaTop", getSafeAreaTop().coerceAtLeast(0))
         json.put("safeAreaBottom", getSafeAreaBottom().coerceAtLeast(0))
+        json.put("nativeSplash", hasNativeSplash)
         json.put("keyboardHeightDp", readKeyboardHeightDp().coerceAtLeast(0))
         json.put("keyboardVisible", readKeyboardVisible())
         json.put("isBubble", isBubble)
@@ -360,6 +363,19 @@ class AndroidBridge(
     @JavascriptInterface
     fun isKeyboardVisible(): Boolean {
         return readKeyboardVisible()
+    }
+
+    @JavascriptInterface
+    fun getSafeAreaInsetsJson(): String {
+        val json = JSONObject()
+        json.put("safeAreaTop", getSafeAreaTop().coerceAtLeast(0))
+        json.put("safeAreaBottom", getSafeAreaBottom().coerceAtLeast(0))
+        return json.toString()
+    }
+
+    @JavascriptInterface
+    fun notifyWebReady() {
+        onWebReady()
     }
 
     companion object {

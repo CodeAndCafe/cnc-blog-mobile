@@ -37,6 +37,12 @@ export type PersistedStorageKey =
   | 'chatBubblePrefs'
   | 'snowfallEnabled';
 
+export interface InitialPostListCachePayload {
+  persistKey: string;
+  savedAt: number;
+  data: IPostList;
+}
+
 export interface LynxGlobalProps {
   apiBaseUrl?: string;
   token?: string;
@@ -55,6 +61,8 @@ export interface LynxGlobalProps {
   keyboardHeightDp?: number;
   keyboardVisible?: boolean;
   snowfallEnabled?: boolean;
+  nativeSplash?: boolean;
+  initialPostListCache?: string | InitialPostListCachePayload;
   isBubble?: boolean;
   initialConversationId?: string | null;
   bubblesSupported?: boolean;

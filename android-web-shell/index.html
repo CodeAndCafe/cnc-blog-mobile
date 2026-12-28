@@ -8,6 +8,155 @@
     />
     <meta name="theme-color" content="#07080c" />
     <title>Code &amp; Cafe</title>
+    <style id="cnc-boot-style">
+      :root {
+        --boot-bg: #07080c;
+        --boot-fg: #f5f5f7;
+        --boot-muted: #a1a1a6;
+        --boot-amp: #d9823b;
+        --boot-bracket-left: #f5f5f7;
+        --boot-bracket-right: #a1a1a6;
+        --boot-bean-hi: #e89c5e;
+        --boot-bean-base: #d9823b;
+        --boot-badge-bg: linear-gradient(
+          180deg,
+          rgba(255, 255, 255, 0.14) 0%,
+          rgba(28, 29, 36, 0.34) 52%,
+          rgba(20, 21, 26, 0.44) 100%
+        );
+        --boot-badge-shadow:
+          inset 0 1px 0.75px rgba(255, 255, 255, 0.38),
+          inset 0 6px 14px rgba(255, 255, 255, 0.06),
+          inset 0 -1.5px 3px rgba(0, 0, 0, 0.46),
+          0 14px 36px -4px rgba(0, 0, 0, 0.5),
+          0 2px 8px rgba(0, 0, 0, 0.3);
+        --boot-spinner-track: rgba(245, 245, 247, 0.14);
+        --boot-spinner-head: #f5f5f7;
+      }
+
+      html[data-boot-theme='light'] {
+        --boot-muted: #636366;
+        --boot-amp: #a85218;
+        --boot-bracket-left: #1c1c1e;
+        --boot-bracket-right: #636366;
+        --boot-bean-hi: #c46d22;
+        --boot-bean-base: #a85218;
+        --boot-badge-bg: linear-gradient(
+          180deg,
+          rgba(255, 255, 255, 0.56) 0%,
+          rgba(255, 255, 255, 0.28) 52%,
+          rgba(255, 255, 255, 0.4) 100%
+        );
+        --boot-badge-shadow:
+          inset 0 1.25px 0.75px rgba(255, 255, 255, 0.95),
+          inset 0 6px 14px rgba(255, 255, 255, 0.26),
+          inset 0 -1.25px 2.5px rgba(0, 0, 0, 0.07),
+          0 10px 28px -4px rgba(0, 0, 0, 0.1),
+          0 2px 6px rgba(0, 0, 0, 0.04);
+        --boot-spinner-track: rgba(28, 28, 30, 0.12);
+        --boot-spinner-head: #1c1c1e;
+      }
+
+      html,
+      body,
+      #root {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background-color: var(--boot-bg);
+        color: var(--boot-fg);
+      }
+
+      html[data-native-splash='1'] #cnc-boot-splash {
+        display: none;
+      }
+
+      #cnc-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 20;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        padding: 28px;
+        text-align: center;
+        background-color: var(--boot-bg);
+        color: var(--boot-fg);
+        font-family:
+          -apple-system,
+          BlinkMacSystemFont,
+          'SF Pro Text',
+          'SF Pro Display',
+          'Inter',
+          'Segoe UI',
+          Roboto,
+          sans-serif;
+        transition: opacity 0.18s ease-out;
+      }
+
+      #cnc-boot-splash.shell-overlay--hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      #cnc-boot-splash .shell-logo-badge {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 78px;
+        height: 78px;
+        border: none;
+        border-radius: 24px;
+        background-image: var(--boot-badge-bg);
+        box-shadow: var(--boot-badge-shadow);
+      }
+
+      #cnc-boot-splash .shell-wordmark {
+        margin: 0;
+        font-size: 24px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        color: var(--boot-fg);
+      }
+
+      #cnc-boot-splash .shell-wordmark-amp {
+        color: var(--boot-amp);
+      }
+
+      #cnc-boot-splash .shell-tagline {
+        margin: -10px 0 0;
+        font-size: 13px;
+        color: var(--boot-muted);
+      }
+
+      #cnc-boot-splash .shell-spinner {
+        width: 26px;
+        height: 26px;
+        border-radius: 999px;
+        border: 2.5px solid var(--boot-spinner-track);
+        border-top-color: var(--boot-spinner-head);
+        animation: cnc-boot-spin 0.85s linear infinite;
+      }
+
+      @keyframes cnc-boot-spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #cnc-boot-splash {
+          transition: none;
+        }
+        #cnc-boot-splash .shell-spinner {
+          animation: none;
+        }
+      }
+    </style>
     <script>
       (function () {
         try {
@@ -40,26 +189,76 @@
             typeof window.matchMedia === 'function'
               ? window.matchMedia('(prefers-color-scheme: dark)').matches
               : true;
-          var sysTheme = raw.systemTheme === 'light' || raw.systemTheme === 'dark'
-            ? raw.systemTheme
-            : sysDark
-              ? 'dark'
-              : 'light';
+          var sysTheme =
+            raw.systemTheme === 'light' || raw.systemTheme === 'dark'
+              ? raw.systemTheme
+              : sysDark
+                ? 'dark'
+                : 'light';
           var pref = raw.themePreference || raw.theme || 'system';
           var theme = pref === 'light' || pref === 'dark' ? pref : sysTheme;
           var preset = raw.themePreset && presets[raw.themePreset] ? raw.themePreset : 'apple-glass';
           var palette = presets[preset];
           var bg = theme === 'light' ? palette[0] : palette[1];
           var fg = theme === 'light' ? palette[2] : palette[3];
-          document.documentElement.style.backgroundColor = bg;
-          document.documentElement.style.color = fg;
+          var docEl = document.documentElement;
+          docEl.dataset.bootTheme = theme;
+          if (raw.nativeSplash === true) {
+            docEl.dataset.nativeSplash = '1';
+          }
+          docEl.style.setProperty('--boot-bg', bg);
+          docEl.style.setProperty('--boot-fg', fg);
+          docEl.style.backgroundColor = bg;
+          docEl.style.color = fg;
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', bg);
+
+          // Buffer early native safe-area inset dispatches that arrive before React mounts
+          window.__cncPendingSafeArea = null;
+          window.__cncSafeAreaInsets = function (top, bottom) {
+            window.__cncPendingSafeArea = {
+              safeAreaTop: typeof top === 'number' && isFinite(top) && top >= 0 ? top : 0,
+              safeAreaBottom: typeof bottom === 'number' && isFinite(bottom) && bottom >= 0 ? bottom : 0,
+            };
+          };
         } catch (e) {}
       })();
     </script>
   </head>
-  <body style="margin: 0; padding: 0; overflow: hidden">
+  <body>
     <div id="root"></div>
+    <div id="cnc-boot-splash" class="shell-overlay" role="status" aria-live="polite">
+      <div class="shell-logo-badge">
+        <svg width="46" height="46" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <path
+            d="M 17.5 18 L 5.5 32 L 17.5 46"
+            stroke="var(--boot-bracket-left)"
+            stroke-width="5.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M 46.5 18 L 58.5 32 L 46.5 46"
+            stroke="var(--boot-bracket-right)"
+            stroke-width="5.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+          <path
+            d="M 36.7 14.37 C 30.92 13.65 26.45 20.47 23.49 29.07 C 20.53 37.67 19.85 45.79 24.85 48.79 C 24.73 42.51 26.72 36.74 30.77 31.58 C 34.82 26.41 36.81 20.65 36.7 14.37 Z"
+            fill="var(--boot-bean-hi)"
+          />
+          <path
+            d="M 39.15 15.21 C 44.15 18.21 43.47 26.33 40.51 34.93 C 37.55 43.53 33.08 50.35 27.3 49.63 C 27.19 43.35 29.18 37.59 33.23 32.42 C 37.28 27.26 39.27 21.49 39.15 15.21 Z"
+            fill="var(--boot-bean-base)"
+          />
+        </svg>
+      </div>
+      <h1 class="shell-wordmark">
+        Code <span class="shell-wordmark-amp">&amp;</span> Cafe
+      </h1>
+      <p class="shell-tagline">Brewing Ideas. Building Futures.</p>
+      <div class="shell-spinner" aria-hidden="true"></div>
+    </div>
   </body>
 </html>

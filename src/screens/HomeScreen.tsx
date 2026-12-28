@@ -58,6 +58,19 @@ function isSameCategory(a: string | null, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase();
 }
 
+function CategoryStripSkeleton() {
+  return (
+    <scroll-view className="home-cat-scroll" scroll-orientation="horizontal">
+      <view className="home-cat-strip">
+        <view className="skeleton-block home-skeleton-cat-pill home-skeleton-cat-pill--all" />
+        <view className="skeleton-block home-skeleton-cat-pill home-skeleton-cat-pill--md" />
+        <view className="skeleton-block home-skeleton-cat-pill home-skeleton-cat-pill--lg" />
+        <view className="skeleton-block home-skeleton-cat-pill home-skeleton-cat-pill--sm" />
+      </view>
+    </scroll-view>
+  );
+}
+
 function FeaturedSkeletonCard() {
   return (
     <view className="home-skeleton-card">
@@ -65,12 +78,18 @@ function FeaturedSkeletonCard() {
       <view className="home-skeleton-body">
         <view className="skeleton-block home-skeleton-date" />
         <view className="skeleton-block home-skeleton-title" />
+        <view className="skeleton-block home-skeleton-title home-skeleton-title--second" />
         <view className="skeleton-block home-skeleton-line" />
         <view className="skeleton-block home-skeleton-line home-skeleton-line--short" />
         <view className="home-skeleton-tags">
           <view className="skeleton-block home-skeleton-tag" />
           <view className="skeleton-block home-skeleton-tag home-skeleton-tag--wide" />
+          <view className="skeleton-block home-skeleton-tag" />
         </view>
+      </view>
+      <view className="home-skeleton-actions">
+        <view className="skeleton-block home-skeleton-action-pill" />
+        <view className="skeleton-block home-skeleton-action-pill home-skeleton-action-pill--wide" />
       </view>
     </view>
   );
@@ -513,6 +532,8 @@ export function HomeScreen() {
                 </view>
               </scroll-view>
             ) : null
+          ) : loading ? (
+            <CategoryStripSkeleton />
           ) : (
             (stripCategories.length > 0 || isFilterActive) && (
               <scroll-view className="home-cat-scroll" scroll-orientation="horizontal">
@@ -570,9 +591,22 @@ export function HomeScreen() {
         {/* Single unified feed - zero duplicate posts */}
         {loading ? (
           <view className="home-feed">
-            <FeaturedSkeletonCard />
-            <CompactSkeletonCard />
-            <CompactSkeletonCard />
+            <view className="home-section">
+              <view className="home-section-header">
+                <view className="skeleton-block home-skeleton-section-title" />
+              </view>
+              <FeaturedSkeletonCard />
+            </view>
+            <view className="home-section">
+              <view className="home-section-header">
+                <view className="skeleton-block home-skeleton-section-title home-skeleton-section-title--wide" />
+                <view className="skeleton-block home-skeleton-section-badge" />
+              </view>
+              <view className="home-compact-list">
+                <CompactSkeletonCard />
+                <CompactSkeletonCard />
+              </view>
+            </view>
           </view>
         ) : error !== null ? (
           <view className="status-banner status-banner--error home-error-banner">

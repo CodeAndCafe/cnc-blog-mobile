@@ -2,7 +2,7 @@ import { useEffect, useState } from '@lynx-js/react';
 
 import './styles/app.scss';
 
-import { getLynxRuntime } from './api/client';
+import { getLynxRuntime, getNativeModulesRuntime } from './api/client';
 import { BottomTabBar } from './components/BottomTabBar';
 import { ChatBubbleManagerSheet } from './components/ChatBubbleManagerSheet';
 import { ExternalShareSheet } from './components/ExternalShareSheet';
@@ -227,6 +227,29 @@ function AppShell() {
     safeAreaBottom,
   } = useApp();
   const { reduceTransparency, reduceMotion, moreContrast } = useAccessibilityPreferences();
+
+  // Notify host shell once background thread (BTS) has committed its initial mount
+  // so splash dismissal never races ahead of BTS hydration or safe-area inset sync.
+  useEffect(() => {
+    try {
+      const nm = getNativeModulesRuntime();
+      nm?.bridge?.call?.(
+        'app.ready',
+        {
+          route: route.name,
+          theme,
+          themePreset,
+          safeAreaTop: Math.max(0, Number.isFinite(safeAreaTop) ? safeAreaTop : 0),
+          safeAreaBottom: Math.max(0, Number.isFinite(safeAreaBottom) ? safeAreaBottom : 0),
+        },
+        () => {},
+      );
+    } catch {
+      // Ignore in runtimes without host bridge
+    }
+    // Intentionally run once on initial AppShell mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const renderScreen = () => {
     switch (route.name) {

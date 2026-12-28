@@ -79,6 +79,8 @@ interface ExtendedAndroidBridge extends NativeAndroidBridge {
   getKeyboardHeightDp?: () => number;
   hideKeyboard?: () => boolean | void;
   isKeyboardVisible?: () => boolean;
+  notifyWebReady?: () => void;
+  getSafeAreaInsetsJson?: () => string;
 }
 
 type BubblePreferenceMode = 'all' | 'selected' | 'none';
@@ -108,8 +110,20 @@ declare global {
     __cncAppForegroundChanged?: (isForeground: boolean) => void;
     __cncFileUploadResult?: (payloadJson: string) => void;
     __CNC_KEYBOARD_HEIGHT_DP__?: number;
+    __cncPendingSafeArea?: { safeAreaTop: number; safeAreaBottom: number } | null;
   }
 }
+
+type InitialPostListCachePayload = {
+  persistKey: string;
+  savedAt: number;
+  data: {
+    posts: unknown[];
+    totalPosts: number;
+    totalPage: number;
+    currentPage: number;
+  };
+};
 
 type AndroidGlobalProps = {
   apiBaseUrl: string;
@@ -125,6 +139,8 @@ type AndroidGlobalProps = {
   ssoSupported: boolean;
   safeAreaTop: number;
   safeAreaBottom: number;
+  nativeSplash?: boolean;
+  initialPostListCache?: string;
   isBubble: boolean;
   initialConversationId?: string;
   bubblesSupported: boolean;
@@ -158,6 +174,8 @@ const STORAGE_PREFIX = 'codeandcafe_mobile_';
 const POST_CACHE_PREFIX = 'cnc_post_cache_v1_';
 const POST_CACHE_MAX_KEYS = 24;
 const POST_CACHE_MAX_CHARS = 120_000;
+const POST_LIST_STALE_MS = 15 * 60_000;
+const POST_LIST_PAGE_SIZE = 6;
 const KEYBOARD_HEIGHT_STORAGE_KEY = 'cnc_mobile_keyboard_height_dp';
 const SNOWFALL_EVENT_NAME = 'cnc-snowfall-changed';
 const KEYBOARD_METRICS_EVENT_NAME = 'cnc-keyboard-metrics';
@@ -305,6 +323,9 @@ function applyDocumentTheme(theme: ThemeMode, preset: ThemePresetId = 'apple-gla
   const colors = PRESET_CANVAS[preset] ?? PRESET_CANVAS['apple-glass'];
   const bg = theme === 'light' ? colors.light : colors.dark;
   const fg = theme === 'light' ? colors.fgLight : colors.fgDark;
+  document.documentElement.dataset.bootTheme = theme;
+  document.documentElement.style.setProperty('--boot-bg', bg);
+  document.documentElement.style.setProperty('--boot-fg', fg);
   document.documentElement.style.backgroundColor = bg;
   document.documentElement.style.color = fg;
   document.body.style.backgroundColor = bg;
@@ -400,6 +421,139 @@ function postCacheRemove(rawKey: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+function fnv1aHash(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function readPreloadedPostListCache(
+  apiBaseUrl: string,
+  token?: string,
+): string | undefined {
+  const normalizedBase = (apiBaseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
+  const baseScope = normalizedBase ? fnv1aHash(normalizedBase) : 'rel';
+  const trimmedToken = typeof token === 'string' ? token.trim() : '';
+  const authScope = trimmedToken ? `u_${fnv1aHash(trimmedToken)}` : 'anon';
+  const persistKey = `list_${baseScope}_${authScope}_1_${POST_LIST_PAGE_SIZE}`;
+  const raw = postCacheGet(persistKey);
+  if (!raw) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(raw) as {
+      v?: unknown;
+      savedAt?: unknown;
+      data?: {
+        posts?: unknown;
+        totalPosts?: unknown;
+        totalPage?: unknown;
+        currentPage?: unknown;
+      };
+    };
+    if (
+      !parsed ||
+      parsed.v !== 1 ||
+      typeof parsed.savedAt !== 'number' ||
+      !Number.isFinite(parsed.savedAt) ||
+      !parsed.data ||
+      !Array.isArray(parsed.data.posts)
+    ) {
+      return undefined;
+    }
+    const age = Date.now() - parsed.savedAt;
+    if (age < 0 || age > POST_LIST_STALE_MS) {
+      return undefined;
+    }
+    const payload: InitialPostListCachePayload = {
+      persistKey,
+      savedAt: parsed.savedAt,
+      data: {
+        posts: parsed.data.posts,
+        totalPosts:
+          typeof parsed.data.totalPosts === 'number' && Number.isFinite(parsed.data.totalPosts)
+            ? parsed.data.totalPosts
+            : parsed.data.posts.length,
+        totalPage:
+          typeof parsed.data.totalPage === 'number' && Number.isFinite(parsed.data.totalPage)
+            ? parsed.data.totalPage
+            : 1,
+        currentPage:
+          typeof parsed.data.currentPage === 'number' && Number.isFinite(parsed.data.currentPage)
+            ? parsed.data.currentPage
+            : 1,
+      },
+    };
+    return JSON.stringify(payload);
+  } catch {
+    return undefined;
+  }
+}
+
+function readLiveNativeSafeAreaInsets(): { safeAreaTop: number; safeAreaBottom: number } | null {
+  const bridge = getAndroidBridge();
+  if (!bridge || typeof bridge.getSafeAreaInsetsJson !== 'function') {
+    return null;
+  }
+  try {
+    const raw = bridge.getSafeAreaInsetsJson();
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { safeAreaTop?: unknown; safeAreaBottom?: unknown };
+    const safeAreaTop =
+      typeof parsed.safeAreaTop === 'number' &&
+      Number.isFinite(parsed.safeAreaTop) &&
+      parsed.safeAreaTop >= 0
+        ? parsed.safeAreaTop
+        : 0;
+    const safeAreaBottom =
+      typeof parsed.safeAreaBottom === 'number' &&
+      Number.isFinite(parsed.safeAreaBottom) &&
+      parsed.safeAreaBottom >= 0
+        ? parsed.safeAreaBottom
+        : 0;
+    return { safeAreaTop, safeAreaBottom };
+  } catch {
+    return null;
+  }
+}
+
+function dismissBootSplashElement(immediate = false): void {
+  try {
+    const bootEl = document.getElementById('cnc-boot-splash');
+    if (!bootEl) return;
+    const prefersReduced =
+      immediate ||
+      (typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (prefersReduced) {
+      bootEl.remove();
+      return;
+    }
+    if (!bootEl.classList.contains('shell-overlay--hidden')) {
+      bootEl.classList.add('shell-overlay--hidden');
+      window.setTimeout(() => {
+        try {
+          bootEl.remove();
+        } catch {
+          // Ignore removal errors.
+        }
+      }, 210);
+    }
+  } catch {
+    // Ignore DOM cleanup errors.
+  }
+}
+
+function parseCssPxValue(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Number.parseFloat(trimmed);
+  return Number.isFinite(parsed) ? Math.round(parsed) : null;
 }
 
 function postCacheClear(rawPrefix?: unknown): boolean {
@@ -701,12 +855,36 @@ function readInitialGlobalProps(): AndroidGlobalProps {
   const theme = resolveTheme(themePreference, systemTheme);
   const locale = normalizeLocale(raw.locale);
   const ssoSupported = typeof raw.ssoSupported === 'boolean' ? raw.ssoSupported : true;
-  const safeAreaTop =
-    typeof raw.safeAreaTop === 'number' && Number.isFinite(raw.safeAreaTop) ? raw.safeAreaTop : 0;
-  const safeAreaBottom =
-    typeof raw.safeAreaBottom === 'number' && Number.isFinite(raw.safeAreaBottom)
+  const pendingSafeArea = window.__cncPendingSafeArea ?? null;
+  if (pendingSafeArea) {
+    window.__cncPendingSafeArea = null;
+  }
+  const liveNativeSafeArea = readLiveNativeSafeAreaInsets();
+  const rawSafeTop =
+    typeof raw.safeAreaTop === 'number' && Number.isFinite(raw.safeAreaTop) && raw.safeAreaTop >= 0
+      ? raw.safeAreaTop
+      : 0;
+  const rawSafeBottom =
+    typeof raw.safeAreaBottom === 'number' &&
+    Number.isFinite(raw.safeAreaBottom) &&
+    raw.safeAreaBottom >= 0
       ? raw.safeAreaBottom
       : 0;
+  const safeAreaTop =
+    pendingSafeArea !== null
+      ? pendingSafeArea.safeAreaTop
+      : liveNativeSafeArea !== null && (liveNativeSafeArea.safeAreaTop > 0 || rawSafeTop === 0)
+        ? liveNativeSafeArea.safeAreaTop
+        : rawSafeTop;
+  const safeAreaBottom =
+    pendingSafeArea !== null
+      ? pendingSafeArea.safeAreaBottom
+      : liveNativeSafeArea !== null &&
+          (liveNativeSafeArea.safeAreaBottom > 0 || rawSafeBottom === 0)
+        ? liveNativeSafeArea.safeAreaBottom
+        : rawSafeBottom;
+  const nativeSplash = raw.nativeSplash === true;
+  const initialPostListCache = readPreloadedPostListCache(apiBaseUrl, token);
   const isBubble =
     typeof raw.isBubble === 'boolean' ? raw.isBubble : Boolean(queryBubble.isBubble);
   const initialConversationId =
@@ -797,6 +975,8 @@ function readInitialGlobalProps(): AndroidGlobalProps {
     ssoSupported,
     safeAreaTop,
     safeAreaBottom,
+    ...(nativeSplash ? { nativeSplash } : {}),
+    ...(initialPostListCache ? { initialPostListCache } : {}),
     isBubble,
     ...(initialConversationId ? { initialConversationId } : {}),
     bubblesSupported,
@@ -904,8 +1084,13 @@ function BrandMarkSvg({ theme }: { theme: ThemeMode }) {
 export function App() {
   const [reloadKey, setReloadKey] = useState<number>(0);
   const [shellState, setShellState] = useState<ShellState>('loading');
+  const [overlayMounted, setOverlayMounted] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const lynxViewRef = useRef<LynxViewElement | null>(null);
+  const btsReadyRef = useRef<boolean>(false);
+  const checkReadyRef = useRef<(() => void) | null>(null);
+  const onSafeAreaUpdatedDuringBootRef = useRef<(() => void) | null>(null);
+  const nativeReadyNotifiedRef = useRef<boolean>(false);
 
   const initialProps = useMemo(() => readInitialGlobalProps(), [reloadKey]);
   const initialPropsJson = useMemo(() => JSON.stringify(initialProps), [initialProps]);
@@ -1411,6 +1596,42 @@ export function App() {
           return { closed: false };
         }
 
+        case 'app.ready': {
+          btsReadyRef.current = true;
+          const liveSafeArea = readLiveNativeSafeAreaInsets();
+          if (
+            liveSafeArea &&
+            (liveSafeArea.safeAreaTop !== safeAreaRef.current.safeAreaTop ||
+              liveSafeArea.safeAreaBottom !== safeAreaRef.current.safeAreaBottom)
+          ) {
+            safeAreaRef.current = liveSafeArea;
+            setSafeAreaInsets(liveSafeArea);
+            if (lynxViewRef.current) {
+              lynxViewRef.current.globalProps = {
+                ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+                ...liveSafeArea,
+              };
+            }
+          }
+          const reportedTop =
+            typeof data?.safeAreaTop === 'number' && Number.isFinite(data.safeAreaTop)
+              ? Math.round(data.safeAreaTop)
+              : null;
+          const reportedBottom =
+            typeof data?.safeAreaBottom === 'number' && Number.isFinite(data.safeAreaBottom)
+              ? Math.round(data.safeAreaBottom)
+              : null;
+          if (
+            lynxViewRef.current &&
+            (reportedTop !== safeAreaRef.current.safeAreaTop ||
+              reportedBottom !== safeAreaRef.current.safeAreaBottom)
+          ) {
+            lynxViewRef.current.sendGlobalEvent('safeAreaInsetsChanged', [safeAreaRef.current]);
+          }
+          checkReadyRef.current?.();
+          return { ok: true };
+        }
+
         case 'call.ready': {
           callReadyRef.current = true;
           if (pendingCallActionRef.current && lynxViewRef.current) {
@@ -1708,6 +1929,9 @@ export function App() {
       const safeAreaTop = typeof top === 'number' && Number.isFinite(top) && top >= 0 ? top : 0;
       const safeAreaBottom =
         typeof bottom === 'number' && Number.isFinite(bottom) && bottom >= 0 ? bottom : 0;
+      const changed =
+        safeAreaRef.current.safeAreaTop !== safeAreaTop ||
+        safeAreaRef.current.safeAreaBottom !== safeAreaBottom;
       safeAreaRef.current = { safeAreaTop, safeAreaBottom };
       setSafeAreaInsets({ safeAreaTop, safeAreaBottom });
       if (lynxViewRef.current) {
@@ -1719,6 +1943,9 @@ export function App() {
         lynxViewRef.current.sendGlobalEvent('safeAreaInsetsChanged', [
           { safeAreaTop, safeAreaBottom },
         ]);
+      }
+      if (changed) {
+        onSafeAreaUpdatedDuringBootRef.current?.();
       }
     };
 
@@ -2141,22 +2368,68 @@ export function App() {
     if (!el) return;
 
     lynxReadyRef.current = false;
+    btsReadyRef.current = false;
     callReadyRef.current = false;
     setShellState('loading');
     setErrorMessage('');
+    const hasStaticBootSplash =
+      reloadKey === 0 &&
+      !initialProps.nativeSplash &&
+      Boolean(document.getElementById('cnc-boot-splash'));
+    setOverlayMounted(!hasStaticBootSplash && !initialProps.nativeSplash);
 
     let settled = false;
     let observer: MutationObserver | null = null;
     let pollTimer: number | null = null;
     let fallbackTimer: number | null = null;
+    let btsFallbackTimer: number | null = null;
+    let overlayUnmountTimer: number | null = null;
     let readyRafId: number | null = null;
+    let readyRafId2: number | null = null;
+    let lastDispatchedSafeAreaKey = `${safeAreaRef.current.safeAreaTop}:${safeAreaRef.current.safeAreaBottom}`;
+
+    const cancelScheduledReady = () => {
+      if (readyRafId !== null) {
+        window.cancelAnimationFrame(readyRafId);
+        readyRafId = null;
+      }
+      if (readyRafId2 !== null) {
+        window.cancelAnimationFrame(readyRafId2);
+        readyRafId2 = null;
+      }
+    };
+
+    const notifyNativeHostReady = () => {
+      if (nativeReadyNotifiedRef.current) return;
+      nativeReadyNotifiedRef.current = true;
+      try {
+        getAndroidBridge()?.notifyWebReady?.();
+      } catch {
+        // Ignore bridge notification errors.
+      }
+    };
 
     const markReady = () => {
       if (settled) return;
       settled = true;
       lynxReadyRef.current = true;
-      setShellState('ready');
-      lynxViewRef.current?.sendGlobalEvent('safeAreaInsetsChanged', [safeAreaRef.current]);
+      checkReadyRef.current = null;
+      onSafeAreaUpdatedDuringBootRef.current = null;
+
+      // Sync latest safe-area & keyboard metrics before dismissing splash
+      const liveSafe = readLiveNativeSafeAreaInsets();
+      if (
+        liveSafe &&
+        (liveSafe.safeAreaTop !== safeAreaRef.current.safeAreaTop ||
+          liveSafe.safeAreaBottom !== safeAreaRef.current.safeAreaBottom)
+      ) {
+        safeAreaRef.current = liveSafe;
+        setSafeAreaInsets(liveSafe);
+        lynxViewRef.current?.sendGlobalEvent('safeAreaInsetsChanged', [liveSafe]);
+      } else {
+        lynxViewRef.current?.sendGlobalEvent('safeAreaInsetsChanged', [safeAreaRef.current]);
+      }
+
       const latestKb = readEffectiveKeyboardMetrics();
       const initialKbHeight = latestKb.heightDp || keyboardMetricsRef.current.heightDp;
       if (initialKbHeight > 0 || latestKb.visible) {
@@ -2219,18 +2492,42 @@ export function App() {
           { isForeground: queuedForeground },
         ]);
       }
+
+      setShellState('ready');
+      dismissBootSplashElement(false);
+      notifyNativeHostReady();
+
+      const prefersReduced =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (prefersReduced) {
+        setOverlayMounted(false);
+      } else {
+        overlayUnmountTimer = window.setTimeout(() => {
+          setOverlayMounted(false);
+        }, 210);
+      }
+
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
-      if (readyRafId !== null) window.cancelAnimationFrame(readyRafId);
+      if (btsFallbackTimer !== null) window.clearTimeout(btsFallbackTimer);
+      cancelScheduledReady();
     };
 
     const scheduleMarkReady = () => {
-      if (settled || readyRafId !== null) return;
+      if (settled || readyRafId !== null || readyRafId2 !== null) return;
       if (typeof window.requestAnimationFrame === 'function') {
+        // Double-rAF ensures the browser compositor has painted the final BTS-hydrated
+        // and safe-area-settled layout before fading out the boot splash overlay.
         readyRafId = window.requestAnimationFrame(() => {
           readyRafId = null;
-          markReady();
+          if (settled || !hasRenderedContent()) return;
+          readyRafId2 = window.requestAnimationFrame(() => {
+            readyRafId2 = null;
+            if (settled || !hasRenderedContent()) return;
+            markReady();
+          });
         });
       } else {
         markReady();
@@ -2239,15 +2536,22 @@ export function App() {
 
     const markError = (msg: string) => {
       settled = true;
+      checkReadyRef.current = null;
+      onSafeAreaUpdatedDuringBootRef.current = null;
       setErrorMessage(msg);
       setShellState('error');
+      setOverlayMounted(false);
+      dismissBootSplashElement(true);
+      notifyNativeHostReady();
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
-      if (readyRafId !== null) window.cancelAnimationFrame(readyRafId);
+      if (btsFallbackTimer !== null) window.clearTimeout(btsFallbackTimer);
+      if (overlayUnmountTimer !== null) window.clearTimeout(overlayUnmountTimer);
+      cancelScheduledReady();
     };
 
-    const hasRenderedContent = (): boolean => {
+    const hasRenderedContent = (allowWithoutBts = false): boolean => {
       const sr = el.shadowRoot;
       if (!sr) return false;
       const hasCompiledStyles =
@@ -2256,10 +2560,60 @@ export function App() {
           (styleEl) => (styleEl.textContent?.length ?? 0) > 100,
         );
       if (!hasCompiledStyles) return false;
+
+      // Ensure Lynx shadow base stylesheet link (in_shadow.css) has loaded
+      const shadowLinks = Array.from(sr.querySelectorAll('link[rel="stylesheet"]'));
+      if (shadowLinks.some((link) => !(link as HTMLLinkElement).sheet)) {
+        return false;
+      }
+
       const shell = sr.querySelector('.app-shell') ?? sr.querySelector('[part="page"] > *');
       if (!shell) return false;
       const rect = shell.getBoundingClientRect();
-      return rect.width > 0 && rect.height > 0;
+      if (rect.width <= 0 || rect.height <= 0) return false;
+
+      if (!allowWithoutBts) {
+        if (!btsReadyRef.current) {
+          // Arm a bounded fallback timer once MTS has painted so splash never deadlocks
+          if (btsFallbackTimer === null) {
+            btsFallbackTimer = window.setTimeout(() => {
+              if (!settled && hasRenderedContent(true)) {
+                markReady();
+              }
+            }, 1400);
+          }
+          return false;
+        }
+
+        // Verify the latest safe-area insets are actually reflected on .app-shell in DOM
+        const liveSafe = readLiveNativeSafeAreaInsets();
+        if (
+          liveSafe &&
+          (liveSafe.safeAreaTop !== safeAreaRef.current.safeAreaTop ||
+            liveSafe.safeAreaBottom !== safeAreaRef.current.safeAreaBottom)
+        ) {
+          safeAreaRef.current = liveSafe;
+          setSafeAreaInsets(liveSafe);
+        }
+        const expectedTop = Math.round(safeAreaRef.current.safeAreaTop);
+        const expectedBottom = Math.round(safeAreaRef.current.safeAreaBottom);
+        const cs = window.getComputedStyle(shell);
+        const appliedTop = parseCssPxValue(cs.getPropertyValue('--safe-top'));
+        const appliedBottom = parseCssPxValue(cs.getPropertyValue('--safe-bottom'));
+        if (
+          (appliedTop !== null && appliedTop !== expectedTop) ||
+          (appliedBottom !== null && appliedBottom !== expectedBottom)
+        ) {
+          const key = `${expectedTop}:${expectedBottom}`;
+          if (lastDispatchedSafeAreaKey !== key) {
+            lastDispatchedSafeAreaKey = key;
+            el.sendGlobalEvent('safeAreaInsetsChanged', [safeAreaRef.current]);
+          }
+          return false;
+        }
+      }
+
+      return true;
     };
 
     const attachShadowObserver = () => {
@@ -2274,8 +2628,23 @@ export function App() {
             scheduleMarkReady();
           }
         });
-        observer.observe(el.shadowRoot, { childList: true, subtree: true });
+        observer.observe(el.shadowRoot, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['style', 'class'],
+        });
       }
+    };
+
+    checkReadyRef.current = () => {
+      attachShadowObserver();
+    };
+    onSafeAreaUpdatedDuringBootRef.current = () => {
+      if (settled) return;
+      cancelScheduledReady();
+      lastDispatchedSafeAreaKey = `${safeAreaRef.current.safeAreaTop}:${safeAreaRef.current.safeAreaBottom}`;
+      attachShadowObserver();
     };
 
     const handleError = (evt: Event) => {
@@ -2287,22 +2656,26 @@ export function App() {
 
     pollTimer = window.setInterval(() => {
       attachShadowObserver();
-    }, 60);
+    }, 50);
 
     fallbackTimer = window.setTimeout(() => {
       if (!settled && el.shadowRoot) {
         markReady();
       }
-    }, 2500);
+    }, 2600);
 
     return () => {
+      checkReadyRef.current = null;
+      onSafeAreaUpdatedDuringBootRef.current = null;
       el.removeEventListener('error', handleError);
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
-      if (readyRafId !== null) window.cancelAnimationFrame(readyRafId);
+      if (btsFallbackTimer !== null) window.clearTimeout(btsFallbackTimer);
+      if (overlayUnmountTimer !== null) window.clearTimeout(overlayUnmountTimer);
+      cancelScheduledReady();
     };
-  }, [reloadKey]);
+  }, [reloadKey, initialProps.nativeSplash]);
 
   const handleCallSessionState = useCallback((state: CallSessionStatePayload) => {
     lynxViewRef.current?.sendGlobalEvent('callSessionState', [state]);
@@ -2379,14 +2752,18 @@ export function App() {
       />
 
       <WinterSnowfallOverlay
-        enabled={snowfallEnabled}
+        enabled={snowfallEnabled && shellState === 'ready'}
         theme={activeTheme}
         containerMode="viewport"
       />
 
-      {shellState === 'loading' && (
+      {overlayMounted && shellState !== 'error' && (
         <div
-          className={overlayClassName}
+          className={
+            shellState === 'ready'
+              ? `${overlayClassName} shell-overlay--hidden`
+              : overlayClassName
+          }
           style={activeSurfaceStyle}
           role="status"
           aria-live="polite"
