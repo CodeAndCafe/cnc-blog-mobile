@@ -85,4 +85,19 @@ class BootInsetsAndSplashHelpersTest {
         assertTrue(MobileWebViewHost.SPLASH_FADE_DURATION_MS in 80L..300L)
         assertTrue(MobileWebViewHost.INITIAL_INSETS_WAIT_FAILSAFE_MS in 50L..300L)
     }
+
+    @Test
+    fun splashTypographyConstantsPreventOemBoldClippingAndKeepExactSpelling() {
+        assertEquals("Code & Cafe", MobileWebViewHost.CANONICAL_APP_NAME)
+        assertEquals("Brewing Ideas. Building Futures.", MobileWebViewHost.CANONICAL_SPLASH_TAGLINE)
+        assertEquals(5, MobileWebViewHost.findBrandAmpersandIndex(MobileWebViewHost.CANONICAL_APP_NAME))
+        assertTrue(MobileWebViewHost.SPLASH_WORDMARK_LETTER_SPACING >= 0f)
+        assertTrue(MobileWebViewHost.SPLASH_TEXT_HORIZONTAL_PADDING_DP >= 8)
+    }
+
+    @Test
+    fun hideKeyboardFocusPolicyPreservesWebViewFocusWhenKeepingCaret() {
+        assertFalse(MobileWebViewHost.shouldClearWebViewFocusOnKeyboardHide(keepCaretFocus = true))
+        assertTrue(MobileWebViewHost.shouldClearWebViewFocusOnKeyboardHide(keepCaretFocus = false))
+    }
 }

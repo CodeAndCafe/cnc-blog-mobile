@@ -14,9 +14,11 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.text.LineBreaker
 import android.net.Uri
 import android.os.Build
 import android.os.Looper
+import android.text.Layout
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ForegroundColorSpan
@@ -407,7 +409,8 @@ class MobileWebViewHost(
             },
             readKeyboardHeightDp = { getPersistedKeyboardHeightDp() },
             readKeyboardVisible = { isKeyboardVisible() },
-            onHideKeyboard = { hideKeyboard() },
+            onHideKeyboard = { hideKeyboard(clearWebViewFocus = true) },
+            onHideKeyboardKeepingFocus = { hideKeyboard(clearWebViewFocus = false) },
             hasNativeSplash = true,
             onWebReady = { dismissSplashOverlay(immediate = false) },
         )
@@ -787,7 +790,7 @@ class MobileWebViewHost(
         return currentKeyboardVisible
     }
 
-    fun hideKeyboard(): Boolean {
+    fun hideKeyboard(clearWebViewFocus: Boolean = true): Boolean {
         if (activity.isFinishing || activity.isDestroyed) {
             return false
         }
@@ -813,15 +816,17 @@ class MobileWebViewHost(
             } catch (_: Throwable) {
                 // Ignore OEM InputMethodManager errors.
             }
-            try {
-                if (currentWebView != null && currentWebView.hasFocus()) {
-                    currentWebView.clearFocus()
+            if (clearWebViewFocus) {
+                try {
+                    if (currentWebView != null && currentWebView.hasFocus()) {
+                        currentWebView.clearFocus()
+                    }
+                    if (::rootContainer.isInitialized) {
+                        rootContainer.requestFocus()
+                    }
+                } catch (_: Throwable) {
+                    // Ignore focus handoff errors.
                 }
-                if (::rootContainer.isInitialized) {
-                    rootContainer.requestFocus()
-                }
-            } catch (_: Throwable) {
-                // Ignore focus handoff errors.
             }
         }
         return true
@@ -1281,17 +1286,21 @@ class MobileWebViewHost(
 
         val content = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_HORIZONTAL
             layoutParams = FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER,
             )
-            setPadding(dp(28), dp(28), dp(28), dp(28))
+            setPadding(dp(24), dp(28), dp(24), dp(28))
+            clipChildren = false
+            clipToPadding = false
         }
 
         val badge = FrameLayout(activity).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(78), dp(78))
+            layoutParams = LinearLayout.LayoutParams(dp(78), dp(78)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
         }
 
         val icon = ImageView(activity).apply {
@@ -1302,19 +1311,44 @@ class MobileWebViewHost(
         }
         badge.addView(icon)
 
+        val horizontalPadPx = dp(SPLASH_TEXT_HORIZONTAL_PADDING_DP)
+
         val wordmark = TextView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-            setTypeface(typeface, Typeface.BOLD)
-            gravity = Gravity.CENTER
-            letterSpacing = -0.02f
-            setPadding(0, dp(18), 0, 0)
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            gravity = Gravity.CENTER_HORIZONTAL
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            letterSpacing = SPLASH_WORDMARK_LETTER_SPACING
+            includeFontPadding = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
+            }
+            hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+            ellipsize = null
+            setPadding(horizontalPadPx, dp(18), horizontalPadPx, 0)
         }
 
         val tagline = TextView(activity).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
             text = activity.getString(R.string.splash_tagline)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            gravity = Gravity.CENTER
-            setPadding(0, dp(6), 0, 0)
+            gravity = Gravity.CENTER_HORIZONTAL
+            textAlignment = View.TEXT_ALIGNMENT_CENTER
+            letterSpacing = 0f
+            includeFontPadding = true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                breakStrategy = LineBreaker.BREAK_STRATEGY_SIMPLE
+            }
+            hyphenationFrequency = Layout.HYPHENATION_FREQUENCY_NONE
+            ellipsize = null
+            setPadding(horizontalPadPx, dp(6), horizontalPadPx, 0)
         }
 
         content.addView(badge)
@@ -1355,7 +1389,7 @@ class MobileWebViewHost(
 
         val brandText = activity.getString(R.string.app_name)
         val spannable = SpannableString(brandText)
-        val ampIdx = brandText.indexOf('&')
+        val ampIdx = findBrandAmpersandIndex(brandText)
         if (ampIdx >= 0) {
             spannable.setSpan(
                 ForegroundColorSpan(ampColor),
@@ -1536,6 +1570,18 @@ class MobileWebViewHost(
         const val SPLASH_FAILSAFE_TIMEOUT_MS = 3000L
         const val SPLASH_FADE_DURATION_MS = 160L
         const val INITIAL_INSETS_WAIT_FAILSAFE_MS = 150L
+        const val SPLASH_WORDMARK_LETTER_SPACING = 0f
+        const val SPLASH_TEXT_HORIZONTAL_PADDING_DP = 8
+        const val CANONICAL_APP_NAME = "Code & Cafe"
+        const val CANONICAL_SPLASH_TAGLINE = "Brewing Ideas. Building Futures."
+
+        internal fun findBrandAmpersandIndex(brandText: String): Int {
+            return brandText.indexOf('&')
+        }
+
+        internal fun shouldClearWebViewFocusOnKeyboardHide(keepCaretFocus: Boolean): Boolean {
+            return !keepCaretFocus
+        }
 
         internal fun resolveSafeAreaInsetsDp(
             topPx: Int,

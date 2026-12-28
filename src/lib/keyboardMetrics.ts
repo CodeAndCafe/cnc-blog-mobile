@@ -24,6 +24,7 @@ export interface KeyboardMetricsDetail {
 interface AndroidKeyboardBridgeLike {
   getKeyboardHeightDp?: () => number;
   hideKeyboard?: () => boolean | void;
+  hideKeyboardKeepingFocus?: () => boolean | void;
   isKeyboardVisible?: () => boolean;
 }
 
@@ -295,28 +296,35 @@ export function dismissSoftKeyboard(
     });
   }
 
-  // 1. Blur input inside Lynx via SelectorQuery if supported
-  try {
-    const lynxRuntime = getLynxRuntime() as
-      | {
-          createSelectorQuery?: () => {
-            select: (selector: string) => {
-              invoke: (args: { method: string; params?: Record<string, unknown> }) => {
-                exec: () => void;
+  const nm = getNativeModulesRuntime();
+  const hasHostBridge = Boolean(nm?.bridge && typeof nm.bridge.call === 'function');
+
+  // 1. Blur input inside Lynx via SelectorQuery if supported.
+  //    When keepCaretFocus is true and host bridge is present, keyboard.hide performs
+  //    a guarded blur -> hide IME -> refocus atomically without racing an unguarded blur.
+  if (!keepCaretFocus || !hasHostBridge) {
+    try {
+      const lynxRuntime = getLynxRuntime() as
+        | {
+            createSelectorQuery?: () => {
+              select: (selector: string) => {
+                invoke: (args: { method: string; params?: Record<string, unknown> }) => {
+                  exec: () => void;
+                };
               };
             };
-          };
-        }
-      | undefined;
-    if (typeof lynxRuntime?.createSelectorQuery === 'function') {
-      lynxRuntime
-        .createSelectorQuery()
-        .select(inputSelector)
-        .invoke({ method: 'blur', params: {} })
-        .exec();
+          }
+        | undefined;
+      if (typeof lynxRuntime?.createSelectorQuery === 'function') {
+        lynxRuntime
+          .createSelectorQuery()
+          .select(inputSelector)
+          .invoke({ method: 'blur', params: {} })
+          .exec();
+      }
+    } catch {
+      // Ignore when SelectorQuery blur is unsupported.
     }
-  } catch {
-    // Ignore when SelectorQuery blur is unsupported.
   }
 
   // 2. Blur active DOM element when running in DOM / jsdom runtime (skip permanent blur when keeping live caret)
@@ -337,20 +345,23 @@ export function dismissSoftKeyboard(
     }
   }
 
-  // 3. Call native AndroidBridge.hideKeyboard directly if available on window
+  // 3. Call native AndroidBridge directly if available on window
   try {
     const win =
       typeof window !== 'undefined' ? (window as unknown as KeyboardWindowLike) : undefined;
-    win?.AndroidBridge?.hideKeyboard?.();
+    if (keepCaretFocus && typeof win?.AndroidBridge?.hideKeyboardKeepingFocus === 'function') {
+      win.AndroidBridge.hideKeyboardKeepingFocus();
+    } else {
+      win?.AndroidBridge?.hideKeyboard?.();
+    }
   } catch {
     // Ignore bridge errors.
   }
 
-  // 4. Notify host shell (android-web-shell / web-preview) so it calls AndroidBridge.hideKeyboard()
+  // 4. Notify host shell (android-web-shell / web-preview) so it calls AndroidBridge
   //    and either blurs or preserves live inputmode="none" caret inside <lynx-view> shadowRoot.
   try {
-    const nm = getNativeModulesRuntime();
-    if (nm?.bridge && typeof nm.bridge.call === 'function') {
+    if (hasHostBridge && nm?.bridge?.call) {
       nm.bridge.call(
         'keyboard.hide',
         {

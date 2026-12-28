@@ -1803,27 +1803,23 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setComposerFocused(true);
     setComposerActionsCollapsed(true);
     if (emojiPickerOpenRef.current) {
-      const currentDraft = messageDraftRef.current;
-      const caret = getEffectiveComposerSelection(currentDraft);
+      // While the composer Emoji/Sticker tray is open, #chat-message-input intentionally stays
+      // focused in inputMode="none" to keep the blinking caret alive. Spurious focus events
+      // (e.g. Android WebView reclaiming View focus on the first tap of "Nhan dan" or tab
+      // <scroll-view> swaps) must NEVER close the composer tray. Genuine input taps dismiss
+      // the tray via handleComposerInputWrapTap / composerInputRestoreKeyboard.
+      if (!reactionPickerMessageIdRef.current) {
+        return;
+      }
       emojiPickerOpenRef.current = false;
       reactionPickerMessageIdRef.current = null;
       setEmojiPickerOpen(false);
       setReactionPickerMessageId(null);
-      setInputCaretMode({
-        selector: '#chat-message-input',
-        inputMode: 'text',
-        keepFocus: true,
-        reopenKeyboard: false,
-        preserveExistingSelection: true,
-        value: currentDraft,
-        selectionStart: caret.start,
-        selectionEnd: caret.end,
-      });
     }
     if (isAtBottomRef.current) {
       scheduleKeyboardPinToBottom();
     }
-  }, [getEffectiveComposerSelection, scheduleKeyboardPinToBottom]);
+  }, [scheduleKeyboardPinToBottom]);
 
   const handleComposerBlur = useCallback(() => {
     if (emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current) {
@@ -3928,6 +3924,28 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     scheduleKeyboardPinToBottom();
   }, [getEffectiveComposerSelection, scheduleKeyboardPinToBottom]);
 
+  const handleSelectPickerTab = useCallback(
+    (nextTab: 'emoji' | 'sticker') => {
+      setPickerTab(nextTab);
+      if (emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current) {
+        const currentDraft = messageDraftRef.current;
+        const caret = getEffectiveComposerSelection(currentDraft);
+        setComposerFocused(true);
+        setComposerActionsCollapsed(true);
+        setInputCaretMode({
+          selector: '#chat-message-input',
+          inputMode: 'none',
+          keepFocus: true,
+          dismissSoftKeyboard: false,
+          value: currentDraft,
+          selectionStart: caret.start,
+          selectionEnd: caret.end,
+        });
+      }
+    },
+    [getEffectiveComposerSelection],
+  );
+
   const handleOpenReactionEmojiPicker = useCallback((messageId: string) => {
     const recents = getRecentEmojis();
     setRecentEmojis(recents);
@@ -5552,6 +5570,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
               : 'chat-inline-tray chat-inline-tray--closed'
           }
           style={inlineTrayStyle}
+          catchtap={() => {}}
         >
           {emojiPickerOpen && (
             <>
@@ -5571,7 +5590,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                       accessibility-element={true}
                       accessibility-label={t('chat.emojiTab')}
                       accessibility-traits={effectiveTab === 'emoji' ? 'selected' : 'button'}
-                      bindtap={() => setPickerTab('emoji')}
+                      bindtap={() => handleSelectPickerTab('emoji')}
                     >
                       <NavIcon
                         name="smile"
@@ -5600,7 +5619,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                       accessibility-element={true}
                       accessibility-label={t('chat.stickerTab')}
                       accessibility-traits={effectiveTab === 'sticker' ? 'selected' : 'button'}
-                      bindtap={() => setPickerTab('sticker')}
+                      bindtap={() => handleSelectPickerTab('sticker')}
                     >
                       <NavIcon
                         name="sticker"
@@ -5635,7 +5654,11 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
               {effectiveTab === 'emoji' ? (
                 <>
-                  <scroll-view className="chat-emoji-cats-scroll" scroll-orientation="horizontal">
+                  <scroll-view
+                    key="emoji-cats-scroll"
+                    className="chat-emoji-cats-scroll"
+                    scroll-orientation="horizontal"
+                  >
                     <view className="chat-emoji-cats-row">
                       <view
                         className={
@@ -5690,6 +5713,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                   </scroll-view>
 
                   <scroll-view
+                    key="emoji-grid-scroll"
                     className="chat-sheet-scroll chat-inline-tray-scroll"
                     scroll-orientation="vertical"
                   >
@@ -5728,6 +5752,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 <>
                   {stickerPacks.length > 1 && (
                     <scroll-view
+                      key="sticker-packs-scroll"
                       className="chat-emoji-cats-scroll"
                       scroll-orientation="horizontal"
                     >
@@ -5779,6 +5804,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                   )}
 
                   <scroll-view
+                    key="sticker-grid-scroll"
                     className="chat-sheet-scroll chat-inline-tray-scroll"
                     scroll-orientation="vertical"
                   >

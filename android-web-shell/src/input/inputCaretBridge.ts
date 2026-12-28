@@ -63,9 +63,15 @@ const NO_FOCUS_THEFT_SELECTORS = [
   '.chat-composer-emoji-btn',
   '.chat-composer-inline-emoji-btn',
   '.chat-emoji-cell',
+  '.chat-picker-tabs',
   '.chat-picker-tab',
+  '.chat-sticker-tab-btn',
+  '.chat-sticker-cell',
   '.chat-filter-pill',
+  '.chat-inline-tray-header',
   '.chat-inline-tray-close-btn',
+  '.chat-inline-tray-scroll',
+  '.chat-sticker-sheet-body',
   '.chat-composer-expand-btn',
   '.chat-inline-tray',
 ];
@@ -333,9 +339,67 @@ export function createInputCaretController(
   const timersBySelector = new Map<string, ReturnType<typeof setTimeout>[]>();
   const rafsBySelector = new Map<string, number[]>();
   const directInputTapAtBySelector = new Map<string, number>();
+  const noneModeFocusGuards = new Map<string, () => void>();
 
   let attached = false;
   let programmaticGuardDepth = 0;
+
+  const detachNoneModeFocusGuard = (selector: string) => {
+    const cleanup = noneModeFocusGuards.get(selector);
+    if (cleanup) {
+      cleanup();
+      noneModeFocusGuards.delete(selector);
+    }
+  };
+
+  const attachNoneModeFocusGuard = (selector: string, input: EditableTextControl) => {
+    detachNoneModeFocusGuard(selector);
+    const rootNode =
+      typeof input.getRootNode === 'function' ? input.getRootNode() : null;
+    const hostEl =
+      rootNode && 'host' in rootNode
+        ? ((rootNode as ShadowRoot).host as HTMLElement | null)
+        : null;
+    const outerRoot =
+      hostEl && typeof hostEl.getRootNode === 'function' ? hostEl.getRootNode() : null;
+
+    const suppressSpuriousFocus = (evt: Event) => {
+      if (modeBySelector.get(selector) !== 'none') {
+        return;
+      }
+      if (evt.target === input || (hostEl !== null && evt.target === hostEl)) {
+        evt.stopImmediatePropagation();
+        evt.stopPropagation();
+      }
+    };
+
+    const targets: EventTarget[] = [];
+    if (rootNode && typeof rootNode.addEventListener === 'function') {
+      targets.push(rootNode);
+    }
+    if (hostEl && typeof hostEl.addEventListener === 'function') {
+      targets.push(hostEl);
+    }
+    if (
+      outerRoot &&
+      outerRoot !== rootNode &&
+      typeof outerRoot.addEventListener === 'function'
+    ) {
+      targets.push(outerRoot);
+    }
+
+    for (const target of targets) {
+      target.addEventListener('focus', suppressSpuriousFocus, true);
+      target.addEventListener('focusin', suppressSpuriousFocus, true);
+    }
+
+    noneModeFocusGuards.set(selector, () => {
+      for (const target of targets) {
+        target.removeEventListener('focus', suppressSpuriousFocus, true);
+        target.removeEventListener('focusin', suppressSpuriousFocus, true);
+      }
+    });
+  };
 
   const cancelPending = (selector: string) => {
     const timers = timersBySelector.get(selector);
@@ -370,24 +434,53 @@ export function createInputCaretController(
   const withProgrammaticFocusGuard = (input: EditableTextControl, fn: () => void) => {
     const rootNode =
       typeof input.getRootNode === 'function' ? input.getRootNode() : null;
+    const hostEl =
+      rootNode && 'host' in rootNode
+        ? ((rootNode as ShadowRoot).host as HTMLElement | null)
+        : null;
+    const outerRoot =
+      hostEl && typeof hostEl.getRootNode === 'function' ? hostEl.getRootNode() : null;
+
     const stopProgrammaticFocusEvent = (evt: Event) => {
-      if (programmaticGuardDepth > 0 && evt.target === input) {
+      if (
+        programmaticGuardDepth > 0 &&
+        (evt.target === input || (hostEl !== null && evt.target === hostEl))
+      ) {
         evt.stopImmediatePropagation();
         evt.stopPropagation();
       }
     };
 
-    programmaticGuardDepth += 1;
+    const targets: EventTarget[] = [];
     if (rootNode && typeof rootNode.addEventListener === 'function') {
-      rootNode.addEventListener('focus', stopProgrammaticFocusEvent, true);
-      rootNode.addEventListener('blur', stopProgrammaticFocusEvent, true);
+      targets.push(rootNode);
+    }
+    if (hostEl && typeof hostEl.addEventListener === 'function') {
+      targets.push(hostEl);
+    }
+    if (
+      outerRoot &&
+      outerRoot !== rootNode &&
+      typeof outerRoot.addEventListener === 'function'
+    ) {
+      targets.push(outerRoot);
+    }
+
+    programmaticGuardDepth += 1;
+    for (const target of targets) {
+      target.addEventListener('focus', stopProgrammaticFocusEvent, true);
+      target.addEventListener('blur', stopProgrammaticFocusEvent, true);
+      target.addEventListener('focusin', stopProgrammaticFocusEvent, true);
+      target.addEventListener('focusout', stopProgrammaticFocusEvent, true);
     }
     try {
       fn();
     } finally {
-      if (rootNode && typeof rootNode.removeEventListener === 'function') {
-        rootNode.removeEventListener('focus', stopProgrammaticFocusEvent, true);
-        rootNode.removeEventListener('blur', stopProgrammaticFocusEvent, true);
+      for (const target of targets) {
+        target.removeEventListener('focus', stopProgrammaticFocusEvent, true);
+        target.removeEventListener('blur', stopProgrammaticFocusEvent, true);
+        target.removeEventListener('focusin', stopProgrammaticFocusEvent, true);
+        target.removeEventListener('focusout', stopProgrammaticFocusEvent, true);
       }
       programmaticGuardDepth = Math.max(0, programmaticGuardDepth - 1);
     }
@@ -460,6 +553,7 @@ export function createInputCaretController(
 
     if (nextMode === 'none') {
       applyInputModeAttribute(input, 'none');
+      attachNoneModeFocusGuard(selector, input);
 
       if (options.dismissSoftKeyboard) {
         if (isInputElementFocused(input)) {
@@ -526,6 +620,7 @@ export function createInputCaretController(
     }
 
     // Restoring normal soft keyboard mode ('text')
+    detachNoneModeFocusGuard(selector);
     applyInputModeAttribute(input, 'text');
     const lastDirectTapAt = directInputTapAtBySelector.get(selector) ?? 0;
     const hadRecentDirectInputTap =
@@ -597,6 +692,11 @@ export function createInputCaretController(
     if (effectiveMode === 'none' || effectiveMode === 'text') {
       modeBySelector.set(selector, effectiveMode);
       applyInputModeAttribute(input, effectiveMode);
+      if (effectiveMode === 'none') {
+        attachNoneModeFocusGuard(selector, input);
+      } else {
+        detachNoneModeFocusGuard(selector);
+      }
     }
 
     if (typeof options.value === 'string' && input.value !== options.value) {
@@ -729,6 +829,7 @@ export function createInputCaretController(
       if (modeBySelector.get(defaultSelector) === 'none') {
         directInputTapAtBySelector.set(defaultSelector, Date.now());
         cancelPending(defaultSelector);
+        detachNoneModeFocusGuard(defaultSelector);
         modeBySelector.set(defaultSelector, 'text');
         if (targetInput) {
           applyInputModeAttribute(targetInput, 'text');
@@ -764,6 +865,7 @@ export function createInputCaretController(
     }
     directInputTapAtBySelector.set(defaultSelector, Date.now());
     cancelPending(defaultSelector);
+    detachNoneModeFocusGuard(defaultSelector);
     modeBySelector.set(defaultSelector, 'text');
     if (targetInput) {
       applyInputModeAttribute(targetInput, 'text');
@@ -794,6 +896,10 @@ export function createInputCaretController(
     window.addEventListener(INPUT_CARET_MODE_EVENT, handleCaretModeWindowEvent);
     window.addEventListener(SYNC_INPUT_CARET_EVENT, handleSyncCaretWindowEvent);
     document.addEventListener('mousedown', handleDocumentMouseDown, true);
+    document.addEventListener('pointerdown', handleDocumentTouchOrPointerDown, {
+      capture: true,
+      passive: true,
+    });
     document.addEventListener('touchstart', handleDocumentTouchOrPointerDown, {
       capture: true,
       passive: true,
@@ -818,12 +924,16 @@ export function createInputCaretController(
     for (const selector of Array.from(rafsBySelector.keys())) {
       cancelPending(selector);
     }
+    for (const selector of Array.from(noneModeFocusGuards.keys())) {
+      detachNoneModeFocusGuard(selector);
+    }
     if (typeof window !== 'undefined') {
       window.removeEventListener(INPUT_CARET_MODE_EVENT, handleCaretModeWindowEvent);
       window.removeEventListener(SYNC_INPUT_CARET_EVENT, handleSyncCaretWindowEvent);
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('mousedown', handleDocumentMouseDown, true);
+      document.removeEventListener('pointerdown', handleDocumentTouchOrPointerDown, true);
       document.removeEventListener('touchstart', handleDocumentTouchOrPointerDown, true);
       document.removeEventListener('selectionchange', handleSelectionSignal);
       document.removeEventListener('keyup', handleSelectionSignal, true);

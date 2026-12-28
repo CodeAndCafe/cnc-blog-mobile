@@ -83,6 +83,7 @@ interface ExtendedAndroidBridge extends NativeAndroidBridge {
   downloadFile?: (requestJson: string) => boolean;
   getKeyboardHeightDp?: () => number;
   hideKeyboard?: () => boolean | void;
+  hideKeyboardKeepingFocus?: () => boolean | void;
   isKeyboardVisible?: () => boolean;
   notifyWebReady?: () => void;
   getSafeAreaInsetsJson?: () => string;
@@ -1281,6 +1282,24 @@ export function App() {
               ? data.selector.trim()
               : DEFAULT_CHAT_INPUT_SELECTOR;
           if (data?.keepCaretFocus && inputCaretControllerRef.current) {
+            const hideKeepingFocus =
+              bridge && typeof bridge.hideKeyboardKeepingFocus === 'function'
+                ? () => {
+                    try {
+                      bridge.hideKeyboardKeepingFocus?.();
+                    } catch {
+                      // Ignore native IME hide errors.
+                    }
+                  }
+                : bridge && typeof bridge.hideKeyboard === 'function'
+                  ? () => {
+                      try {
+                        bridge.hideKeyboard?.();
+                      } catch {
+                        // Ignore native IME hide errors.
+                      }
+                    }
+                  : undefined;
             return inputCaretControllerRef.current.setCaretMode({
               selector,
               inputMode: 'none',
@@ -1291,16 +1310,7 @@ export function App() {
                 typeof data?.selectionStart === 'number' ? data.selectionStart : undefined,
               selectionEnd:
                 typeof data?.selectionEnd === 'number' ? data.selectionEnd : undefined,
-              hideNativeKeyboard:
-                bridge && typeof bridge.hideKeyboard === 'function'
-                  ? () => {
-                      try {
-                        bridge.hideKeyboard?.();
-                      } catch {
-                        // Ignore native IME hide errors.
-                      }
-                    }
-                  : undefined,
+              hideNativeKeyboard: hideKeepingFocus,
             });
           }
           blurFocusedElements(lynxViewRef.current);
@@ -1320,12 +1330,31 @@ export function App() {
               ? data.selector.trim()
               : DEFAULT_CHAT_INPUT_SELECTOR;
           const inputMode = data?.inputMode === 'none' ? 'none' : 'text';
+          const keepFocus = typeof data?.keepFocus === 'boolean' ? data.keepFocus : true;
           const dismissSoftKeyboardFlag = Boolean(data?.dismissSoftKeyboard);
+          const hideNativeIme =
+            dismissSoftKeyboardFlag && keepFocus && bridge && typeof bridge.hideKeyboardKeepingFocus === 'function'
+              ? () => {
+                  try {
+                    bridge.hideKeyboardKeepingFocus?.();
+                  } catch {
+                    // Ignore native IME hide errors.
+                  }
+                }
+              : dismissSoftKeyboardFlag && bridge && typeof bridge.hideKeyboard === 'function'
+                ? () => {
+                    try {
+                      bridge.hideKeyboard?.();
+                    } catch {
+                      // Ignore native IME hide errors.
+                    }
+                  }
+                : undefined;
           return (
             inputCaretControllerRef.current?.setCaretMode({
               selector,
               inputMode,
-              keepFocus: typeof data?.keepFocus === 'boolean' ? data.keepFocus : true,
+              keepFocus,
               dismissSoftKeyboard: dismissSoftKeyboardFlag,
               reopenKeyboard: Boolean(data?.reopenKeyboard),
               preserveExistingSelection: Boolean(data?.preserveExistingSelection),
@@ -1334,16 +1363,7 @@ export function App() {
                 typeof data?.selectionStart === 'number' ? data.selectionStart : undefined,
               selectionEnd:
                 typeof data?.selectionEnd === 'number' ? data.selectionEnd : undefined,
-              hideNativeKeyboard:
-                dismissSoftKeyboardFlag && bridge && typeof bridge.hideKeyboard === 'function'
-                  ? () => {
-                      try {
-                        bridge.hideKeyboard?.();
-                      } catch {
-                        // Ignore native IME hide errors.
-                      }
-                    }
-                  : undefined,
+              hideNativeKeyboard: hideNativeIme,
             }) ?? { ok: false }
           );
         }

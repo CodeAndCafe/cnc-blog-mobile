@@ -852,6 +852,9 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
   it('renders clean 4-piece header, overlapping reactions, Capybara Sticker tab, borderless stickers, instant auto-close + optimistic UI, 400ms cooldown, and 429 rollback handling', async () => {
     const {
       FALLBACK_CAPYBARA_PACK,
+      FALLBACK_FAT_DRAGON_PACK,
+      FALLBACK_FAT_TIGER_PACK,
+      FALLBACK_STICKER_PACKS,
       STICKER_COOLDOWN_MS,
       localizeStickerPreview,
       resetChatStickerStateForTest,
@@ -1023,13 +1026,51 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     expect(chatScss).toContain('.theme-dark .chat-reaction-pill--active');
     expect(chatScss).toContain('.chat-sticker-wrap--sending');
 
-    // Verify fallback Capybara pack aligns 1:1 with backend labels before /api/chat/stickers loads
+    // Verify fallback packs align 1:1 with backend catalog before /api/chat/stickers loads
+    expect(FALLBACK_STICKER_PACKS.map((p) => p.id)).toEqual([
+      'capybara',
+      'cat_meme',
+      'husky',
+      'fat_tiger',
+      'fat_dragon',
+    ]);
+    expect(
+      FALLBACK_STICKER_PACKS.reduce((sum, pack) => sum + pack.stickers.length, 0),
+    ).toBe(92);
+    expect(FALLBACK_FAT_TIGER_PACK.name).toBe('Hổ Béo Meme');
+    expect(FALLBACK_FAT_TIGER_PACK.iconUrl).toBe(
+      'https://s3.codeandcafe.com/cnc-blog/stickers/fat_tiger/smug.webp',
+    );
+    expect(FALLBACK_FAT_TIGER_PACK.stickers).toHaveLength(24);
+    expect(FALLBACK_FAT_DRAGON_PACK.name).toBe('Rồng Béo Meme');
+    expect(FALLBACK_FAT_DRAGON_PACK.iconUrl).toBe(
+      'https://s3.codeandcafe.com/cnc-blog/stickers/fat_dragon/fire.webp',
+    );
+    expect(FALLBACK_FAT_DRAGON_PACK.stickers).toHaveLength(24);
     expect(
       localizeStickerPreview('Nhãn dán: Cà phê code', 'en', [FALLBACK_CAPYBARA_PACK], (l) => `Sticker: ${l}`),
     ).toBe('Sticker: Coffee & Code');
     expect(
       localizeStickerPreview('Nhãn dán: Quẩy lên', 'ja', [FALLBACK_CAPYBARA_PACK], (l) => `スタンプ: ${l}`),
     ).toBe('スタンプ: やったー！');
+    expect(
+      localizeStickerPreview('Nhãn dán: Hết nước chấm', 'en', FALLBACK_STICKER_PACKS, (l) => `Sticker: ${l}`),
+    ).toBe("Sticker: Chef's Kiss");
+    expect(
+      localizeStickerPreview('Nhãn dán: Hết nước chấm', 'ja', FALLBACK_STICKER_PACKS, (l) => `スタンプ: ${l}`),
+    ).toBe('スタンプ: 最高！');
+    expect(
+      localizeStickerPreview('Nhãn dán: Khè lửa', 'en', FALLBACK_STICKER_PACKS, (l) => `Sticker: ${l}`),
+    ).toBe('Sticker: Fire Breath');
+    expect(
+      localizeStickerPreview('Nhãn dán: Khè lửa', 'ja', FALLBACK_STICKER_PACKS, (l) => `スタンプ: ${l}`),
+    ).toBe('スタンプ: ファイア！');
+    expect(
+      localizeStickerPreview('Nhãn dán: Mê chữ ê', 'en', FALLBACK_STICKER_PACKS, (l) => `Sticker: ${l}`),
+    ).toBe('Sticker: Obsessed');
+    expect(
+      localizeStickerPreview('Nhãn dán: Mê chữ ê', 'ja', FALLBACK_STICKER_PACKS, (l) => `スタンプ: ${l}`),
+    ).toBe('スタンプ: メロメロ');
 
     // 3. Open Emoji/Sticker sheet -> switch to Sticker tab -> fetches /api/chat/stickers once
     fireEvent.tap(container.querySelector('.chat-composer-emoji-btn')!);

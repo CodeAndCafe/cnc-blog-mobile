@@ -61,6 +61,7 @@ class AndroidBridge(
     private val readKeyboardHeightDp: () -> Int = { 0 },
     private val readKeyboardVisible: () -> Boolean = { false },
     private val onHideKeyboard: () -> Boolean = { false },
+    private val onHideKeyboardKeepingFocus: () -> Boolean = onHideKeyboard,
     private val hasNativeSplash: Boolean = false,
     private val onWebReady: () -> Unit = {},
 ) {
@@ -358,6 +359,11 @@ class AndroidBridge(
     @JavascriptInterface
     fun hideKeyboard(): Boolean {
         return onHideKeyboard()
+    }
+
+    @JavascriptInterface
+    fun hideKeyboardKeepingFocus(): Boolean {
+        return onHideKeyboardKeepingFocus()
     }
 
     @JavascriptInterface

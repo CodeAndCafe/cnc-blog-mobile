@@ -472,8 +472,10 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
     expect(trayEl.getAttribute('style')).toContain('--cnc-keyboard-height:332px;');
     expect(trayEl.getAttribute('style')).toContain('calc(332px + max(var(--safe-bottom, 0px)');
     expect(hideKeyboardSpy).toHaveBeenCalledTimes(1);
-    expect(bridgeCalls.some((c) => c.name === 'keyboard.hide')).toBe(true);
-    expect(blurCalls).toContain('#chat-message-input');
+    expect(
+      bridgeCalls.some((c) => c.name === 'keyboard.hide' && c.data.keepCaretFocus === true),
+    ).toBe(true);
+    expect(blurCalls).not.toContain('#chat-message-input');
     expect(scrollToCalls.some((c) => c.selector === '#chat-messages-scroll')).toBe(true);
 
     // Live Kotlin CustomEvent 'cnc-keyboard-metrics' updates inline tray height and persists to localStorage
@@ -496,8 +498,12 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
     expect(inputEl.getAttribute('value')).toBe('😀');
     expect(trayEl.classList.contains('chat-inline-tray--open')).toBe(true);
 
-    // Focusing text input closes inline tray smoothly (no double-stacking with soft keyboard)
+    // Spurious focus events while composer tray is open must NOT close the tray
     triggerLynxFocus(inputEl);
+    expect(trayEl.classList.contains('chat-inline-tray--open')).toBe(true);
+
+    // Direct tap on composer input wrap closes inline tray smoothly (no double-stacking with soft keyboard)
+    fireEvent.tap(container.querySelector('.chat-composer-input-wrap')!);
     await waitFor(() => {
       expect(trayEl.classList.contains('chat-inline-tray--closed')).toBe(true);
       expect(composerEl.classList.contains('chat-composer--tray-open')).toBe(false);

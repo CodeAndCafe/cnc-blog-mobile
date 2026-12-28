@@ -635,6 +635,236 @@ describe('Mobile Chat Composer Emoji Caret Tracking & Live Focus Preservation', 
     }
   });
 
+  it('keeps tray open and switches immediately to Stickers on first tap even when spurious #chat-message-input onFocus fires, survives repeated Emoji <-> Sticker toggles, and closes cleanly on direct input tap', async () => {
+    installMockChatFetch();
+
+    const bridgeCalls: Array<{ name: string; data: Record<string, unknown> }> = [];
+    getNativeModulesHolder().NativeModules = {
+      bridge: {
+        call: vi.fn((name, data, cb) => {
+          bridgeCalls.push({ name, data });
+          cb?.({ ok: true });
+        }),
+      },
+    };
+
+    const { container, getByText } = render(
+      <AppProvider initialLocale="vi" initialRoute={{ name: 'chat', conversationId: CONV_ID }}>
+        <SignedInChatHarness initialConversationId={CONV_ID} />
+      </AppProvider>,
+    );
+
+    await waitFor(() => {
+      expect(getByText('Caret test message')).toBeTruthy();
+    });
+
+    const inputEl = container.querySelector('#chat-message-input')!;
+    const trayEl = container.querySelector('#chat-inline-emoji-tray')!;
+
+    // 1. Tap Emoji button -> tray opens on Emoji tab
+    fireEvent.tap(container.querySelector('.chat-composer-emoji-btn')!);
+    await waitFor(() => {
+      expect(trayEl.classList.contains('chat-inline-tray--open')).toBe(true);
+    });
+    expect(container.querySelector('.chat-sticker-tab-btn')).not.toBeNull();
+    expect(
+      container.querySelector('.chat-sticker-tab-btn')?.classList.contains('chat-picker-tab--active'),
+    ).toBe(false);
+
+    // 2. Simulate real Android WebView spurious focus event firing right as user taps "Nhan dan"
+    triggerLynxBindEvent(inputEl, 'focus', { value: '' });
+    fireEvent.tap(container.querySelector('.chat-sticker-tab-btn')!);
+    triggerLynxBindEvent(inputEl, 'focus', { value: '' });
+
+    await waitFor(() => {
+      expect(trayEl.classList.contains('chat-inline-tray--open')).toBe(true);
+      expect(
+        container.querySelector('.chat-sticker-tab-btn')?.classList.contains('chat-picker-tab--active'),
+      ).toBe(true);
+      expect(container.querySelectorAll('.chat-sticker-cell').length).toBeGreaterThan(0);
+    });
+
+    // 3. Switch repeatedly between Emoji and Sticker tabs, insert emoji, verify caret advances
+    const emojiTabBtn = container.querySelector('.chat-picker-tab:not(.chat-sticker-tab-btn)')!;
+    fireEvent.tap(emojiTabBtn);
+    await waitFor(() => {
+      expect(trayEl.classList.contains('chat-inline-tray--open')).toBe(true);
+      expect(emojiTabBtn.classList.contains('chat-picker-tab--active')).toBe(true);
+    });
+
+    fireEvent.tap(getByText('😀'));
+    await waitFor(() => {
+      expect(inputEl.getAttribute('value')).toBe('😀');
+      expect(trayEl.classList.contains('chat-inline-tray--open')).toBe(true);
+    });
+
+    // Switch back to Sticker tab again with another spurious focus event
+    triggerLynxBindEvent(inputEl, 'focus', { value: '😀' });
+    fireEvent.tap(container.querySelector('.chat-sticker-tab-btn')!);
+    await waitFor(() => {
+      expect(trayEl.classList.contains('chat-inline-tray--open')).toBe(true);
+      expect(
+        container.querySelector('.chat-sticker-tab-btn')?.classList.contains('chat-picker-tab--active'),
+      ).toBe(true);
+      expect(container.querySelectorAll('.chat-sticker-cell').length).toBeGreaterThan(0);
+    });
+
+    // 4. Genuine direct tap on composer input wrap dismisses tray and restores inputMode="text"
+    bridgeCalls.length = 0;
+    fireEvent.tap(container.querySelector('.chat-composer-input-wrap')!);
+    await waitFor(() => {
+      expect(trayEl.classList.contains('chat-inline-tray--closed')).toBe(true);
+    });
+    expect(
+      bridgeCalls.some(
+        (c) =>
+          c.name === 'input.setCaretMode' &&
+          c.data.inputMode === 'text' &&
+          c.data.keepFocus === true,
+      ),
+    ).toBe(true);
+  });
+
+  it('suppresses spurious WebView focus/focusin while inputMode="none", guards sticker tab and cells against focus theft, and still restores keyboard on direct pointerdown/touchstart', () => {
+    const lynxHost = document.createElement('div');
+    document.body.appendChild(lynxHost);
+    const lynxShadow = lynxHost.attachShadow({ mode: 'open' });
+
+    const composerWrap = document.createElement('div');
+    composerWrap.className = 'chat-composer-input-wrap';
+
+    const xInputHost = document.createElement('div');
+    xInputHost.id = 'chat-message-input';
+    const xInputShadow = xInputHost.attachShadow({ mode: 'open' });
+    const nativeInput = document.createElement('input');
+    nativeInput.id = 'input';
+    nativeInput.type = 'text';
+    nativeInput.value = 'Hello';
+    xInputShadow.appendChild(nativeInput);
+
+    composerWrap.appendChild(xInputHost);
+    lynxShadow.appendChild(composerWrap);
+
+    const stickerTabBtn = document.createElement('div');
+    stickerTabBtn.className = 'chat-picker-tab chat-sticker-tab-btn';
+    lynxShadow.appendChild(stickerTabBtn);
+
+    const stickerCell = document.createElement('div');
+    stickerCell.className = 'chat-sticker-cell';
+    lynxShadow.appendChild(stickerCell);
+
+    const nativeFocusSpy = vi.fn();
+    const nativeFocusInSpy = vi.fn();
+    nativeInput.addEventListener('focus', nativeFocusSpy);
+    nativeInput.addEventListener('focusin', nativeFocusInSpy);
+
+    const restoreKeyboardCalls: Array<{ selectionStart: number; selectionEnd: number }> = [];
+    const controller = createInputCaretController({
+      getRoot: () => lynxHost.shadowRoot,
+      getShadowHost: () => lynxHost,
+      onUserRequestKeyboard: (payload) => restoreKeyboardCalls.push(payload),
+    });
+    controller.attach();
+
+    try {
+      controller.setCaretMode({
+        selector: '#chat-message-input',
+        inputMode: 'none',
+        keepFocus: true,
+        dismissSoftKeyboard: true,
+        selectionStart: 5,
+        selectionEnd: 5,
+      });
+
+      nativeFocusSpy.mockClear();
+      nativeFocusInSpy.mockClear();
+
+      // Simulate Android WebView reclaiming View focus while in inputMode="none"
+      nativeInput.dispatchEvent(new window.FocusEvent('focus', { bubbles: false }));
+      nativeInput.dispatchEvent(new window.FocusEvent('focusin', { bubbles: true, composed: true }));
+      expect(nativeFocusSpy).not.toHaveBeenCalled();
+      expect(nativeFocusInSpy).not.toHaveBeenCalled();
+      expect(restoreKeyboardCalls).toHaveLength(0);
+
+      // mousedown on sticker tab and sticker cell prevents focus theft
+      const stickerTabMouseDown = new window.MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      stickerTabBtn.dispatchEvent(stickerTabMouseDown);
+      expect(stickerTabMouseDown.defaultPrevented).toBe(true);
+
+      const stickerCellMouseDown = new window.MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      stickerCell.dispatchEvent(stickerCellMouseDown);
+      expect(stickerCellMouseDown.defaultPrevented).toBe(true);
+      expect(controller.getMode('#chat-message-input')).toBe('none');
+      expect(restoreKeyboardCalls).toHaveLength(0);
+
+      // Direct pointerdown on input immediately restores text mode and allows focus through
+      nativeInput.dispatchEvent(
+        new window.Event('pointerdown', { bubbles: true, cancelable: true, composed: true }),
+      );
+      expect(controller.getMode('#chat-message-input')).toBe('text');
+      expect(nativeInput.getAttribute('inputmode')).toBe('text');
+      expect(restoreKeyboardCalls).toHaveLength(1);
+
+      nativeInput.dispatchEvent(new window.FocusEvent('focus', { bubbles: false }));
+      expect(nativeFocusSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      controller.detach();
+      lynxHost.remove();
+    }
+  });
+
+  it('keeps splash screen strings exact and prevents Android OEM bold TextView clipping', () => {
+    const stringsXml = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android', 'app', 'src', 'main', 'res', 'values', 'strings.xml'),
+      'utf8',
+    );
+    const mobileWebViewHostKt = fs.readFileSync(
+      path.join(
+        PROJECT_ROOT,
+        'android',
+        'app',
+        'src',
+        'main',
+        'java',
+        'com',
+        'codeandcafe',
+        'blog',
+        'MobileWebViewHost.kt',
+      ),
+      'utf8',
+    );
+    const androidIndexHtml = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell', 'index.html'),
+      'utf8',
+    );
+    const androidAppCss = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'App.css'),
+      'utf8',
+    );
+
+    expect(stringsXml).toContain('<string name="app_name">Code &amp; Cafe</string>');
+    expect(stringsXml).toContain(
+      '<string name="splash_tagline">Brewing Ideas. Building Futures.</string>',
+    );
+    expect(androidIndexHtml).toContain('Code <span class="shell-wordmark-amp">&amp;</span> Cafe');
+    expect(androidIndexHtml).toContain('<p class="shell-tagline">Brewing Ideas. Building Futures.</p>');
+    expect(androidIndexHtml).not.toContain('letter-spacing: -0.02em;');
+    expect(androidAppCss).not.toContain('letter-spacing: -0.02em;');
+
+    expect(mobileWebViewHostKt).toContain('const val SPLASH_WORDMARK_LETTER_SPACING = 0f');
+    expect(mobileWebViewHostKt).toContain('const val SPLASH_TEXT_HORIZONTAL_PADDING_DP = 8');
+    expect(mobileWebViewHostKt).not.toContain('letterSpacing = -0.02f');
+    expect(mobileWebViewHostKt).toContain('fun hideKeyboard(clearWebViewFocus: Boolean = true)');
+  });
+
   it('enforces zero em-dashes and zero en-dashes across all caret/focus modified sources', () => {
     const filesToCheck = [
       ['src', 'lib', 'inputCaret.ts'],
@@ -644,8 +874,14 @@ describe('Mobile Chat Composer Emoji Caret Tracking & Live Focus Preservation', 
       ['src', 'screens', 'ChatScreen.scss'],
       ['android-web-shell', 'src', 'input', 'inputCaretBridge.ts'],
       ['android-web-shell', 'src', 'App.tsx'],
+      ['android-web-shell', 'src', 'App.css'],
+      ['android-web-shell', 'index.html'],
       ['web-preview', 'src', 'App.tsx'],
+      ['android', 'app', 'src', 'main', 'java', 'com', 'codeandcafe', 'blog', 'MobileWebViewHost.kt'],
+      ['android', 'app', 'src', 'main', 'java', 'com', 'codeandcafe', 'blog', 'bridge', 'AndroidBridge.kt'],
+      ['android', 'app', 'src', 'test', 'java', 'com', 'codeandcafe', 'blog', 'BootInsetsAndSplashHelpersTest.kt'],
       ['src', '__tests__', 'emojiCaretAndFocus.test.tsx'],
+      ['src', '__tests__', 'winterSnowfallAndInlineTray.test.tsx'],
     ];
 
     for (const segments of filesToCheck) {
