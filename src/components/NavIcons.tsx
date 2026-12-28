@@ -55,7 +55,11 @@ export type NavIconName =
   | 'sticker'
   | 'camera'
   | 'star'
-  | 'snowflake';
+  | 'snowflake'
+  | 'quote'
+  | 'photo-video'
+  | 'mail'
+  | 'alert-circle';
 
 export interface NavIconProps {
   name: NavIconName;
@@ -309,6 +313,18 @@ function getSvgInnerMarkup(name: NavIconName, color: string, filled: boolean): s
 
     case 'snowflake':
       return `<path d="M12 2.75v18.5M3.99 7.38l16.02 9.24M20.01 7.38L3.99 16.62" ${strokeAttrs}/><path d="M9.5 5.25L12 7.5l2.5-2.25M9.5 18.75L12 16.5l2.5 2.25M5.25 10.6l2.8-.75-.75-2.8M18.75 13.4l-2.8.75.75 2.8M18.75 10.6l-2.8-.75.75-2.8M5.25 13.4l2.8.75-.75 2.8" ${strokeAttrs}/>`;
+
+    case 'quote':
+      return `<circle cx="8.15" cy="9.6" r="2.45" fill="${color}"/><path d="M9.65 10.1c-.1 2.75-1.15 4.75-3.2 5.95" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round"/><circle cx="15.85" cy="9.6" r="2.45" fill="${color}"/><path d="M17.35 10.1c-.1 2.75-1.15 4.75-3.2 5.95" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round"/>`;
+
+    case 'photo-video':
+      return `<rect x="2.75" y="6.25" width="14.5" height="13.5" rx="2.25" ${strokeAttrs}/><circle cx="7.5" cy="10.75" r="1.25" fill="${color}"/><path d="M17.25 15.75l-3.6-3.6-5.4 5.4" ${strokeAttrs}/><path d="M6.75 6.25V5a2 2 0 0 1 2-2h10.5a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2h-2" ${strokeAttrs}/>`;
+
+    case 'mail':
+      return `<rect x="2.75" y="4.75" width="18.5" height="14.5" rx="2.5" ${strokeAttrs}/><path d="M3.75 6.5L12 12.75l8.25-6.25" ${strokeAttrs}/>`;
+
+    case 'alert-circle':
+      return `<circle cx="12" cy="12" r="9.25" ${strokeAttrs}/><path d="M12 8v4.5" ${strokeAttrs}/><circle cx="12" cy="16.25" r="0.95" fill="${color}"/>`;
   }
 }
 

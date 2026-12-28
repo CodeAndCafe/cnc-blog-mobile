@@ -1,4 +1,5 @@
 import { getLynxRuntime, getNativeModulesRuntime } from '../api/client';
+import { setInputCaretMode } from './inputCaret';
 
 export const KEYBOARD_HEIGHT_STORAGE_KEY = 'cnc_mobile_keyboard_height_dp';
 export const KEYBOARD_METRICS_EVENT = 'cnc-keyboard-metrics';
@@ -214,6 +215,14 @@ function isEditableDomNode(node: unknown): boolean {
   if (el.shadowRoot?.activeElement && isEditableDomNode(el.shadowRoot.activeElement)) {
     return true;
   }
+  try {
+    const inputMode = el.getAttribute?.('inputmode');
+    if (typeof inputMode === 'string' && inputMode.trim().toLowerCase() === 'none') {
+      return false;
+    }
+  } catch {
+    // Ignore attribute lookup errors.
+  }
   const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'X-INPUT' || tag === 'X-TEXTAREA') {
     return true;
@@ -255,7 +264,37 @@ export function isEditableElementFocused(): boolean {
   return false;
 }
 
-export function dismissSoftKeyboard(inputSelector = '#chat-message-input'): void {
+export interface DismissSoftKeyboardOptions {
+  keepCaretFocus?: boolean;
+  value?: string;
+  selectionStart?: number;
+  selectionEnd?: number;
+}
+
+export function dismissSoftKeyboard(
+  inputSelector = '#chat-message-input',
+  options?: DismissSoftKeyboardOptions,
+): void {
+  const keepCaretFocus = Boolean(options?.keepCaretFocus);
+
+  // 0. If keeping live caret focus (e.g. inline composer emoji tray), switch inputmode="none"
+  //    BEFORE blurring so Chromium / Android WebView suppresses the soft IME on refocus.
+  if (keepCaretFocus) {
+    setInputCaretMode({
+      selector: inputSelector,
+      inputMode: 'none',
+      keepFocus: true,
+      dismissSoftKeyboard: false,
+      ...(typeof options?.value === 'string' ? { value: options.value } : {}),
+      ...(typeof options?.selectionStart === 'number'
+        ? { selectionStart: options.selectionStart }
+        : {}),
+      ...(typeof options?.selectionEnd === 'number'
+        ? { selectionEnd: options.selectionEnd }
+        : {}),
+    });
+  }
+
   // 1. Blur input inside Lynx via SelectorQuery if supported
   try {
     const lynxRuntime = getLynxRuntime() as
@@ -280,20 +319,22 @@ export function dismissSoftKeyboard(inputSelector = '#chat-message-input'): void
     // Ignore when SelectorQuery blur is unsupported.
   }
 
-  // 2. Blur active DOM element when running in DOM / jsdom runtime
-  try {
-    if (typeof document !== 'undefined') {
-      const activeEl = document.activeElement as { blur?: () => void } | null;
-      if (activeEl && typeof activeEl.blur === 'function') {
-        activeEl.blur();
+  // 2. Blur active DOM element when running in DOM / jsdom runtime (skip permanent blur when keeping live caret)
+  if (!keepCaretFocus) {
+    try {
+      if (typeof document !== 'undefined') {
+        const activeEl = document.activeElement as { blur?: () => void } | null;
+        if (activeEl && typeof activeEl.blur === 'function') {
+          activeEl.blur();
+        }
+        const targetEl = document.querySelector(inputSelector) as { blur?: () => void } | null;
+        if (targetEl && typeof targetEl.blur === 'function') {
+          targetEl.blur();
+        }
       }
-      const targetEl = document.querySelector(inputSelector) as { blur?: () => void } | null;
-      if (targetEl && typeof targetEl.blur === 'function') {
-        targetEl.blur();
-      }
+    } catch {
+      // Ignore in non-DOM worker contexts.
     }
-  } catch {
-    // Ignore in non-DOM worker contexts.
   }
 
   // 3. Call native AndroidBridge.hideKeyboard directly if available on window
@@ -306,11 +347,25 @@ export function dismissSoftKeyboard(inputSelector = '#chat-message-input'): void
   }
 
   // 4. Notify host shell (android-web-shell / web-preview) so it calls AndroidBridge.hideKeyboard()
-  //    and blurs any focused element inside <lynx-view> shadowRoot from the main UI thread.
+  //    and either blurs or preserves live inputmode="none" caret inside <lynx-view> shadowRoot.
   try {
     const nm = getNativeModulesRuntime();
     if (nm?.bridge && typeof nm.bridge.call === 'function') {
-      nm.bridge.call('keyboard.hide', { selector: inputSelector }, () => {});
+      nm.bridge.call(
+        'keyboard.hide',
+        {
+          selector: inputSelector,
+          ...(keepCaretFocus ? { keepCaretFocus: true } : {}),
+          ...(typeof options?.value === 'string' ? { value: options.value } : {}),
+          ...(typeof options?.selectionStart === 'number'
+            ? { selectionStart: options.selectionStart }
+            : {}),
+          ...(typeof options?.selectionEnd === 'number'
+            ? { selectionEnd: options.selectionEnd }
+            : {}),
+        },
+        () => {},
+      );
     }
   } catch {
     // Ignore when NativeModules bridge is unavailable.

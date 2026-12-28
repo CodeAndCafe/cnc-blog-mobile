@@ -616,9 +616,12 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     });
     expect(bridgeCalls.filter((c) => c.name === 'file.download')).toHaveLength(0);
 
-    // Type caption, tap attach button -> uploads with 50 MB cap, image/video/all accept, extraFields.content & renders .chat-att-file-card
+    // Type caption (collapses left buttons to > arrow), tap > to re-expand without clearing caption, then tap attach button -> uploads with 50 MB cap, */* accept, extraFields.content & renders .chat-att-file-card
     const inputEl = container.querySelector('#chat-message-input')!;
     triggerLynxBindEvent(inputEl, 'input', { value: 'See attached spec' });
+    expect(container.querySelector('.chat-composer-expand-btn')).not.toBeNull();
+    fireEvent.tap(container.querySelector('.chat-composer-expand-btn')!);
+    expect(inputEl.getAttribute('value')).toBe('See attached spec');
     fireEvent.tap(container.querySelector('.chat-composer-attach-btn')!);
 
     await waitFor(() => {
@@ -631,7 +634,7 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     expect(uploadCall?.data.uploadUrl).toBe(
       `https://api.codeandcafe.com/api/chat/conversations/${CONV_ID}/attachments`,
     );
-    expect(uploadCall?.data.accept).toBe('image/*,video/*,*/*');
+    expect(uploadCall?.data.accept).toBe('*/*');
     expect(uploadCall?.data.maxSizeBytes).toBe(52_428_800);
     expect(uploadCall?.data.extraFields).toEqual({ content: 'See attached spec' });
 

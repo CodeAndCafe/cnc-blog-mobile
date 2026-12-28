@@ -1,10 +1,14 @@
 package com.codeandcafe.blog
 
+import android.annotation.SuppressLint
 import android.app.DownloadManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.ext.SdkExtensions
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import com.codeandcafe.blog.MiniJson.optObject
 import com.codeandcafe.blog.MiniJson.optTrimmedString
@@ -51,7 +55,9 @@ object NativeFileBridgeHelper {
     const val DEFAULT_FIELD_NAME = "file"
     const val DEFAULT_ACCEPT = "*/*"
     const val DEFAULT_MAX_UPLOAD_BYTES = 26_214_400L // 25 MB
-    const val HARD_MAX_UPLOAD_BYTES = 52_428_800L // 50 MB hard ceiling
+    const val HARD_MAX_UPLOAD_BYTES = 52_428_800L // 50 MB hard ceiling per file
+    const val MAX_MULTI_UPLOAD_FILES = 5
+    const val MAX_TOTAL_UPLOAD_BYTES = 104_857_600L // 100 MB total across multi-file upload
     const val UPLOAD_CHUNK_SIZE_BYTES = 64 * 1024 // 64 KB streaming chunk
     private val secureRandom = SecureRandom()
 
@@ -121,6 +127,10 @@ object NativeFileBridgeHelper {
         ".mp4" to "video/mp4",
         ".webm" to "video/webm",
         ".mov" to "video/quicktime",
+        ".m4v" to "video/x-m4v",
+        ".3gp" to "video/3gpp",
+        ".mkv" to "video/x-matroska",
+        ".ogv" to "video/ogg",
         ".mp3" to "audio/mpeg",
         ".m4a" to "audio/mp4",
         ".ogg" to "audio/ogg",
@@ -242,7 +252,55 @@ object NativeFileBridgeHelper {
         val sizeBytes: Long?,
     )
 
-    private class FileTooLargeException(val bytesRead: Long) : IOException("File exceeds maximum allowed size")
+    enum class PickerMode {
+        PHOTO_AND_VIDEO_PICKER,
+        OPEN_DOCUMENT_MEDIA_MULTI,
+        OPEN_DOCUMENT_SINGLE,
+    }
+
+    data class PickerLaunchPlan(
+        val mode: PickerMode,
+        val mimeTypes: List<String>,
+        val maxItems: Int,
+        val allowMultiple: Boolean,
+    )
+
+    internal data class MultipartFileSource(
+        val fileName: String,
+        val mimeType: String,
+        val reportedSize: Long?,
+        val openStream: () -> InputStream?,
+    )
+
+    internal data class MultipartWriteSummary(
+        val totalBytes: Long,
+        val fileCount: Int,
+        val firstFileName: String,
+        val firstMimeType: String,
+    )
+
+    internal class FileTooLargeException(
+        val bytesRead: Long,
+        val fileName: String? = null,
+        val mimeType: String? = null,
+    ) : IOException("File exceeds maximum allowed size")
+
+    internal class TotalTooLargeException(
+        val totalBytesRead: Long,
+        val fileName: String? = null,
+        val mimeType: String? = null,
+    ) : IOException("Total upload size exceeds maximum allowed size")
+
+    internal class EmptyFileException(
+        val fileName: String,
+        val mimeType: String,
+    ) : IOException("File is empty")
+
+    internal class FileReadException(
+        val fileName: String,
+        val mimeType: String,
+        val reportedSize: Long? = null,
+    ) : IOException("Could not open file input stream")
 
     fun isTrustedUploadUrl(rawUrl: String?): Boolean {
         val uri = parseStrictHttpsUri(rawUrl) ?: return false
@@ -356,6 +414,170 @@ object NativeFileBridgeHelper {
             .filter { it.isNotEmpty() }
             .joinToString(",")
         return parseAcceptToMimeTypes(joined)
+    }
+
+    // Returns true when accept strictly targets Photos and Videos (for example image/*,video/*)
+    // without general wildcard or non-media document types.
+    fun isPhotoAndVideoAccept(accept: String?): Boolean {
+        val mimes = parseAcceptToMimeTypes(accept)
+        if (mimes.isEmpty()) return false
+        var hasImage = false
+        var hasVideo = false
+        for (mime in mimes) {
+            val lower = mime.lowercase(Locale.ROOT)
+            if (lower == DEFAULT_ACCEPT) return false
+            when {
+                lower.startsWith("image/") -> hasImage = true
+                lower.startsWith("video/") -> hasVideo = true
+                else -> return false
+            }
+        }
+        return hasImage && hasVideo
+    }
+
+    fun isPhotoPickerSupported(sdkInt: Int, rExtensionVersion: Int = 0): Boolean {
+        return sdkInt >= Build.VERSION_CODES.TIRAMISU ||
+            (sdkInt >= Build.VERSION_CODES.R && rExtensionVersion >= 2)
+    }
+
+    fun resolvePickerLaunchPlan(
+        accept: String?,
+        sdkInt: Int,
+        rExtensionVersion: Int = 0,
+        photoPickerActivityAvailable: Boolean = true,
+    ): PickerLaunchPlan {
+        if (isPhotoAndVideoAccept(accept)) {
+            val mediaMimes = listOf("image/*", "video/*")
+            return if (isPhotoPickerSupported(sdkInt, rExtensionVersion) && photoPickerActivityAvailable) {
+                PickerLaunchPlan(
+                    mode = PickerMode.PHOTO_AND_VIDEO_PICKER,
+                    mimeTypes = mediaMimes,
+                    maxItems = MAX_MULTI_UPLOAD_FILES,
+                    allowMultiple = true,
+                )
+            } else {
+                PickerLaunchPlan(
+                    mode = PickerMode.OPEN_DOCUMENT_MEDIA_MULTI,
+                    mimeTypes = mediaMimes,
+                    maxItems = MAX_MULTI_UPLOAD_FILES,
+                    allowMultiple = true,
+                )
+            }
+        }
+        return PickerLaunchPlan(
+            mode = PickerMode.OPEN_DOCUMENT_SINGLE,
+            mimeTypes = parseAcceptToMimeTypes(accept).toList(),
+            maxItems = 1,
+            allowMultiple = false,
+        )
+    }
+
+    internal fun <T> capAndDeduplicatePicked(
+        items: List<T>,
+        maxItems: Int = MAX_MULTI_UPLOAD_FILES,
+    ): List<T> {
+        if (items.isEmpty() || maxItems <= 0) return emptyList()
+        val seen = LinkedHashSet<T>()
+        for (item in items) {
+            if (seen.size >= maxItems) break
+            seen.add(item)
+        }
+        return seen.toList()
+    }
+
+    private fun readRExtensionVersion(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                SdkExtensions.getExtensionVersion(Build.VERSION_CODES.R)
+            } catch (_: Throwable) {
+                0
+            }
+        } else {
+            0
+        }
+    }
+
+    fun buildOpenDocumentFallbackIntent(request: FilePickAndUploadRequest): Intent {
+        val isMediaMulti = isPhotoAndVideoAccept(request.accept)
+        val mimeTypes = if (isMediaMulti) {
+            arrayOf("image/*", "video/*")
+        } else {
+            parseAcceptToMimeTypes(request.accept)
+        }
+        return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = DEFAULT_ACCEPT
+            putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
+            if (isMediaMulti) {
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+        }
+    }
+
+    @SuppressLint("InlinedApi")
+    fun buildPickerIntent(context: Context, request: FilePickAndUploadRequest): Intent {
+        val sdkInt = Build.VERSION.SDK_INT
+        val rExt = readRExtensionVersion()
+        val photoPickerIntent = Intent(MediaStore.ACTION_PICK_IMAGES)
+        val canResolvePhotoPicker = isPhotoPickerSupported(sdkInt, rExt) && try {
+            photoPickerIntent.resolveActivity(context.packageManager) != null
+        } catch (_: Throwable) {
+            false
+        }
+        val plan = resolvePickerLaunchPlan(
+            accept = request.accept,
+            sdkInt = sdkInt,
+            rExtensionVersion = rExt,
+            photoPickerActivityAvailable = canResolvePhotoPicker,
+        )
+        return when (plan.mode) {
+            PickerMode.PHOTO_AND_VIDEO_PICKER -> {
+                val maxLimit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    try {
+                        minOf(plan.maxItems, MediaStore.getPickImagesMaxLimit()).coerceAtLeast(1)
+                    } catch (_: Throwable) {
+                        plan.maxItems
+                    }
+                } else {
+                    plan.maxItems
+                }
+                // Leaving intent.type unset on ACTION_PICK_IMAGES displays both Photos and Videos.
+                photoPickerIntent.apply {
+                    if (maxLimit > 1) {
+                        putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, maxLimit)
+                    }
+                }
+            }
+            PickerMode.OPEN_DOCUMENT_MEDIA_MULTI -> {
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = DEFAULT_ACCEPT
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                }
+            }
+            PickerMode.OPEN_DOCUMENT_SINGLE -> {
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = DEFAULT_ACCEPT
+                    putExtra(Intent.EXTRA_MIME_TYPES, plan.mimeTypes.toTypedArray())
+                }
+            }
+        }
+    }
+
+    fun extractPickedUris(data: Intent?, maxItems: Int = MAX_MULTI_UPLOAD_FILES): List<Uri> {
+        if (data == null) return emptyList()
+        val collected = ArrayList<Uri>()
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { collected.add(it) }
+            }
+        } else {
+            data.data?.let { collected.add(it) }
+        }
+        return capAndDeduplicatePicked(collected, maxItems)
     }
 
     fun parsePickAndUploadRequest(requestJson: String?): FilePickAndUploadRequest? {
@@ -559,9 +781,24 @@ object NativeFileBridgeHelper {
     }
 
     /**
-     * Streams a picked document URI to the trusted API upload endpoint on a background I/O thread
+     * Streams one or more picked document/media URIs (up to [MAX_MULTI_UPLOAD_FILES]) to the
+     * trusted API upload endpoint in a single chunked multipart POST on a background I/O thread
      * and invokes [onComplete] with a compact [FilePickAndUploadResult].
      */
+    fun uploadDocumentsAsync(
+        context: Context,
+        uris: List<Uri>,
+        request: FilePickAndUploadRequest,
+        fallbackApiToken: String? = null,
+        onComplete: (FilePickAndUploadResult) -> Unit,
+    ) {
+        val appContext = context.applicationContext
+        ioExecutor.execute {
+            val result = uploadDocumentsStreaming(appContext, uris, request, fallbackApiToken)
+            onComplete(result)
+        }
+    }
+
     fun uploadDocumentAsync(
         context: Context,
         uri: Uri,
@@ -569,11 +806,7 @@ object NativeFileBridgeHelper {
         fallbackApiToken: String? = null,
         onComplete: (FilePickAndUploadResult) -> Unit,
     ) {
-        val appContext = context.applicationContext
-        ioExecutor.execute {
-            val result = uploadDocumentStreaming(appContext, uri, request, fallbackApiToken)
-            onComplete(result)
-        }
+        uploadDocumentsAsync(context, listOf(uri), request, fallbackApiToken, onComplete)
     }
 
     internal fun uploadDocumentStreaming(
@@ -582,181 +815,275 @@ object NativeFileBridgeHelper {
         request: FilePickAndUploadRequest,
         fallbackApiToken: String? = null,
     ): FilePickAndUploadResult {
+        return uploadDocumentsStreaming(context, listOf(uri), request, fallbackApiToken)
+    }
+
+    internal fun validateMultipartSources(
+        sources: List<MultipartFileSource>,
+        maxPerFileBytes: Long,
+        maxTotalBytes: Long = MAX_TOTAL_UPLOAD_BYTES,
+    ): Pair<String, MultipartFileSource?>? {
+        if (sources.isEmpty()) {
+            return "empty_file" to null
+        }
+        var knownTotalBytes = 0L
+        for (source in sources) {
+            val reportedSize = source.reportedSize ?: continue
+            if (reportedSize == 0L) {
+                return "empty_file" to source
+            }
+            if (reportedSize > maxPerFileBytes) {
+                return "file_too_large" to source
+            }
+            knownTotalBytes += reportedSize
+            if (knownTotalBytes > maxTotalBytes) {
+                return "total_too_large" to source
+            }
+        }
+        return null
+    }
+
+    internal fun writeMultipartRequestBody(
+        out: OutputStream,
+        boundary: String,
+        extraFields: Map<String, String>,
+        fieldName: String,
+        sources: List<MultipartFileSource>,
+        maxPerFileBytes: Long,
+        maxTotalBytes: Long = MAX_TOTAL_UPLOAD_BYTES,
+    ): MultipartWriteSummary {
+        if (sources.isEmpty()) {
+            throw EmptyFileException("upload.bin", "application/octet-stream")
+        }
+        writeMultipartExtraFields(out, boundary, extraFields)
+
+        val buffer = ByteArray(UPLOAD_CHUNK_SIZE_BYTES)
+        var totalBytesAll = 0L
+        val first = sources[0]
+
+        for (source in sources) {
+            val stream = try {
+                source.openStream()
+            } catch (_: Throwable) {
+                null
+            } ?: throw FileReadException(source.fileName, source.mimeType, source.reportedSize)
+
+            stream.use { input ->
+                val firstRead = input.read(buffer)
+                if (firstRead <= 0) {
+                    throw EmptyFileException(source.fileName, source.mimeType)
+                }
+                var fileBytes = firstRead.toLong()
+                if (fileBytes > maxPerFileBytes) {
+                    throw FileTooLargeException(fileBytes, source.fileName, source.mimeType)
+                }
+                totalBytesAll += fileBytes
+                if (totalBytesAll > maxTotalBytes) {
+                    throw TotalTooLargeException(totalBytesAll, source.fileName, source.mimeType)
+                }
+
+                writeMultipartFileHeader(
+                    out = out,
+                    boundary = boundary,
+                    fieldName = fieldName,
+                    fileName = source.fileName,
+                    mimeType = source.mimeType,
+                )
+                out.write(buffer, 0, firstRead)
+
+                while (true) {
+                    val bytesRead = input.read(buffer)
+                    if (bytesRead == -1) break
+                    if (bytesRead == 0) continue
+                    fileBytes += bytesRead.toLong()
+                    if (fileBytes > maxPerFileBytes) {
+                        throw FileTooLargeException(fileBytes, source.fileName, source.mimeType)
+                    }
+                    totalBytesAll += bytesRead.toLong()
+                    if (totalBytesAll > maxTotalBytes) {
+                        throw TotalTooLargeException(totalBytesAll, source.fileName, source.mimeType)
+                    }
+                    out.write(buffer, 0, bytesRead)
+                }
+                out.write("\r\n".toByteArray(StandardCharsets.UTF_8))
+            }
+        }
+
+        out.write("--$boundary--\r\n".toByteArray(StandardCharsets.UTF_8))
+        out.flush()
+        return MultipartWriteSummary(
+            totalBytes = totalBytesAll,
+            fileCount = sources.size,
+            firstFileName = first.fileName,
+            firstMimeType = first.mimeType,
+        )
+    }
+
+    internal fun uploadDocumentsStreaming(
+        context: Context,
+        uris: List<Uri>,
+        request: FilePickAndUploadRequest,
+        fallbackApiToken: String? = null,
+    ): FilePickAndUploadResult {
         if (!isTrustedUploadUrl(request.uploadUrl)) {
             return FilePickAndUploadResult.failure(request.requestId, "invalid_url")
         }
 
+        val cappedUris = capAndDeduplicatePicked(uris, MAX_MULTI_UPLOAD_FILES)
+        if (cappedUris.isEmpty()) {
+            return FilePickAndUploadResult.cancelled(request.requestId)
+        }
+
         val resolver = context.contentResolver
-        val metadata = queryDocumentMetadata(context, uri)
-        val rawMime = try {
-            resolver.getType(uri)?.trim()?.takeIf { it.isNotEmpty() }
-        } catch (_: Throwable) {
-            null
-        }
-        val safeFileName = sanitizeFileName(
-            metadata.displayName,
-            fallback = defaultFileNameForMime(rawMime),
-        )
-        val effectiveMime = resolveUploadMimeType(rawMime, safeFileName)
-
-        val reportedSize = metadata.sizeBytes
-        if (reportedSize != null) {
-            if (reportedSize == 0L) {
-                return FilePickAndUploadResult.failure(
-                    requestId = request.requestId,
-                    error = "empty_file",
-                    fileName = safeFileName,
-                    mimeType = effectiveMime,
-                    sizeBytes = 0L,
-                )
+        val sources = cappedUris.map { uri ->
+            val metadata = queryDocumentMetadata(context, uri)
+            val rawMime = try {
+                resolver.getType(uri)?.trim()?.takeIf { it.isNotEmpty() }
+            } catch (_: Throwable) {
+                null
             }
-            if (reportedSize > request.maxSizeBytes) {
-                return FilePickAndUploadResult.failure(
-                    requestId = request.requestId,
-                    error = "file_too_large",
-                    fileName = safeFileName,
-                    mimeType = effectiveMime,
-                    sizeBytes = reportedSize,
-                )
-            }
+            val safeFileName = sanitizeFileName(
+                metadata.displayName,
+                fallback = defaultFileNameForMime(rawMime),
+            )
+            val effectiveMime = resolveUploadMimeType(rawMime, safeFileName)
+            MultipartFileSource(
+                fileName = safeFileName,
+                mimeType = effectiveMime,
+                reportedSize = metadata.sizeBytes,
+                openStream = { resolver.openInputStream(uri) },
+            )
         }
 
-        val inputStream = try {
-            resolver.openInputStream(uri)
-        } catch (_: Throwable) {
-            null
-        } ?: return FilePickAndUploadResult.failure(
-            requestId = request.requestId,
-            error = "file_read_error",
-            fileName = safeFileName,
-            mimeType = effectiveMime,
-            sizeBytes = reportedSize,
+        val precheckError = validateMultipartSources(
+            sources = sources,
+            maxPerFileBytes = request.maxSizeBytes,
+            maxTotalBytes = MAX_TOTAL_UPLOAD_BYTES,
         )
+        if (precheckError != null) {
+            val (errCode, culprit) = precheckError
+            return FilePickAndUploadResult.failure(
+                requestId = request.requestId,
+                error = errCode,
+                fileName = culprit?.fileName,
+                mimeType = culprit?.mimeType,
+                sizeBytes = culprit?.reportedSize,
+            )
+        }
 
+        // Pre-validate that every URI opens and has at least 1 byte before establishing the HTTP stream
+        // so empty or unreadable files fail fast without sending a partial multipart body.
+        val firstSource = sources[0]
         var connection: HttpURLConnection? = null
-        var totalBytesRead = 0L
+        var summary: MultipartWriteSummary? = null
         return try {
-            inputStream.use { stream ->
-                val buffer = ByteArray(UPLOAD_CHUNK_SIZE_BYTES)
-                val firstRead = stream.read(buffer)
-                if (firstRead <= 0) {
-                    return FilePickAndUploadResult.failure(
-                        requestId = request.requestId,
-                        error = "empty_file",
-                        fileName = safeFileName,
-                        mimeType = effectiveMime,
-                        sizeBytes = 0L,
-                    )
+            val boundary = "----CncBlogBoundary${generateUuidV7().toString().replace("-", "")}"
+            val effectiveToken = sanitizeHeaderValue(request.token.orEmpty())
+                .ifEmpty { sanitizeHeaderValue(fallbackApiToken.orEmpty()) }
+
+            connection = (URL(request.uploadUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                doInput = true
+                useCaches = false
+                instanceFollowRedirects = false
+                connectTimeout = UPLOAD_CONNECT_TIMEOUT_MS
+                readTimeout = UPLOAD_READ_TIMEOUT_MS
+                setChunkedStreamingMode(UPLOAD_CHUNK_SIZE_BYTES)
+                setRequestProperty("User-Agent", HTTP_USER_AGENT)
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Connection", "close")
+                if (effectiveToken.isNotEmpty()) {
+                    setRequestProperty("Authorization", "Bearer $effectiveToken")
                 }
-                totalBytesRead = firstRead.toLong()
-                if (totalBytesRead > request.maxSizeBytes) {
-                    return FilePickAndUploadResult.failure(
-                        requestId = request.requestId,
-                        error = "file_too_large",
-                        fileName = safeFileName,
-                        mimeType = effectiveMime,
-                        sizeBytes = totalBytesRead,
-                    )
-                }
+            }
 
-                val boundary = "----CncBlogBoundary${generateUuidV7().toString().replace("-", "")}"
-                val effectiveToken = sanitizeHeaderValue(request.token.orEmpty())
-                    .ifEmpty { sanitizeHeaderValue(fallbackApiToken.orEmpty()) }
-
-                connection = (URL(request.uploadUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "POST"
-                    doOutput = true
-                    doInput = true
-                    useCaches = false
-                    instanceFollowRedirects = false
-                    connectTimeout = UPLOAD_CONNECT_TIMEOUT_MS
-                    readTimeout = UPLOAD_READ_TIMEOUT_MS
-                    setChunkedStreamingMode(UPLOAD_CHUNK_SIZE_BYTES)
-                    setRequestProperty("User-Agent", HTTP_USER_AGENT)
-                    setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-                    setRequestProperty("Accept", "application/json")
-                    setRequestProperty("Connection", "close")
-                    if (effectiveToken.isNotEmpty()) {
-                        setRequestProperty("Authorization", "Bearer $effectiveToken")
-                    }
-                }
-
-                val activeConn = connection!!
-                BufferedOutputStream(activeConn.outputStream, UPLOAD_CHUNK_SIZE_BYTES).use { out ->
-                    writeMultipartExtraFields(out, boundary, request.extraFields)
-                    writeMultipartFileHeader(
-                        out = out,
-                        boundary = boundary,
-                        fieldName = request.fieldName,
-                        fileName = safeFileName,
-                        mimeType = effectiveMime,
-                    )
-                    out.write(buffer, 0, firstRead)
-
-                    while (true) {
-                        val bytesRead = stream.read(buffer)
-                        if (bytesRead == -1) break
-                        if (bytesRead == 0) continue
-                        totalBytesRead += bytesRead.toLong()
-                        if (totalBytesRead > request.maxSizeBytes) {
-                            throw FileTooLargeException(totalBytesRead)
-                        }
-                        out.write(buffer, 0, bytesRead)
-                    }
-
-                    out.write("\r\n--$boundary--\r\n".toByteArray(StandardCharsets.UTF_8))
-                    out.flush()
-                }
-
-                val statusCode = activeConn.responseCode
-                val responseStream = try {
-                    if (statusCode in 200..299) {
-                        activeConn.inputStream
-                    } else {
-                        activeConn.errorStream ?: activeConn.inputStream
-                    }
-                } catch (_: Throwable) {
-                    activeConn.errorStream
-                }
-                val responseBody = readBoundedUtf8(responseStream, MAX_RESPONSE_BODY_BYTES)
-                val ok = statusCode in 200..299
-                val errorCode = if (ok) null else mapHttpErrorCode(statusCode)
-
-                FilePickAndUploadResult(
-                    requestId = request.requestId,
-                    cancelled = false,
-                    ok = ok,
-                    status = statusCode,
-                    error = errorCode,
-                    fileName = safeFileName,
-                    mimeType = effectiveMime,
-                    sizeBytes = totalBytesRead,
-                    rawBodyJson = responseBody.takeIf { it.isNotBlank() },
+            val activeConn = connection!!
+            BufferedOutputStream(activeConn.outputStream, UPLOAD_CHUNK_SIZE_BYTES).use { out ->
+                summary = writeMultipartRequestBody(
+                    out = out,
+                    boundary = boundary,
+                    extraFields = request.extraFields,
+                    fieldName = request.fieldName,
+                    sources = sources,
+                    maxPerFileBytes = request.maxSizeBytes,
+                    maxTotalBytes = MAX_TOTAL_UPLOAD_BYTES,
                 )
             }
+
+            val statusCode = activeConn.responseCode
+            val responseStream = try {
+                if (statusCode in 200..299) {
+                    activeConn.inputStream
+                } else {
+                    activeConn.errorStream ?: activeConn.inputStream
+                }
+            } catch (_: Throwable) {
+                activeConn.errorStream
+            }
+            val responseBody = readBoundedUtf8(responseStream, MAX_RESPONSE_BODY_BYTES)
+            val ok = statusCode in 200..299
+            val errorCode = if (ok) null else mapHttpErrorCode(statusCode)
+
+            FilePickAndUploadResult(
+                requestId = request.requestId,
+                cancelled = false,
+                ok = ok,
+                status = statusCode,
+                error = errorCode,
+                fileName = summary?.firstFileName ?: firstSource.fileName,
+                mimeType = summary?.firstMimeType ?: firstSource.mimeType,
+                sizeBytes = summary?.totalBytes,
+                rawBodyJson = responseBody.takeIf { it.isNotBlank() },
+            )
+        } catch (empty: EmptyFileException) {
+            FilePickAndUploadResult.failure(
+                requestId = request.requestId,
+                error = "empty_file",
+                fileName = empty.fileName,
+                mimeType = empty.mimeType,
+                sizeBytes = 0L,
+            )
         } catch (tooLarge: FileTooLargeException) {
             FilePickAndUploadResult.failure(
                 requestId = request.requestId,
                 error = "file_too_large",
-                fileName = safeFileName,
-                mimeType = effectiveMime,
+                fileName = tooLarge.fileName ?: firstSource.fileName,
+                mimeType = tooLarge.mimeType ?: firstSource.mimeType,
                 sizeBytes = tooLarge.bytesRead,
+            )
+        } catch (totalLarge: TotalTooLargeException) {
+            FilePickAndUploadResult.failure(
+                requestId = request.requestId,
+                error = "total_too_large",
+                fileName = totalLarge.fileName ?: firstSource.fileName,
+                mimeType = totalLarge.mimeType ?: firstSource.mimeType,
+                sizeBytes = totalLarge.totalBytesRead,
+            )
+        } catch (readErr: FileReadException) {
+            FilePickAndUploadResult.failure(
+                requestId = request.requestId,
+                error = "file_read_error",
+                fileName = readErr.fileName,
+                mimeType = readErr.mimeType,
+                sizeBytes = readErr.reportedSize,
             )
         } catch (_: SecurityException) {
             FilePickAndUploadResult.failure(
                 requestId = request.requestId,
                 error = "file_read_error",
-                fileName = safeFileName,
-                mimeType = effectiveMime,
-                sizeBytes = totalBytesRead.takeIf { it > 0L } ?: reportedSize,
+                fileName = firstSource.fileName,
+                mimeType = firstSource.mimeType,
+                sizeBytes = summary?.totalBytes ?: firstSource.reportedSize,
             )
         } catch (_: Throwable) {
             FilePickAndUploadResult.failure(
                 requestId = request.requestId,
                 error = "network_error",
-                fileName = safeFileName,
-                mimeType = effectiveMime,
-                sizeBytes = totalBytesRead.takeIf { it > 0L } ?: reportedSize,
+                fileName = firstSource.fileName,
+                mimeType = firstSource.mimeType,
+                sizeBytes = summary?.totalBytes ?: firstSource.reportedSize,
             )
         } finally {
             try {
@@ -870,6 +1197,14 @@ object NativeFileBridgeHelper {
             clean == "image/png" -> "image.png"
             clean == "image/webp" -> "image.webp"
             clean == "image/gif" -> "image.gif"
+            clean == "image/heic" -> "image.heic"
+            clean == "image/heif" -> "image.heif"
+            clean == "video/webm" -> "video.webm"
+            clean == "video/quicktime" -> "video.mov"
+            clean == "video/x-m4v" -> "video.m4v"
+            clean == "video/3gpp" -> "video.3gp"
+            clean == "video/x-matroska" -> "video.mkv"
+            clean == "video/ogg" -> "video.ogv"
             clean == "application/pdf" -> "document.pdf"
             clean.startsWith("image/") -> "image.bin"
             clean.startsWith("video/") -> "video.mp4"

@@ -38,7 +38,43 @@ export interface AndroidFileBridgeLike {
 }
 
 const DEFAULT_MAX_UPLOAD_BYTES = 52_428_800;
+export const MAX_MULTI_UPLOAD_FILES = 5;
+export const MAX_TOTAL_UPLOAD_BYTES = 104_857_600;
 const NATIVE_UPLOAD_TIMEOUT_MS = 300_000;
+
+export function isPhotoAndVideoAccept(accept: string): boolean {
+  const tokens = accept
+    .split(',')
+    .map((part) => part.trim().toLowerCase())
+    .filter((part) => part.length > 0);
+  if (tokens.length === 0) {
+    return false;
+  }
+  let hasImage = false;
+  let hasVideo = false;
+  for (const token of tokens) {
+    if (token === '*' || token === '*/*') {
+      return false;
+    }
+    if (token.startsWith('image/')) {
+      hasImage = true;
+    } else if (token.startsWith('video/')) {
+      hasVideo = true;
+    } else {
+      return false;
+    }
+  }
+  return hasImage && hasVideo;
+}
+
+export function shouldAllowMultipleBrowserFiles(
+  req: Pick<FilePickAndUploadRequest, 'accept' | 'uploadUrl'>,
+): boolean {
+  if (isPhotoAndVideoAccept(req.accept)) {
+    return true;
+  }
+  return req.uploadUrl.includes('/attachments');
+}
 
 type UploadWaiter = (result: FilePickAndUploadResult) => void;
 const pendingUploadWaiters = new Map<string, UploadWaiter>();
@@ -287,15 +323,16 @@ export function requestNativeFilePickAndUpload(
   });
 }
 
-function pickSingleFileViaBrowser(accept: string): Promise<File | null> {
-  return new Promise<File | null>((resolve) => {
+function pickFilesViaBrowser(accept: string, allowMultiple: boolean): Promise<File[]> {
+  return new Promise<File[]>((resolve) => {
     if (typeof document === 'undefined' || !document.body) {
-      resolve(null);
+      resolve([]);
       return;
     }
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = accept || '*/*';
+    input.multiple = allowMultiple;
     input.style.position = 'fixed';
     input.style.left = '-9999px';
     input.style.opacity = '0';
@@ -317,22 +354,22 @@ function pickSingleFileViaBrowser(accept: string): Promise<File | null> {
       }
     };
 
-    const finish = (file: File | null) => {
+    const finish = (files: File[]) => {
       if (settled) {
         return;
       }
       settled = true;
       cleanup();
-      resolve(file);
+      resolve(files);
     };
 
     const handleChange = () => {
-      const selected = input.files?.[0] ?? null;
-      finish(selected);
+      const list = input.files ? Array.from(input.files) : [];
+      finish(allowMultiple ? list.slice(0, MAX_MULTI_UPLOAD_FILES) : list.slice(0, 1));
     };
 
     const handleCancel = () => {
-      finish(null);
+      finish([]);
     };
 
     const handleWindowFocus = () => {
@@ -341,7 +378,7 @@ function pickSingleFileViaBrowser(accept: string): Promise<File | null> {
       }
       focusTimer = window.setTimeout(() => {
         if (!settled && (!input.files || input.files.length === 0)) {
-          finish(null);
+          finish([]);
         }
       }, 400);
     };
@@ -354,7 +391,7 @@ function pickSingleFileViaBrowser(accept: string): Promise<File | null> {
     try {
       input.click();
     } catch {
-      finish(null);
+      finish([]);
     }
   });
 }
@@ -362,8 +399,9 @@ function pickSingleFileViaBrowser(accept: string): Promise<File | null> {
 export async function pickAndUploadFileInBrowser(
   req: FilePickAndUploadRequest,
 ): Promise<FilePickAndUploadResult> {
-  const file = await pickSingleFileViaBrowser(req.accept);
-  if (!file) {
+  const allowMultiple = shouldAllowMultipleBrowserFiles(req);
+  const files = await pickFilesViaBrowser(req.accept, allowMultiple);
+  if (files.length === 0) {
     return {
       requestId: req.requestId,
       cancelled: true,
@@ -371,32 +409,52 @@ export async function pickAndUploadFileInBrowser(
     };
   }
 
-  const fileName = file.name || 'file';
-  const mimeType = file.type || 'application/octet-stream';
-  const sizeBytes = file.size;
+  const firstFile = files[0];
+  const primaryFileName = firstFile.name || 'file';
+  const primaryMimeType = firstFile.type || 'application/octet-stream';
+  let totalSizeBytes = 0;
 
-  if (sizeBytes <= 0) {
-    return {
-      requestId: req.requestId,
-      cancelled: false,
-      ok: false,
-      error: 'empty_file',
-      fileName,
-      mimeType,
-      sizeBytes,
-    };
-  }
+  for (const file of files) {
+    const fName = file.name || 'file';
+    const fMime = file.type || 'application/octet-stream';
+    const fSize = file.size;
 
-  if (req.maxSizeBytes > 0 && sizeBytes > req.maxSizeBytes) {
-    return {
-      requestId: req.requestId,
-      cancelled: false,
-      ok: false,
-      error: 'file_too_large',
-      fileName,
-      mimeType,
-      sizeBytes,
-    };
+    if (fSize <= 0) {
+      return {
+        requestId: req.requestId,
+        cancelled: false,
+        ok: false,
+        error: 'empty_file',
+        fileName: fName,
+        mimeType: fMime,
+        sizeBytes: fSize,
+      };
+    }
+
+    if (req.maxSizeBytes > 0 && fSize > req.maxSizeBytes) {
+      return {
+        requestId: req.requestId,
+        cancelled: false,
+        ok: false,
+        error: 'file_too_large',
+        fileName: fName,
+        mimeType: fMime,
+        sizeBytes: fSize,
+      };
+    }
+
+    totalSizeBytes += fSize;
+    if (totalSizeBytes > MAX_TOTAL_UPLOAD_BYTES) {
+      return {
+        requestId: req.requestId,
+        cancelled: false,
+        ok: false,
+        error: 'total_too_large',
+        fileName: fName,
+        mimeType: fMime,
+        sizeBytes: totalSizeBytes,
+      };
+    }
   }
 
   const formData = new FormData();
@@ -405,7 +463,10 @@ export async function pickAndUploadFileInBrowser(
       formData.append(key, value);
     }
   }
-  formData.append(req.fieldName || 'file', file, fileName);
+  const fieldName = req.fieldName || 'file';
+  for (const file of files) {
+    formData.append(fieldName, file, file.name || 'file');
+  }
 
   const headers: Record<string, string> = {
     Accept: 'application/json',
@@ -445,9 +506,9 @@ export async function pickAndUploadFileInBrowser(
         ok: false,
         status: response.status,
         error: errMsg,
-        fileName,
-        mimeType,
-        sizeBytes,
+        fileName: primaryFileName,
+        mimeType: primaryMimeType,
+        sizeBytes: totalSizeBytes,
         body: parsedBody,
       };
     }
@@ -457,9 +518,9 @@ export async function pickAndUploadFileInBrowser(
       cancelled: false,
       ok: true,
       status: response.status,
-      fileName,
-      mimeType,
-      sizeBytes,
+      fileName: primaryFileName,
+      mimeType: primaryMimeType,
+      sizeBytes: totalSizeBytes,
       body: parsedBody,
     };
   } catch (err: unknown) {
@@ -468,9 +529,9 @@ export async function pickAndUploadFileInBrowser(
       cancelled: false,
       ok: false,
       error: err instanceof Error && err.message ? err.message : 'network_error',
-      fileName,
-      mimeType,
-      sizeBytes,
+      fileName: primaryFileName,
+      mimeType: primaryMimeType,
+      sizeBytes: totalSizeBytes,
     };
   }
 }

@@ -482,7 +482,7 @@ export const ABOUT_ARCHITECTURE_LAYERS: Record<LanguageCode, readonly IAboutArch
       code: 'L1',
       title: 'Giao diện web & Android',
       subtitle:
-        'TanStack Start SSR và App Android APK v1.2.7 (ReactLynx + Kotlin) đồng bộ 14 theme sáng/tối và 3 ngôn ngữ.',
+        'TanStack Start SSR và App Android APK v1.2.8 (ReactLynx + Kotlin) đồng bộ 14 theme sáng/tối và 3 ngôn ngữ.',
       protocol: 'HTTPS · SSR · ReactLynx',
       stackTags: ['TanStack Start', 'React 18', 'Vite 8', 'Tailwind CSS 3', 'ReactLynx', 'Kotlin'],
       decision:
@@ -560,7 +560,7 @@ export const ABOUT_ARCHITECTURE_LAYERS: Record<LanguageCode, readonly IAboutArch
       code: 'L1',
       title: 'Web & Android Clients',
       subtitle:
-        'TanStack Start SSR web app and Android APK v1.2.7 (ReactLynx + Kotlin) sharing 14 themes and 3 languages.',
+        'TanStack Start SSR web app and Android APK v1.2.8 (ReactLynx + Kotlin) sharing 14 themes and 3 languages.',
       protocol: 'HTTPS · SSR · ReactLynx',
       stackTags: ['TanStack Start', 'React 18', 'Vite 8', 'Tailwind CSS 3', 'ReactLynx', 'Kotlin'],
       decision:
@@ -638,7 +638,7 @@ export const ABOUT_ARCHITECTURE_LAYERS: Record<LanguageCode, readonly IAboutArch
       code: 'L1',
       title: 'Web・Android クライアント',
       subtitle:
-        'TanStack Start SSR と Android APK v1.2.7（ReactLynx + Kotlin）が14テーマ・3言語で動作します。',
+        'TanStack Start SSR と Android APK v1.2.8（ReactLynx + Kotlin）が14テーマ・3言語で動作します。',
       protocol: 'HTTPS · SSR · ReactLynx',
       stackTags: ['TanStack Start', 'React 18', 'Vite 8', 'Tailwind CSS 3', 'ReactLynx', 'Kotlin'],
       decision:

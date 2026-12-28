@@ -298,10 +298,34 @@ export interface ICreateAccountPayload {
   email: string;
   dateOfBirth: string;
   avatarImageUrl: string;
+  locale?: LanguageCode;
 }
 
 export interface IRegisterResponse {
   message: string;
+  requiresVerification: boolean;
+  email?: string;
+  verificationSent?: boolean;
+  expiresInHours?: number;
+}
+
+export interface IVerifyEmailResponse {
+  message: string;
+  verified: boolean;
+  username?: string;
+  email?: string;
+}
+
+export interface IResendVerificationPayload {
+  email?: string;
+  username?: string;
+  identifier?: string;
+  locale?: LanguageCode | string;
+}
+
+export interface IResendVerificationResponse {
+  message: string;
+  sent: boolean;
 }
 
 export interface ILogoutResponse {
@@ -570,6 +594,25 @@ export interface IChatStickerCatalogResponse {
   packs: IChatStickerPack[];
 }
 
+export interface IChatReplyAttachmentPreview {
+  id: string;
+  fileName: string;
+  mimeType: string;
+  kind: ChatAttachmentKind;
+  downloadUrl: string;
+}
+
+export interface IChatReplyPreview {
+  id: string;
+  sender: IChatUserDirectory;
+  content: string;
+  createdAt: string;
+  sticker?: IChatSticker | null;
+  sharedPostTitle?: string | null;
+  attachmentCount?: number;
+  firstAttachment?: IChatReplyAttachmentPreview | null;
+}
+
 export interface IChatMessage {
   id: string;
   conversationId: string;
@@ -579,6 +622,8 @@ export interface IChatMessage {
   attachments?: IChatAttachment[];
   reactions?: IChatReactionSummary[];
   sticker?: IChatSticker | null;
+  replyToMessageId?: string | null;
+  replyTo?: IChatReplyPreview | null;
   createdAt: string;
 }
 
@@ -702,6 +747,7 @@ export interface ISendChatMessagePayload {
   sharedPostRef?: string;
   stickerPackId?: string;
   stickerId?: string;
+  replyToMessageId?: string | null;
 }
 
 export interface ISendChatMessageResponse {
@@ -745,7 +791,7 @@ export type ScreenRoute =
   | { name: 'chat'; conversationId?: string }
   | { name: 'write' }
   | { name: 'about' }
-  | { name: 'login' }
+  | { name: 'login'; prefillUsername?: string }
   | { name: 'register' }
   | { name: 'forgot-password' }
   | { name: 'profile' };

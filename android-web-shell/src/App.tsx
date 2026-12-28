@@ -30,6 +30,11 @@ import {
 import { MediaViewerOverlay } from './media/MediaViewerOverlay';
 import { WinterSnowfallOverlay } from './winter/WinterSnowfallOverlay';
 import { isWinterSnowSeason } from './winter/winterSeason';
+import {
+  DEFAULT_CHAT_INPUT_SELECTOR,
+  createInputCaretController,
+  type InputCaretController,
+} from './input/inputCaretBridge';
 
 type ThemeMode = 'dark' | 'light';
 type ThemePreference = 'system' | 'dark' | 'light';
@@ -697,6 +702,14 @@ function isEditableDomNode(node: unknown): boolean {
   if (el.shadowRoot?.activeElement && isEditableDomNode(el.shadowRoot.activeElement)) {
     return true;
   }
+  try {
+    const inputMode = el.getAttribute?.('inputmode');
+    if (typeof inputMode === 'string' && inputMode.trim().toLowerCase() === 'none') {
+      return false;
+    }
+  } catch {
+    // Ignore attribute errors.
+  }
   const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'X-INPUT' || tag === 'X-TEXTAREA') {
     return true;
@@ -1087,6 +1100,7 @@ export function App() {
   const [overlayMounted, setOverlayMounted] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const lynxViewRef = useRef<LynxViewElement | null>(null);
+  const inputCaretControllerRef = useRef<InputCaretController | null>(null);
   const btsReadyRef = useRef<boolean>(false);
   const checkReadyRef = useRef<(() => void) | null>(null);
   const onSafeAreaUpdatedDuringBootRef = useRef<(() => void) | null>(null);
@@ -1262,6 +1276,33 @@ export function App() {
         }
 
         case 'keyboard.hide': {
+          const selector =
+            typeof data?.selector === 'string' && data.selector.trim()
+              ? data.selector.trim()
+              : DEFAULT_CHAT_INPUT_SELECTOR;
+          if (data?.keepCaretFocus && inputCaretControllerRef.current) {
+            return inputCaretControllerRef.current.setCaretMode({
+              selector,
+              inputMode: 'none',
+              keepFocus: true,
+              dismissSoftKeyboard: true,
+              value: typeof data?.value === 'string' ? data.value : undefined,
+              selectionStart:
+                typeof data?.selectionStart === 'number' ? data.selectionStart : undefined,
+              selectionEnd:
+                typeof data?.selectionEnd === 'number' ? data.selectionEnd : undefined,
+              hideNativeKeyboard:
+                bridge && typeof bridge.hideKeyboard === 'function'
+                  ? () => {
+                      try {
+                        bridge.hideKeyboard?.();
+                      } catch {
+                        // Ignore native IME hide errors.
+                      }
+                    }
+                  : undefined,
+            });
+          }
           blurFocusedElements(lynxViewRef.current);
           if (bridge && typeof bridge.hideKeyboard === 'function') {
             try {
@@ -1271,6 +1312,64 @@ export function App() {
             }
           }
           return { ok: true };
+        }
+
+        case 'input.setCaretMode': {
+          const selector =
+            typeof data?.selector === 'string' && data.selector.trim()
+              ? data.selector.trim()
+              : DEFAULT_CHAT_INPUT_SELECTOR;
+          const inputMode = data?.inputMode === 'none' ? 'none' : 'text';
+          const dismissSoftKeyboardFlag = Boolean(data?.dismissSoftKeyboard);
+          return (
+            inputCaretControllerRef.current?.setCaretMode({
+              selector,
+              inputMode,
+              keepFocus: typeof data?.keepFocus === 'boolean' ? data.keepFocus : true,
+              dismissSoftKeyboard: dismissSoftKeyboardFlag,
+              reopenKeyboard: Boolean(data?.reopenKeyboard),
+              preserveExistingSelection: Boolean(data?.preserveExistingSelection),
+              value: typeof data?.value === 'string' ? data.value : undefined,
+              selectionStart:
+                typeof data?.selectionStart === 'number' ? data.selectionStart : undefined,
+              selectionEnd:
+                typeof data?.selectionEnd === 'number' ? data.selectionEnd : undefined,
+              hideNativeKeyboard:
+                dismissSoftKeyboardFlag && bridge && typeof bridge.hideKeyboard === 'function'
+                  ? () => {
+                      try {
+                        bridge.hideKeyboard?.();
+                      } catch {
+                        // Ignore native IME hide errors.
+                      }
+                    }
+                  : undefined,
+            }) ?? { ok: false }
+          );
+        }
+
+        case 'input.syncCaret': {
+          const selector =
+            typeof data?.selector === 'string' && data.selector.trim()
+              ? data.selector.trim()
+              : DEFAULT_CHAT_INPUT_SELECTOR;
+          return (
+            inputCaretControllerRef.current?.syncCaret({
+              selector,
+              value: typeof data?.value === 'string' ? data.value : undefined,
+              selectionStart:
+                typeof data?.selectionStart === 'number' ? data.selectionStart : 0,
+              selectionEnd:
+                typeof data?.selectionEnd === 'number' ? data.selectionEnd : undefined,
+              inputMode:
+                data?.inputMode === 'none' || data?.inputMode === 'text'
+                  ? data.inputMode
+                  : undefined,
+              keepFocus: typeof data?.keepFocus === 'boolean' ? data.keepFocus : true,
+              scrollToCaret:
+                typeof data?.scrollToCaret === 'boolean' ? data.scrollToCaret : true,
+            }) ?? { ok: false }
+          );
         }
 
         case 'keyboard.getMetrics': {
@@ -1800,6 +1899,19 @@ export function App() {
     el.onNativeModulesCall = handleNativeModulesCall;
     el.resolveResource = (src: string) => resolveMobileResource(src, initialProps.apiBaseUrl);
 
+    const inputCaretController = createInputCaretController({
+      getRoot: () => lynxViewRef.current?.shadowRoot ?? document,
+      getShadowHost: () => lynxViewRef.current,
+      onSelectionChanged: (payload) => {
+        lynxViewRef.current?.sendGlobalEvent('inputSelectionChanged', [payload]);
+      },
+      onUserRequestKeyboard: (payload) => {
+        lynxViewRef.current?.sendGlobalEvent('composerInputRestoreKeyboard', [payload]);
+      },
+    });
+    inputCaretControllerRef.current = inputCaretController;
+    inputCaretController.attach();
+
     const dispatchSystemTheme = (resolvedSystemTheme: ThemeMode) => {
       const normalized = normalizeThemeMode(resolvedSystemTheme);
       systemThemeRef.current = normalized;
@@ -2322,6 +2434,10 @@ export function App() {
     window.addEventListener('pagehide', handlePageHide);
 
     return () => {
+      inputCaretController.detach();
+      if (inputCaretControllerRef.current === inputCaretController) {
+        inputCaretControllerRef.current = null;
+      }
       stopCallTone();
       try {
         getAndroidBridge()?.setIncomingCallAlert?.(false);

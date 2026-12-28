@@ -39,7 +39,11 @@ import {
   type ChatStreamSubscription,
 } from '../api/client';
 import { getNextLocale, translate } from '../i18n';
-import { isOptimisticStickerMessageId } from '../lib/chatStickers';
+import {
+  isOptimisticChatMessageId,
+  isOptimisticStickerMessageId,
+  isOptimisticTextMessageId,
+} from '../lib/chatStickers';
 import { isWinterSnowSeason, msUntilNextLocalMidnight } from '../lib/winterSeason';
 import {
   DEFAULT_THEME_PRESET,
@@ -748,14 +752,27 @@ function preserveExistingReactions(
   existing: IChatMessage | undefined,
   incoming: IChatMessage,
 ): IChatMessage {
+  let result = incoming;
   if (
     existing &&
     (existing.reactions?.length ?? 0) > 0 &&
-    !(incoming.reactions && incoming.reactions.length > 0)
+    !(result.reactions && result.reactions.length > 0)
   ) {
-    return { ...incoming, reactions: existing.reactions };
+    result = { ...result, reactions: existing.reactions };
   }
-  return incoming;
+  if (
+    existing &&
+    existing.replyTo &&
+    !result.replyTo &&
+    (!result.replyToMessageId || result.replyToMessageId === existing.replyTo.id)
+  ) {
+    result = {
+      ...result,
+      replyToMessageId: result.replyToMessageId || existing.replyToMessageId || existing.replyTo.id,
+      replyTo: existing.replyTo,
+    };
+  }
+  return result;
 }
 
 function replaceOptimisticMessageInList(
@@ -768,16 +785,21 @@ function replaceOptimisticMessageInList(
   }
   const existingRealIdx = prev.findIndex((msg) => msg.id === realMessage.id);
   const optIdx = optimisticId ? prev.findIndex((msg) => msg.id === optimisticId) : -1;
+  const optMsg = optIdx !== -1 ? prev[optIdx] : undefined;
 
   if (existingRealIdx !== -1) {
-    const mergedReal = preserveExistingReactions(prev[existingRealIdx], realMessage);
+    const mergedReal = preserveExistingReactions(
+      prev[existingRealIdx],
+      preserveExistingReactions(optMsg, realMessage),
+    );
     return prev
       .map((msg, idx) => (idx === existingRealIdx ? mergedReal : msg))
       .filter((msg) => !optimisticId || msg.id !== optimisticId);
   }
 
   if (optIdx !== -1) {
-    return prev.map((msg, idx) => (idx === optIdx ? realMessage : msg));
+    const mergedReal = preserveExistingReactions(optMsg, realMessage);
+    return prev.map((msg, idx) => (idx === optIdx ? mergedReal : msg));
   }
 
   return mergeMessageList(prev, realMessage);
@@ -793,7 +815,7 @@ function reconcileIncomingMessage(
   }
 
   // If this real server ID is already in the list (e.g. HTTP POST resolved before SSE),
-  // update it in place without touching any other pending optimistic sticker placeholders.
+  // update it in place without touching any other pending optimistic placeholders.
   const existingIdx = prev.findIndex((msg) => msg.id === incoming.id);
   if (existingIdx !== -1) {
     const merged = preserveExistingReactions(prev[existingIdx], incoming);
@@ -803,7 +825,7 @@ function reconcileIncomingMessage(
   // If SSE message_created arrives BEFORE the HTTP POST resolves for an optimistic sticker
   // sent by the current user, replace the oldest matching opt-sticker-* entry in place.
   if (
-    !isOptimisticStickerMessageId(incoming.id) &&
+    !isOptimisticChatMessageId(incoming.id) &&
     incoming.sticker &&
     currentUserId &&
     incoming.sender.id === currentUserId
@@ -818,7 +840,31 @@ function reconcileIncomingMessage(
         msg.sticker?.id === incomingStickerId,
     );
     if (optIdx !== -1) {
-      return prev.map((msg, idx) => (idx === optIdx ? incoming : msg));
+      const merged = preserveExistingReactions(prev[optIdx], incoming);
+      return prev.map((msg, idx) => (idx === optIdx ? merged : msg));
+    }
+  }
+
+  // If SSE message_created arrives BEFORE the HTTP POST resolves for an optimistic text
+  // message sent by the current user, replace the oldest matching opt-text-* entry in place.
+  if (
+    !isOptimisticChatMessageId(incoming.id) &&
+    !incoming.sticker &&
+    incoming.content &&
+    currentUserId &&
+    incoming.sender.id === currentUserId
+  ) {
+    const incomingReplyId = incoming.replyToMessageId || incoming.replyTo?.id || '';
+    const optIdx = prev.findIndex(
+      (msg) =>
+        isOptimisticTextMessageId(msg.id) &&
+        msg.sender.id === currentUserId &&
+        msg.content === incoming.content &&
+        (msg.replyToMessageId || msg.replyTo?.id || '') === incomingReplyId,
+    );
+    if (optIdx !== -1) {
+      const merged = preserveExistingReactions(prev[optIdx], incoming);
+      return prev.map((msg, idx) => (idx === optIdx ? merged : msg));
     }
   }
 
@@ -830,14 +876,14 @@ function mergeMessagesWithOptimisticReconciliation(
   incoming: IChatMessage[],
   currentUserId: string | null,
 ): IChatMessage[] {
-  if (!currentUserId || !existing.some((msg) => isOptimisticStickerMessageId(msg.id))) {
+  if (!currentUserId || !existing.some((msg) => isOptimisticChatMessageId(msg.id))) {
     return mergeMessagesChronologically(existing, incoming);
   }
 
   const existingIds = new Set(existing.map((msg) => msg.id));
   const consumedOptimisticIds = new Set<string>();
   const latestExistingRealTs = existing.reduce((maxTs, msg) => {
-    if (isOptimisticStickerMessageId(msg.id)) {
+    if (isOptimisticChatMessageId(msg.id)) {
       return maxTs;
     }
     const ts = Date.parse(msg.createdAt || '') || 0;
@@ -848,21 +894,29 @@ function mergeMessagesWithOptimisticReconciliation(
     if (
       !msg.id ||
       existingIds.has(msg.id) ||
-      isOptimisticStickerMessageId(msg.id) ||
-      !msg.sticker ||
+      isOptimisticChatMessageId(msg.id) ||
       msg.sender.id !== currentUserId
     ) {
       continue;
     }
     const msgTs = Date.parse(msg.createdAt || '') || 0;
     const match = existing.find((candidate) => {
-      if (
-        !isOptimisticStickerMessageId(candidate.id) ||
-        consumedOptimisticIds.has(candidate.id) ||
-        candidate.sender.id !== currentUserId ||
-        candidate.sticker?.packId !== msg.sticker?.packId ||
-        candidate.sticker?.id !== msg.sticker?.id
-      ) {
+      if (consumedOptimisticIds.has(candidate.id) || candidate.sender.id !== currentUserId) {
+        return false;
+      }
+      const matchesSticker =
+        Boolean(msg.sticker) &&
+        isOptimisticStickerMessageId(candidate.id) &&
+        candidate.sticker?.packId === msg.sticker?.packId &&
+        candidate.sticker?.id === msg.sticker?.id;
+      const matchesText =
+        !msg.sticker &&
+        Boolean(msg.content) &&
+        isOptimisticTextMessageId(candidate.id) &&
+        candidate.content === msg.content &&
+        (candidate.replyToMessageId || candidate.replyTo?.id || '') ===
+          (msg.replyToMessageId || msg.replyTo?.id || '');
+      if (!matchesSticker && !matchesText) {
         return false;
       }
       if (latestExistingRealTs > 0 && msgTs >= latestExistingRealTs) {
@@ -1962,7 +2016,7 @@ export function AppProvider({
         return {
           ...prev,
           [currentTab]: cleanedCurrent,
-          account: [{ name: 'login' }],
+          account: [nextRoute],
         };
       });
       activeTabRef.current = 'account';
@@ -1984,6 +2038,9 @@ export function AppProvider({
         nextRoute.name !== 'edit-post' &&
         nextRoute.name !== 'chat'
       ) {
+        if (nextRoute.name === 'login' && nextRoute.prefillUsername) {
+          return { ...prev, [currentTab]: [...base.slice(0, -1), nextRoute] };
+        }
         return { ...prev, [currentTab]: base };
       }
       if (nextRoute.name === 'profile') {
@@ -2587,25 +2644,46 @@ export function AppProvider({
       }
       let changed = false;
       const next = existing.map((msg) => {
-        if (!msg.sender?.id || !nicknameByMemberId.has(msg.sender.id)) {
-          return msg;
+        let nextMsg = msg;
+        if (msg.sender?.id && nicknameByMemberId.has(msg.sender.id)) {
+          const nextNick = nicknameByMemberId.get(msg.sender.id) ?? null;
+          const prevNick =
+            typeof msg.sender.nickname === 'string' && msg.sender.nickname.trim().length > 0
+              ? msg.sender.nickname.trim()
+              : null;
+          if (nextNick !== prevNick) {
+            changed = true;
+            nextMsg = {
+              ...nextMsg,
+              sender: {
+                ...nextMsg.sender,
+                nickname: nextNick,
+              },
+            };
+          }
         }
-        const nextNick = nicknameByMemberId.get(msg.sender.id) ?? null;
-        const prevNick =
-          typeof msg.sender.nickname === 'string' && msg.sender.nickname.trim().length > 0
-            ? msg.sender.nickname.trim()
-            : null;
-        if (nextNick === prevNick) {
-          return msg;
+        if (msg.replyTo?.sender?.id && nicknameByMemberId.has(msg.replyTo.sender.id)) {
+          const nextReplyNick = nicknameByMemberId.get(msg.replyTo.sender.id) ?? null;
+          const prevReplyNick =
+            typeof msg.replyTo.sender.nickname === 'string' &&
+            msg.replyTo.sender.nickname.trim().length > 0
+              ? msg.replyTo.sender.nickname.trim()
+              : null;
+          if (nextReplyNick !== prevReplyNick) {
+            changed = true;
+            nextMsg = {
+              ...nextMsg,
+              replyTo: {
+                ...msg.replyTo,
+                sender: {
+                  ...msg.replyTo.sender,
+                  nickname: nextReplyNick,
+                },
+              },
+            };
+          }
         }
-        changed = true;
-        return {
-          ...msg,
-          sender: {
-            ...msg.sender,
-            nickname: nextNick,
-          },
-        };
+        return nextMsg;
       });
       if (!changed) {
         return prev;

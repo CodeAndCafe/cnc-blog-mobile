@@ -30,6 +30,11 @@ import {
 import { MediaViewerOverlay } from '../../android-web-shell/src/media/MediaViewerOverlay';
 import { WinterSnowfallOverlay } from '../../android-web-shell/src/winter/WinterSnowfallOverlay';
 import { isWinterSnowSeason } from '../../android-web-shell/src/winter/winterSeason';
+import {
+  DEFAULT_CHAT_INPUT_SELECTOR,
+  createInputCaretController,
+  type InputCaretController,
+} from '../../android-web-shell/src/input/inputCaretBridge';
 
 type ViewportMode = 'mobile' | 'fullscreen';
 type BundleStatus = 'loading' | 'ready' | 'error';
@@ -483,6 +488,14 @@ function isEditableDomNode(node: unknown): boolean {
   if (el.shadowRoot?.activeElement && isEditableDomNode(el.shadowRoot.activeElement)) {
     return true;
   }
+  try {
+    const inputMode = el.getAttribute?.('inputmode');
+    if (typeof inputMode === 'string' && inputMode.trim().toLowerCase() === 'none') {
+      return false;
+    }
+  } catch {
+    // Ignore attribute errors.
+  }
   const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'X-INPUT' || tag === 'X-TEXTAREA') {
     return true;
@@ -789,6 +802,7 @@ export function App() {
   const [reloadKey, setReloadKey] = useState<number>(0);
   const [canGoBack, setCanGoBack] = useState<boolean>(false);
   const lynxViewRef = useRef<LynxViewElement | null>(null);
+  const inputCaretControllerRef = useRef<InputCaretController | null>(null);
 
   const bootConfig = useMemo(() => readInitialGlobalProps(), [reloadKey]);
   const initialProps = bootConfig.props;
@@ -936,8 +950,70 @@ export function App() {
           return { ok: true, enabled: nextEnabled };
         }
         case 'keyboard.hide': {
+          const selector =
+            typeof data?.selector === 'string' && data.selector.trim()
+              ? data.selector.trim()
+              : DEFAULT_CHAT_INPUT_SELECTOR;
+          if (data?.keepCaretFocus && inputCaretControllerRef.current) {
+            return inputCaretControllerRef.current.setCaretMode({
+              selector,
+              inputMode: 'none',
+              keepFocus: true,
+              dismissSoftKeyboard: true,
+              value: typeof data?.value === 'string' ? data.value : undefined,
+              selectionStart:
+                typeof data?.selectionStart === 'number' ? data.selectionStart : undefined,
+              selectionEnd:
+                typeof data?.selectionEnd === 'number' ? data.selectionEnd : undefined,
+            });
+          }
           blurFocusedElements(lynxViewRef.current);
           return { ok: true };
+        }
+        case 'input.setCaretMode': {
+          const selector =
+            typeof data?.selector === 'string' && data.selector.trim()
+              ? data.selector.trim()
+              : DEFAULT_CHAT_INPUT_SELECTOR;
+          const inputMode = data?.inputMode === 'none' ? 'none' : 'text';
+          return (
+            inputCaretControllerRef.current?.setCaretMode({
+              selector,
+              inputMode,
+              keepFocus: typeof data?.keepFocus === 'boolean' ? data.keepFocus : true,
+              dismissSoftKeyboard: Boolean(data?.dismissSoftKeyboard),
+              reopenKeyboard: Boolean(data?.reopenKeyboard),
+              preserveExistingSelection: Boolean(data?.preserveExistingSelection),
+              value: typeof data?.value === 'string' ? data.value : undefined,
+              selectionStart:
+                typeof data?.selectionStart === 'number' ? data.selectionStart : undefined,
+              selectionEnd:
+                typeof data?.selectionEnd === 'number' ? data.selectionEnd : undefined,
+            }) ?? { ok: false }
+          );
+        }
+        case 'input.syncCaret': {
+          const selector =
+            typeof data?.selector === 'string' && data.selector.trim()
+              ? data.selector.trim()
+              : DEFAULT_CHAT_INPUT_SELECTOR;
+          return (
+            inputCaretControllerRef.current?.syncCaret({
+              selector,
+              value: typeof data?.value === 'string' ? data.value : undefined,
+              selectionStart:
+                typeof data?.selectionStart === 'number' ? data.selectionStart : 0,
+              selectionEnd:
+                typeof data?.selectionEnd === 'number' ? data.selectionEnd : undefined,
+              inputMode:
+                data?.inputMode === 'none' || data?.inputMode === 'text'
+                  ? data.inputMode
+                  : undefined,
+              keepFocus: typeof data?.keepFocus === 'boolean' ? data.keepFocus : true,
+              scrollToCaret:
+                typeof data?.scrollToCaret === 'boolean' ? data.scrollToCaret : true,
+            }) ?? { ok: false }
+          );
         }
         case 'keyboard.getMetrics': {
           const effectiveHeight =
@@ -1312,6 +1388,18 @@ export function App() {
 
     el.globalProps = initialProps;
     el.onNativeModulesCall = handleNativeModulesCall;
+    const inputCaretController = createInputCaretController({
+      getRoot: () => lynxViewRef.current?.shadowRoot ?? document,
+      getShadowHost: () => lynxViewRef.current,
+      onSelectionChanged: (payload) => {
+        lynxViewRef.current?.sendGlobalEvent('inputSelectionChanged', [payload]);
+      },
+      onUserRequestKeyboard: (payload) => {
+        lynxViewRef.current?.sendGlobalEvent('composerInputRestoreKeyboard', [payload]);
+      },
+    });
+    inputCaretControllerRef.current = inputCaretController;
+    inputCaretController.attach();
     el.resolveResource = (src: string) => {
       const trimmed = typeof src === 'string' ? src.trim() : '';
       if (!trimmed) return trimmed;
@@ -1798,6 +1886,10 @@ export function App() {
     window.addEventListener('pagehide', handlePageHide);
 
     return () => {
+      inputCaretController.detach();
+      if (inputCaretControllerRef.current === inputCaretController) {
+        inputCaretControllerRef.current = null;
+      }
       stopCallTone();
       delete window.__cncAndroidBack;
       delete window.__cncCallPermissionsResult;

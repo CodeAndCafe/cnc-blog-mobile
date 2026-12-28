@@ -109,10 +109,10 @@ class MainActivity : AppCompatActivity() {
         webViewHost.dispatchCallPermissionsResult(readCallPermissionsStatus().toJsonString())
     }
 
-    private val bridgeOpenDocumentLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        handleBridgeDocumentPicked(uri)
+    private val bridgeFilePickerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        handleBridgeFilesPicked(result.resultCode, result.data)
     }
 
     private val webViewFileChooserLauncher = registerForActivityResult(
@@ -554,25 +554,31 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             pendingFileUploadRequest = request
-            val mimeTypes = NativeFileBridgeHelper.parseAcceptToMimeTypes(request.accept)
+            val pickerIntent = NativeFileBridgeHelper.buildPickerIntent(this, request)
             try {
-                bridgeOpenDocumentLauncher.launch(mimeTypes)
+                bridgeFilePickerLauncher.launch(pickerIntent)
             } catch (_: Throwable) {
-                pendingFileUploadRequest = null
-                webViewHost.dispatchFileUploadResult(
-                    NativeFileBridgeHelper.FilePickAndUploadResult
-                        .failure(request.requestId, "picker_unavailable")
-                        .toJsonString(),
-                )
+                try {
+                    val fallbackIntent =
+                        NativeFileBridgeHelper.buildOpenDocumentFallbackIntent(request)
+                    bridgeFilePickerLauncher.launch(fallbackIntent)
+                } catch (_: Throwable) {
+                    pendingFileUploadRequest = null
+                    webViewHost.dispatchFileUploadResult(
+                        NativeFileBridgeHelper.FilePickAndUploadResult
+                            .failure(request.requestId, "picker_unavailable")
+                            .toJsonString(),
+                    )
+                }
             }
         }
         return true
     }
 
-    private fun handleBridgeDocumentPicked(uri: Uri?) {
+    private fun handleBridgeFilesPicked(resultCode: Int, data: Intent?) {
         val request = pendingFileUploadRequest ?: return
         pendingFileUploadRequest = null
-        if (uri == null) {
+        if (resultCode != RESULT_OK) {
             webViewHost.dispatchFileUploadResult(
                 NativeFileBridgeHelper.FilePickAndUploadResult
                     .cancelled(request.requestId)
@@ -580,9 +586,21 @@ class MainActivity : AppCompatActivity() {
             )
             return
         }
-        NativeFileBridgeHelper.uploadDocumentAsync(
+        val uris = NativeFileBridgeHelper.extractPickedUris(
+            data,
+            NativeFileBridgeHelper.MAX_MULTI_UPLOAD_FILES,
+        )
+        if (uris.isEmpty()) {
+            webViewHost.dispatchFileUploadResult(
+                NativeFileBridgeHelper.FilePickAndUploadResult
+                    .cancelled(request.requestId)
+                    .toJsonString(),
+            )
+            return
+        }
+        NativeFileBridgeHelper.uploadDocumentsAsync(
             context = applicationContext,
-            uri = uri,
+            uris = uris,
             request = request,
             fallbackApiToken = vault.getToken(),
         ) { result ->

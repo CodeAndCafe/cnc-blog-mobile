@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
 
-import { getLynxRuntime } from '../api/client';
+import {
+  clampCaretSelection,
+  readDomInputSelection,
+  syncLynxInputSelection,
+  syncLynxInputValueAndSelection,
+  type CaretSelection,
+} from '../lib/inputCaret';
 import { useOptionalApp } from '../store/AppContext';
 import { DEFAULT_THEME_PRESET, getPresetPaletteColors } from '../styles/themePresets';
 import { NavIcon, type NavIconName } from './NavIcons';
@@ -25,6 +31,10 @@ export interface LynxInputProps {
   confirmType?: 'send' | 'search' | 'go' | 'done' | 'next';
   clearable?: boolean;
   showPasswordToggle?: boolean;
+  selection?: CaretSelection | null;
+  selectionVersion?: number;
+  onSelectionChange?: (selection: CaretSelection) => void;
+  keepFocusedVisual?: boolean;
   onConfirm?: (value: string) => void;
   onFocus?: () => void;
   onBlur?: () => void;
@@ -35,32 +45,12 @@ export interface LynxInputProps {
 
 let inputSequence = 0;
 
-interface SelectorQueryRuntime {
-  createSelectorQuery?: () => {
-    select: (selector: string) => {
-      invoke: (args: { method: string; params: Record<string, unknown> }) => {
-        exec: () => void;
-      };
-    };
-  };
-}
-
-function syncNativeInputValue(elementId: string, nextValue: string): void {
-  try {
-    const runtime = getLynxRuntime() as SelectorQueryRuntime | undefined;
-    if (typeof runtime?.createSelectorQuery === 'function') {
-      runtime
-        .createSelectorQuery()
-        .select(`#${elementId}`)
-        .invoke({
-          method: 'setValue',
-          params: { value: nextValue },
-        })
-        .exec();
-    }
-  } catch {
-    // Ignore in environments where SelectorQuery is unavailable (e.g. unit tests)
-  }
+function syncNativeInputValue(
+  elementId: string,
+  nextValue: string,
+  nextSelection?: CaretSelection | null,
+): void {
+  syncLynxInputValueAndSelection(elementId, nextValue, nextSelection);
 }
 
 export function LynxInput({
@@ -79,6 +69,10 @@ export function LynxInput({
   confirmType = 'done',
   clearable = false,
   showPasswordToggle = false,
+  selection,
+  selectionVersion,
+  onSelectionChange,
+  keepFocusedVisual = false,
   onConfirm,
   onFocus,
   onBlur,
@@ -93,15 +87,18 @@ export function LynxInput({
   const [passwordVisible, setPasswordVisible] = useState(false);
   const generatedIdRef = useRef<string>(id || `lynx-input-${++inputSequence}`);
   const lastReportedRef = useRef<string | null>(null);
+  const lastSelectionVersionRef = useRef<number | undefined>(selectionVersion);
+  const selectionRef = useRef<CaretSelection>({ start: value.length, end: value.length });
   const composingRef = useRef<boolean>(false);
   const elementId = id || generatedIdRef.current;
   const effectiveMaxLength = maxLength ?? (multiline ? 20000 : 500);
   const textareaHeight = Math.max(64, rows * 22 + 16);
   const placeholderColor = getPresetPaletteColors(themePreset, theme).placeholderInk;
-  const actionIconColor = focused ? 'var(--color-01)' : 'var(--ink-muted)';
+  const effectiveFocused = focused || keepFocusedVisual;
+  const actionIconColor = effectiveFocused ? 'var(--color-01)' : 'var(--ink-muted)';
   const isGlassPill = !multiline && variant === 'glass-pill';
   const hasLeadingIcon = !multiline && Boolean(leadingIcon);
-  const leadingIconColor = focused ? 'var(--color-01)' : 'var(--ink-muted)';
+  const leadingIconColor = effectiveFocused ? 'var(--color-01)' : 'var(--ink-muted)';
 
   const canClear = !multiline && clearable && !disabled && !readonly && value.length > 0;
   const canTogglePassword = !multiline && showPasswordToggle && type === 'password' && !disabled;
@@ -111,11 +108,30 @@ export function LynxInput({
     if (composingRef.current) {
       return;
     }
-    if (value !== lastReportedRef.current) {
+    const valueChanged = value !== lastReportedRef.current;
+    const selectionVersionChanged =
+      selectionVersion !== undefined && selectionVersion !== lastSelectionVersionRef.current;
+
+    if (valueChanged || selectionVersionChanged) {
       lastReportedRef.current = value;
-      syncNativeInputValue(elementId, value);
+      if (selectionVersion !== undefined) {
+        lastSelectionVersionRef.current = selectionVersion;
+      }
+      const explicitSelection = selection
+        ? clampCaretSelection(selection, value.length)
+        : null;
+      if (explicitSelection) {
+        selectionRef.current = explicitSelection;
+      } else if (valueChanged) {
+        selectionRef.current = { start: value.length, end: value.length };
+      }
+      if (valueChanged) {
+        syncNativeInputValue(elementId, value, explicitSelection);
+      } else if (explicitSelection) {
+        syncLynxInputSelection(elementId, explicitSelection.start, explicitSelection.end);
+      }
     }
-  }, [elementId, value]);
+  }, [elementId, value, selection, selectionVersion]);
 
   const fieldClassName = isGlassPill
     ? 'lynx-input-field lynx-input-field--glass-pill'
@@ -127,26 +143,68 @@ export function LynxInput({
     multiline ? 'lynx-input-box--multiline' : '',
     hasLeadingIcon ? 'lynx-input-box--with-leading' : '',
     hasTrailingAction ? 'lynx-input-box--with-action' : '',
-    focused ? 'lynx-input-box--focused' : '',
+    effectiveFocused ? 'lynx-input-box--focused' : '',
     error ? 'lynx-input-box--error' : '',
     disabled ? 'lynx-input-box--disabled' : '',
   ]
     .filter(Boolean)
     .join(' ');
 
-  const handleInput = (e: { detail?: { value?: string; isComposing?: boolean } }) => {
+  const handleInput = (e: {
+    detail?: {
+      value?: string;
+      isComposing?: boolean;
+      selectionStart?: number;
+      selectionEnd?: number;
+      cursor?: number;
+    };
+  }) => {
     const isComposing = Boolean(e.detail?.isComposing);
     composingRef.current = isComposing;
     const next = e.detail?.value ?? '';
+    const rawStart =
+      typeof e.detail?.selectionStart === 'number'
+        ? e.detail.selectionStart
+        : typeof e.detail?.cursor === 'number'
+          ? e.detail.cursor
+          : next.length;
+    const rawEnd =
+      typeof e.detail?.selectionEnd === 'number' ? e.detail.selectionEnd : rawStart;
+    const nextSelection = clampCaretSelection({ start: rawStart, end: rawEnd }, next.length);
+    selectionRef.current = nextSelection;
     lastReportedRef.current = next;
     onChange(next);
+    onSelectionChange?.(nextSelection);
+  };
+
+  const handleSelection = (e: {
+    detail?: { selectionStart?: number; selectionEnd?: number };
+  }) => {
+    if (
+      typeof e.detail?.selectionStart !== 'number' &&
+      typeof e.detail?.selectionEnd !== 'number'
+    ) {
+      return;
+    }
+    const nextSelection = clampCaretSelection(
+      {
+        start: e.detail?.selectionStart ?? selectionRef.current.start,
+        end: e.detail?.selectionEnd ?? e.detail?.selectionStart ?? selectionRef.current.end,
+      },
+      value.length,
+    );
+    selectionRef.current = nextSelection;
+    onSelectionChange?.(nextSelection);
   };
 
   const handleConfirm = (e: { detail?: { value?: string } }) => {
     composingRef.current = false;
     const next = e.detail?.value ?? value;
     lastReportedRef.current = next;
+    const endSelection = { start: next.length, end: next.length };
+    selectionRef.current = endSelection;
     onChange(next);
+    onSelectionChange?.(endSelection);
     onConfirm?.(next);
   };
 
@@ -158,15 +216,24 @@ export function LynxInput({
   const handleBlur = () => {
     composingRef.current = false;
     setFocused(false);
+    const domSelection = keepFocusedVisual
+      ? null
+      : readDomInputSelection(elementId, value);
+    const nextSelection = clampCaretSelection(domSelection ?? selectionRef.current, value.length);
+    selectionRef.current = nextSelection;
+    onSelectionChange?.(nextSelection);
     onBlur?.();
   };
 
   const handleClear = useCallback(() => {
     composingRef.current = false;
     lastReportedRef.current = '';
-    syncNativeInputValue(elementId, '');
+    const resetSelection = { start: 0, end: 0 };
+    selectionRef.current = resetSelection;
+    syncNativeInputValue(elementId, '', resetSelection);
     onChange('');
-  }, [elementId, onChange]);
+    onSelectionChange?.(resetSelection);
+  }, [elementId, onChange, onSelectionChange]);
 
   const handleTogglePassword = useCallback(() => {
     setPasswordVisible((prev) => !prev);
@@ -213,6 +280,7 @@ export function LynxInput({
             disabled={disabled ? true : undefined}
             readonly={readonly ? true : undefined}
             bindinput={handleInput}
+            bindselection={handleSelection}
             bindconfirm={handleConfirm}
             bindfocus={handleFocus}
             bindblur={handleBlur}
@@ -232,6 +300,7 @@ export function LynxInput({
             disabled={disabled ? true : undefined}
             readonly={readonly ? true : undefined}
             bindinput={handleInput}
+            bindselection={handleSelection}
             bindconfirm={handleConfirm}
             bindfocus={handleFocus}
             bindblur={handleBlur}

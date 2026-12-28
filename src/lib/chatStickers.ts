@@ -8,9 +8,18 @@ export const CAPYBARA_STICKER_BASE_URL = `${STICKER_CDN_ROOT}/capybara`;
 export const STICKER_COOLDOWN_MS = 400;
 
 export const OPTIMISTIC_STICKER_ID_PREFIX = 'opt-sticker-';
+export const OPTIMISTIC_TEXT_ID_PREFIX = 'opt-text-';
 
 export function isOptimisticStickerMessageId(id: string | null | undefined): boolean {
   return typeof id === 'string' && id.startsWith(OPTIMISTIC_STICKER_ID_PREFIX);
+}
+
+export function isOptimisticTextMessageId(id: string | null | undefined): boolean {
+  return typeof id === 'string' && id.startsWith(OPTIMISTIC_TEXT_ID_PREFIX);
+}
+
+export function isOptimisticChatMessageId(id: string | null | undefined): boolean {
+  return isOptimisticStickerMessageId(id) || isOptimisticTextMessageId(id);
 }
 
 function makeMobileSticker(

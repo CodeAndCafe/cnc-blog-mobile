@@ -26,7 +26,7 @@ import {
 } from '../api/client';
 import { CategoryTag } from '../components/CategoryTag';
 import { LynxInput } from '../components/LynxInput';
-import { NavIcon } from '../components/NavIcons';
+import { NavIcon, type NavIconName } from '../components/NavIcons';
 import {
   EMOJI_CATEGORIES,
   QUICK_REACTION_EMOJIS,
@@ -34,6 +34,13 @@ import {
   recordRecentEmoji,
   type EmojiCategoryId,
 } from '../lib/emojiCatalog';
+import {
+  clampCaretSelection,
+  insertTextAtCaret,
+  setInputCaretMode,
+  syncInputCaret,
+  type CaretSelection,
+} from '../lib/inputCaret';
 import {
   KEYBOARD_METRICS_EVENT,
   VIEWPORT_WIDTH_RESET_THRESHOLD_PX,
@@ -49,10 +56,12 @@ import {
 } from '../lib/keyboardMetrics';
 import {
   OPTIMISTIC_STICKER_ID_PREFIX,
+  OPTIMISTIC_TEXT_ID_PREFIX,
   STICKER_COOLDOWN_MS,
   getCachedStickerPacks,
   getRecentStickerKeys,
   getStickerLocalizedLabel,
+  isOptimisticChatMessageId,
   isOptimisticStickerMessageId,
   loadChatStickerPacks,
   localizeStickerPreview,
@@ -68,11 +77,14 @@ import type {
   IChatMessage,
   IChatParticipant,
   IChatReactionSummary,
+  IChatReplyAttachmentPreview,
+  IChatReplyPreview,
   IChatSticker,
   IChatStickerPack,
   IChatUserDirectory,
   IChatUserPresence,
   ISharedPostPreview,
+  LanguageCode,
   MediaViewerItem,
   PresenceClientKind,
 } from '../types/models';
@@ -102,6 +114,11 @@ const LONG_PRESS_DURATION_MS = 380;
 const LONG_PRESS_MOVE_CANCEL_PX = 10;
 const LONG_PRESS_TAP_SUPPRESS_MS = 550;
 const LONG_PRESS_TOUCH_MOUSE_GUARD_MS = 700;
+const SWIPE_QUOTE_LOCK_MIN_PX = 10;
+const SWIPE_QUOTE_RATIO = 1.35;
+const SWIPE_QUOTE_TRIGGER_PX = 52;
+const SWIPE_QUOTE_MAX_OFFSET_PX = 68;
+const QUOTED_HIGHLIGHT_DURATION_MS = 1800;
 const TOP_FLIP_THRESHOLD_PX = 140;
 const PUBLIC_WEB_ORIGIN = 'https://codeandcafe.com';
 
@@ -203,6 +220,9 @@ function areMessagesInSameBurst(
     return false;
   }
   if (a.sticker || b.sticker) {
+    return false;
+  }
+  if (a.replyTo || b.replyTo) {
     return false;
   }
   const tA = parseMessageTimestampMs(a.createdAt);
@@ -573,6 +593,152 @@ function resolveGroupMemberDisplayName(
   return sender.fullName || sender.username;
 }
 
+function buildReplyPreviewFromMessage(
+  msg: IChatMessage,
+  conv: IChatConversation | null | undefined,
+): IChatReplyPreview {
+  const matchedMember =
+    conv && msg.sender.id ? conv.members.find((m) => m.id === msg.sender.id) : undefined;
+  const memberNick =
+    conv?.kind === 'group' && typeof matchedMember?.nickname === 'string'
+      ? matchedMember.nickname.trim()
+      : '';
+  const sender: IChatUserDirectory = {
+    id: msg.sender.id,
+    username: matchedMember?.username || msg.sender.username,
+    fullName: matchedMember?.fullName || msg.sender.fullName,
+    avatarUrl: matchedMember?.avatarUrl || msg.sender.avatarUrl,
+    ...(memberNick
+      ? { nickname: memberNick }
+      : typeof msg.sender.nickname === 'string' && msg.sender.nickname.trim().length > 0
+        ? { nickname: msg.sender.nickname.trim() }
+        : {}),
+  };
+  const attachments = msg.attachments ?? [];
+  const firstAtt = attachments[0];
+  const firstAttachment: IChatReplyAttachmentPreview | null = firstAtt
+    ? {
+        id: firstAtt.id,
+        fileName: firstAtt.fileName,
+        mimeType: firstAtt.mimeType,
+        kind: firstAtt.kind,
+        downloadUrl: firstAtt.downloadUrl,
+      }
+    : null;
+  return {
+    id: msg.id,
+    sender,
+    content: msg.content,
+    createdAt: msg.createdAt,
+    ...(msg.sticker ? { sticker: msg.sticker } : {}),
+    ...(msg.sharedPost?.title ? { sharedPostTitle: msg.sharedPost.title } : {}),
+    ...(attachments.length > 0 ? { attachmentCount: attachments.length } : {}),
+    ...(firstAttachment ? { firstAttachment } : {}),
+  };
+}
+
+interface ReplyPreviewDisplaySummary {
+  snippet: string;
+  iconName: NavIconName | null;
+  thumbUrl: string;
+}
+
+function resolveReplyPreviewSummary(
+  reply: IChatReplyPreview,
+  t: TranslateFn,
+  locale: LanguageCode,
+  token: string | null,
+): ReplyPreviewDisplaySummary {
+  const trimmedContent = reply.content.trim();
+  const firstAtt = reply.firstAttachment ?? null;
+  const attachmentCount = reply.attachmentCount ?? (firstAtt ? 1 : 0);
+
+  let thumbUrl = '';
+  let iconName: NavIconName | null = null;
+
+  if (reply.sticker) {
+    thumbUrl = resolveMediaUrl(reply.sticker.url);
+    iconName = 'sticker';
+  } else if (firstAtt) {
+    const isVideo = isChatVideoAttachment(firstAtt);
+    const isImage = !isVideo && isChatImageAttachment(firstAtt);
+    if (isImage) {
+      thumbUrl = resolveChatAttachmentUrl(firstAtt.downloadUrl, token, { inline: true });
+      iconName = 'image';
+    } else if (isVideo) {
+      iconName = 'video';
+    } else {
+      iconName = 'file';
+    }
+  } else if (reply.sharedPostTitle) {
+    iconName = 'share';
+  }
+
+  if (trimmedContent.length > 0) {
+    return { snippet: trimmedContent, iconName, thumbUrl };
+  }
+  if (reply.sticker) {
+    return {
+      snippet: t('chat.stickerPreview', {
+        label: getStickerLocalizedLabel(reply.sticker, locale),
+      }),
+      iconName,
+      thumbUrl,
+    };
+  }
+  if (reply.sharedPostTitle) {
+    return {
+      snippet: `${t('chat.sharedPost')}: ${reply.sharedPostTitle}`,
+      iconName,
+      thumbUrl,
+    };
+  }
+  if (firstAtt) {
+    const isVideo = isChatVideoAttachment(firstAtt);
+    const isImage = !isVideo && isChatImageAttachment(firstAtt);
+    if (isImage) {
+      return {
+        snippet:
+          attachmentCount > 1
+            ? t('chat.quotePhotosCount', { count: attachmentCount })
+            : t('chat.quotePhoto'),
+        iconName,
+        thumbUrl,
+      };
+    }
+    if (isVideo) {
+      return {
+        snippet:
+          attachmentCount > 1
+            ? t('chat.quoteVideosCount', { count: attachmentCount })
+            : t('chat.quoteVideo'),
+        iconName,
+        thumbUrl,
+      };
+    }
+    return {
+      snippet: firstAtt.fileName || t('chat.quoteFile'),
+      iconName,
+      thumbUrl,
+    };
+  }
+  if (attachmentCount > 0) {
+    return {
+      snippet:
+        attachmentCount > 1
+          ? t('chat.quoteMediaCount', { count: attachmentCount })
+          : t('chat.quoteFile'),
+      iconName: 'file',
+      thumbUrl: '',
+    };
+  }
+  return {
+    snippet: t('chat.quotedMessageFallback'),
+    iconName: null,
+    thumbUrl: '',
+  };
+}
+
 function scrollMessagesToBottomImmediate(smooth = false, minScrollHeight = 0): void {
   const targetOffset = Math.max(999999, Math.ceil(minScrollHeight) + 10000);
   try {
@@ -696,6 +862,19 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const [reactionPickerMessageId, setReactionPickerMessageId] = useState<string | null>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
 
+  // Teams-style message quote (reply-to), swipe-right gesture, and compact collapsible composer state
+  const [replyingTo, setReplyingTo] = useState<IChatReplyPreview | null>(null);
+  const [composerFocused, setComposerFocused] = useState<boolean>(false);
+  const [composerActionsCollapsed, setComposerActionsCollapsed] = useState<boolean>(false);
+  const [composerSelection, setComposerSelection] = useState<CaretSelection | null>(null);
+  const [composerSelectionVersion, setComposerSelectionVersion] = useState<number>(0);
+  const [activeSwipe, setActiveSwipe] = useState<{
+    msgId: string;
+    offsetX: number;
+    ready: boolean;
+  } | null>(null);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+
   const initialKeyboardMetricsRef = useRef<KeyboardMetricsDetail | null>(null);
   if (initialKeyboardMetricsRef.current === null) {
     initialKeyboardMetricsRef.current = readInitialKeyboardMetrics();
@@ -751,11 +930,26 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const lastTouchStartAtRef = useRef<number>(0);
   const longPressCancelledRef = useRef<boolean>(false);
   const longPressCancelledAtRef = useRef<number>(0);
+  const longPressCancelledMsgIdRef = useRef<string | null>(null);
   const suppressTapUntilRef = useRef<number>(0);
   const suppressTapMsgIdRef = useRef<string | null>(null);
   const quickReactMessageIdRef = useRef<string | null>(quickReactMessageId);
   quickReactMessageIdRef.current = quickReactMessageId;
+  const replyingToRef = useRef<IChatReplyPreview | null>(replyingTo);
+  replyingToRef.current = replyingTo;
+  const swipeStateRef = useRef<{
+    msgId: string;
+    startX: number;
+    startY: number;
+    axis: 'pending' | 'horizontal' | 'vertical';
+    offsetX: number;
+    hapticFired: boolean;
+  } | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeMessagesRef = useRef<IChatMessage[]>([]);
+  const activeConversationRef = useRef<IChatConversation | null>(null);
   const optimisticStickerSeqRef = useRef<number>(0);
+  const optimisticTextSeqRef = useRef<number>(0);
   const stickerCooldownUntilRef = useRef<number>(0);
   const stickerCooldownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const stickerFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -763,6 +957,8 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   selectedConversationIdRef.current = selectedConversationId;
   const messageDraftRef = useRef<string>(messageDraft);
   messageDraftRef.current = messageDraft;
+  const composerSelectionRef = useRef<CaretSelection>({ start: 0, end: 0 });
+  const composerSelectionKnownRef = useRef<boolean>(false);
   const sendingMessage = Boolean(
     selectedConversationId && sendingByConversation[selectedConversationId],
   );
@@ -770,10 +966,263 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     selectedConversationId && uploadingByConversation[selectedConversationId],
   );
 
+  const getEffectiveComposerSelection = useCallback((draft: string): CaretSelection => {
+    if (!composerSelectionKnownRef.current) {
+      return { start: draft.length, end: draft.length };
+    }
+    return clampCaretSelection(composerSelectionRef.current, draft.length);
+  }, []);
+
+  const handleComposerSelectionChange = useCallback((nextSelection: CaretSelection) => {
+    const clamped = clampCaretSelection(nextSelection, messageDraftRef.current.length);
+    composerSelectionRef.current = clamped;
+    composerSelectionKnownRef.current = true;
+  }, []);
+
+  const resetComposerSelection = useCallback((syncOpenTray = false) => {
+    const zero: CaretSelection = { start: 0, end: 0 };
+    composerSelectionRef.current = zero;
+    composerSelectionKnownRef.current = false;
+    setComposerSelection(syncOpenTray ? zero : null);
+    if (syncOpenTray) {
+      setComposerSelectionVersion((v) => v + 1);
+      syncInputCaret({
+        selector: '#chat-message-input',
+        value: '',
+        selectionStart: 0,
+        selectionEnd: 0,
+        inputMode: 'none',
+        keepFocus: true,
+        scrollToCaret: true,
+      });
+    }
+  }, []);
+
   const handleDraftChange = useCallback((next: string) => {
     messageDraftRef.current = next;
     setMessageDraft(next);
   }, []);
+
+  const handleComposerInputChange = useCallback(
+    (next: string) => {
+      handleDraftChange(next);
+      if (next.length > 0) {
+        setComposerActionsCollapsed(true);
+      }
+    },
+    [handleDraftChange],
+  );
+
+  const handleExpandComposerActions = useCallback(() => {
+    setComposerActionsCollapsed(false);
+  }, []);
+
+  const handleStartQuoteMessage = useCallback((msg: IChatMessage) => {
+    if (!msg.id || isOptimisticChatMessageId(msg.id)) {
+      return;
+    }
+    const preview = buildReplyPreviewFromMessage(msg, activeConversationRef.current);
+    replyingToRef.current = preview;
+    setReplyingTo(preview);
+    setQuickReactMessageId(null);
+    setSendError(null);
+  }, []);
+
+  const handleCancelQuote = useCallback(() => {
+    replyingToRef.current = null;
+    setReplyingTo(null);
+  }, []);
+
+  const clearSwipeGesture = useCallback(() => {
+    swipeStateRef.current = null;
+    setActiveSwipe((prev) => (prev === null ? null : null));
+  }, []);
+
+  const startMessageSwipe = useCallback((msgId: string, event?: MessagePressEventLike) => {
+    if (!msgId || isOptimisticChatMessageId(msgId) || quickReactMessageIdRef.current === msgId) {
+      return;
+    }
+    const point = extractPressPoint(event);
+    if (point.x === null || point.y === null) {
+      return;
+    }
+    swipeStateRef.current = {
+      msgId,
+      startX: point.x,
+      startY: point.y,
+      axis: 'pending',
+      offsetX: 0,
+      hapticFired: false,
+    };
+  }, []);
+
+  const moveActiveSwipe = useCallback(
+    (event?: MessagePressEventLike, expectedMsgId?: string) => {
+      const state = swipeStateRef.current;
+      if (!state) {
+        return;
+      }
+      if (expectedMsgId && state.msgId !== expectedMsgId) {
+        return;
+      }
+      if (state.axis === 'vertical') {
+        return;
+      }
+      const point = extractPressPoint(event);
+      if (point.x === null || point.y === null) {
+        return;
+      }
+      const dx = point.x - state.startX;
+      const dy = point.y - state.startY;
+
+      if (state.axis === 'pending') {
+        if (Math.abs(dy) > SWIPE_QUOTE_LOCK_MIN_PX && Math.abs(dy) >= Math.abs(dx)) {
+          state.axis = 'vertical';
+          return;
+        }
+        if (dx < -SWIPE_QUOTE_LOCK_MIN_PX) {
+          state.axis = 'vertical';
+          return;
+        }
+        if (dx > SWIPE_QUOTE_LOCK_MIN_PX && dx > Math.abs(dy) * SWIPE_QUOTE_RATIO) {
+          state.axis = 'horizontal';
+          if (longPressTimerRef.current !== null) {
+            clearTimeout(longPressTimerRef.current);
+            longPressTimerRef.current = null;
+          }
+          longPressOriginRef.current = null;
+          longPressCancelledRef.current = true;
+          longPressCancelledMsgIdRef.current = state.msgId;
+          longPressCancelledAtRef.current = Date.now();
+        } else {
+          return;
+        }
+      }
+
+      const rawDx = Math.max(0, dx);
+      const damped =
+        rawDx <= 56
+          ? rawDx
+          : Math.min(SWIPE_QUOTE_MAX_OFFSET_PX, 56 + (rawDx - 56) * 0.25);
+      state.offsetX = damped;
+      const ready = damped >= SWIPE_QUOTE_TRIGGER_PX;
+      if (ready && !state.hapticFired) {
+        state.hapticFired = true;
+        try {
+          if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+            navigator.vibrate(12);
+          }
+        } catch {
+          // Ignore vibrate failures in unsupported runtimes
+        }
+      }
+      const rounded = Math.round(damped);
+      setActiveSwipe((prev) =>
+        prev && prev.msgId === state.msgId && prev.offsetX === rounded && prev.ready === ready
+          ? prev
+          : { msgId: state.msgId, offsetX: rounded, ready },
+      );
+    },
+    [],
+  );
+
+  const endActiveSwipe = useCallback(
+    (cancelled: boolean, expectedMsgId?: string) => {
+      const state = swipeStateRef.current;
+      if (!state) {
+        return;
+      }
+      if (expectedMsgId && state.msgId !== expectedMsgId) {
+        return;
+      }
+      swipeStateRef.current = null;
+      setActiveSwipe(null);
+      if (state.axis === 'horizontal') {
+        longPressCancelledRef.current = false;
+        longPressCancelledMsgIdRef.current = null;
+        longPressCancelledAtRef.current = 0;
+      }
+      if (!cancelled && state.axis === 'horizontal' && state.offsetX >= SWIPE_QUOTE_TRIGGER_PX) {
+        const matched = activeMessagesRef.current.find((item) => item.id === state.msgId);
+        if (matched) {
+          suppressTapUntilRef.current = Date.now() + 300;
+          suppressTapMsgIdRef.current = matched.id;
+          handleStartQuoteMessage(matched);
+        }
+      }
+    },
+    [handleStartQuoteMessage],
+  );
+
+  const handleJumpToQuotedMessage = useCallback(
+    (targetMessageId: string) => {
+      const cleanId = targetMessageId.trim();
+      if (!cleanId) {
+        return;
+      }
+      const existsInThread = activeMessagesRef.current.some((item) => item.id === cleanId);
+      if (!existsInThread) {
+        return;
+      }
+
+      if (highlightTimerRef.current !== null) {
+        clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+      setHighlightedMessageId(cleanId);
+      highlightTimerRef.current = setTimeout(() => {
+        highlightTimerRef.current = null;
+        setHighlightedMessageId((prev) => (prev === cleanId ? null : prev));
+      }, QUOTED_HIGHLIGHT_DURATION_MS);
+
+      try {
+        const targetEl = findDomElementByIdOrSelector(`#chat-msg-${cleanId}`);
+        if (targetEl) {
+          if (typeof targetEl.scrollIntoView === 'function') {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          } else {
+            const scrollEl = findChatScrollElement();
+            if (scrollEl) {
+              const targetRect = targetEl.getBoundingClientRect();
+              const scrollDomEl = scrollEl as unknown as HTMLElement;
+              if (typeof scrollDomEl.getBoundingClientRect === 'function') {
+                const containerRect = scrollDomEl.getBoundingClientRect();
+                const delta =
+                  targetRect.top -
+                  containerRect.top -
+                  Math.max(0, (scrollEl.clientHeight - targetRect.height) / 2);
+                scrollEl.scrollTop = Math.max(0, scrollEl.scrollTop + delta);
+              }
+            }
+          }
+        }
+      } catch {
+        // Ignore DOM scroll errors in worker-only runtimes
+      }
+
+      try {
+        const lynxRuntime = getLynxRuntime() as SelectorQueryRuntimeLike | undefined;
+        if (typeof lynxRuntime?.createSelectorQuery === 'function') {
+          lynxRuntime
+            .createSelectorQuery()
+            .select(`#chat-msg-${cleanId}`)
+            .invoke({
+              method: 'scrollIntoView',
+              params: {
+                scrollIntoViewOptions: {
+                  behavior: 'smooth',
+                  block: 'center',
+                },
+              },
+            })
+            .exec();
+        }
+      } catch {
+        // Ignore when SelectorQuery is unavailable
+      }
+    },
+    [],
+  );
 
   // Unified Floating Chat Info & Members sheet + embedded Add Members picker
   const [chatInfoOpen, setChatInfoOpen] = useState<boolean>(false);
@@ -1024,6 +1473,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   );
 
   const clearLongPressTimer = useCallback((markCancelled = false) => {
+    const cancelledId = longPressOriginRef.current?.msgId ?? null;
     if (longPressTimerRef.current !== null) {
       clearTimeout(longPressTimerRef.current);
       longPressTimerRef.current = null;
@@ -1031,6 +1481,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     longPressOriginRef.current = null;
     if (markCancelled) {
       longPressCancelledRef.current = true;
+      longPressCancelledMsgIdRef.current = cancelledId;
       longPressCancelledAtRef.current = Date.now();
     }
   }, []);
@@ -1061,7 +1512,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
   const activateMessageQuickReact = useCallback(
     (msgId: string, pointerY: number | null, msgIndex?: number) => {
-      if (!msgId || isOptimisticStickerMessageId(msgId)) {
+      if (!msgId || isOptimisticChatMessageId(msgId)) {
         return;
       }
       clearLongPressTimer();
@@ -1087,7 +1538,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       event?: MessagePressEventLike,
       msgIndex?: number,
     ) => {
-      if (!msgId || isOptimisticStickerMessageId(msgId) || quickReactMessageIdRef.current === msgId) {
+      if (!msgId || isOptimisticChatMessageId(msgId) || quickReactMessageIdRef.current === msgId) {
         return;
       }
       const now = Date.now();
@@ -1152,7 +1603,12 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
 
   const handleNativeLongPress = useCallback(
     (msgId: string, event: MessagePressEventLike, msgIndex: number) => {
-      if (longPressCancelledRef.current || Date.now() - longPressCancelledAtRef.current < 600) {
+      const sameCancelledMsg =
+        !longPressCancelledMsgIdRef.current || longPressCancelledMsgIdRef.current === msgId;
+      if (
+        sameCancelledMsg &&
+        (longPressCancelledRef.current || Date.now() - longPressCancelledAtRef.current < 600)
+      ) {
         return;
       }
       activateMessageQuickReact(msgId, extractPressPoint(event).y, msgIndex);
@@ -1172,6 +1628,9 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const handleMessagesScroll = useCallback(
     (event?: ChatScrollEventLike) => {
       clearLongPressTimer(true);
+      if (swipeStateRef.current && swipeStateRef.current.axis !== 'horizontal') {
+        clearSwipeGesture();
+      }
       const domEl = findChatScrollElement();
       const detail = event?.detail;
       const rawTarget = event?.target ?? event?.currentTarget;
@@ -1305,23 +1764,87 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         clearScheduledRepins();
       }
     },
-    [clearLongPressTimer, clearScheduledRepins, scheduleKeyboardPinToBottom],
+    [clearLongPressTimer, clearScheduledRepins, clearSwipeGesture, scheduleKeyboardPinToBottom],
   );
 
-  const handleComposerFocus = useCallback(() => {
-    if (emojiPickerOpenRef.current) {
-      setEmojiPickerOpen(false);
-      setReactionPickerMessageId(null);
+  const handleComposerInputWrapTap = useCallback(() => {
+    if (!emojiPickerOpenRef.current) {
+      return;
+    }
+    const wasComposerTray = !reactionPickerMessageIdRef.current;
+    const currentDraft = messageDraftRef.current;
+    const caret = getEffectiveComposerSelection(currentDraft);
+    emojiPickerOpenRef.current = false;
+    reactionPickerMessageIdRef.current = null;
+    setEmojiPickerOpen(false);
+    setReactionPickerMessageId(null);
+    setComposerFocused(true);
+    setComposerActionsCollapsed(true);
+    if (wasComposerTray) {
+      setComposerSelection(caret);
+      setComposerSelectionVersion((v) => v + 1);
+      setInputCaretMode({
+        selector: '#chat-message-input',
+        inputMode: 'text',
+        keepFocus: true,
+        reopenKeyboard: true,
+        preserveExistingSelection: true,
+        value: currentDraft,
+        selectionStart: caret.start,
+        selectionEnd: caret.end,
+      });
     }
     if (isAtBottomRef.current) {
       scheduleKeyboardPinToBottom();
     }
-  }, [scheduleKeyboardPinToBottom]);
+  }, [getEffectiveComposerSelection, scheduleKeyboardPinToBottom]);
+
+  const handleComposerFocus = useCallback(() => {
+    setComposerFocused(true);
+    setComposerActionsCollapsed(true);
+    if (emojiPickerOpenRef.current) {
+      const currentDraft = messageDraftRef.current;
+      const caret = getEffectiveComposerSelection(currentDraft);
+      emojiPickerOpenRef.current = false;
+      reactionPickerMessageIdRef.current = null;
+      setEmojiPickerOpen(false);
+      setReactionPickerMessageId(null);
+      setInputCaretMode({
+        selector: '#chat-message-input',
+        inputMode: 'text',
+        keepFocus: true,
+        reopenKeyboard: false,
+        preserveExistingSelection: true,
+        value: currentDraft,
+        selectionStart: caret.start,
+        selectionEnd: caret.end,
+      });
+    }
+    if (isAtBottomRef.current) {
+      scheduleKeyboardPinToBottom();
+    }
+  }, [getEffectiveComposerSelection, scheduleKeyboardPinToBottom]);
+
+  const handleComposerBlur = useCallback(() => {
+    if (emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current) {
+      setComposerFocused(true);
+      setComposerActionsCollapsed(true);
+      return;
+    }
+    setComposerFocused(false);
+    if (messageDraftRef.current.trim().length === 0) {
+      setComposerActionsCollapsed(false);
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
       clearLongPressTimer();
       clearScheduledRepins();
+      if (highlightTimerRef.current !== null) {
+        clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
       if (feedbackTimerRef.current !== null) {
         clearTimeout(feedbackTimerRef.current);
         feedbackTimerRef.current = null;
@@ -1342,14 +1865,19 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   }, [clearLongPressTimer, clearScheduledRepins]);
 
   useEffect(() => {
-    if (!quickReactMessageId) {
+    if (!quickReactMessageId && !replyingTo) {
       return;
     }
     try {
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
         const onKeyDown = (evt: KeyboardEvent) => {
           if (evt.key === 'Escape') {
-            setQuickReactMessageId(null);
+            if (quickReactMessageIdRef.current) {
+              setQuickReactMessageId(null);
+            } else if (replyingToRef.current) {
+              replyingToRef.current = null;
+              setReplyingTo(null);
+            }
           }
         };
         window.addEventListener('keydown', onKeyDown);
@@ -1361,7 +1889,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       // Ignore keyboard listener errors in worker-only runtimes
     }
     return undefined;
-  }, [quickReactMessageId]);
+  }, [quickReactMessageId, replyingTo]);
 
   const showStickerFeedback = useCallback((message: string) => {
     if (stickerFeedbackTimerRef.current !== null) {
@@ -1443,8 +1971,23 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   }, []);
 
   const closeEmojiPicker = useCallback(() => {
+    const wasComposerTray =
+      emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current;
+    emojiPickerOpenRef.current = false;
+    reactionPickerMessageIdRef.current = null;
     setEmojiPickerOpen(false);
     setReactionPickerMessageId(null);
+    if (wasComposerTray) {
+      setInputCaretMode({
+        selector: '#chat-message-input',
+        inputMode: 'text',
+        keepFocus: false,
+      });
+      setComposerFocused(false);
+      if (messageDraftRef.current.trim().length === 0) {
+        setComposerActionsCollapsed(false);
+      }
+    }
   }, []);
 
   const newGroupSwipe = useSheetSwipeDismiss(closeNewGroupSheet);
@@ -1642,12 +2185,91 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       setMoreMenuOpen(false);
       setEmojiPickerOpen(false);
       setReactionPickerMessageId(null);
+      emojiPickerOpenRef.current = false;
+      reactionPickerMessageIdRef.current = null;
+      resetComposerSelection(false);
+      setInputCaretMode({
+        selector: '#chat-message-input',
+        inputMode: 'text',
+        keepFocus: false,
+      });
       setQuickReactMessageId(null);
       setAttachmentError(null);
       setStickerFeedback(null);
+      replyingToRef.current = null;
+      setReplyingTo(null);
+      setComposerFocused(false);
+      setComposerActionsCollapsed(false);
+      setHighlightedMessageId(null);
+      clearSwipeGesture();
     }
     wasLoggedInRef.current = auth.isLoggedIn;
-  }, [auth.isLoggedIn, refreshChatConversations]);
+  }, [auth.isLoggedIn, refreshChatConversations, clearSwipeGesture, resetComposerSelection]);
+
+  // Listen for live DOM caret selection updates and keyboard-restore taps from host shell
+  useEffect(() => {
+    if (!isThreadOpen || !selectedConversationId) {
+      return;
+    }
+    const emitter = getChatGlobalEventEmitter();
+    if (!emitter || typeof emitter.addListener !== 'function') {
+      return;
+    }
+    const onInputSelectionChanged = (...args: unknown[]) => {
+      const first = Array.isArray(args[0]) ? args[0][0] : args[0];
+      if (!first || typeof first !== 'object') {
+        return;
+      }
+      const rec = first as {
+        selector?: unknown;
+        selectionStart?: unknown;
+        selectionEnd?: unknown;
+      };
+      if (
+        typeof rec.selector === 'string' &&
+        rec.selector.trim() &&
+        rec.selector.trim() !== '#chat-message-input'
+      ) {
+        return;
+      }
+      if (typeof rec.selectionStart === 'number' && Number.isFinite(rec.selectionStart)) {
+        const end =
+          typeof rec.selectionEnd === 'number' && Number.isFinite(rec.selectionEnd)
+            ? rec.selectionEnd
+            : rec.selectionStart;
+        handleComposerSelectionChange({ start: rec.selectionStart, end });
+      }
+    };
+    const onComposerInputRestoreKeyboard = (...args: unknown[]) => {
+      const first = Array.isArray(args[0]) ? args[0][0] : args[0];
+      if (first && typeof first === 'object') {
+        const rec = first as { selectionStart?: unknown; selectionEnd?: unknown };
+        if (typeof rec.selectionStart === 'number' && Number.isFinite(rec.selectionStart)) {
+          const end =
+            typeof rec.selectionEnd === 'number' && Number.isFinite(rec.selectionEnd)
+              ? rec.selectionEnd
+              : rec.selectionStart;
+          handleComposerSelectionChange({ start: rec.selectionStart, end });
+        }
+      }
+      handleComposerInputWrapTap();
+    };
+    emitter.addListener('inputSelectionChanged', onInputSelectionChanged);
+    emitter.addListener('composerInputRestoreKeyboard', onComposerInputRestoreKeyboard);
+    return () => {
+      try {
+        emitter.removeListener?.('inputSelectionChanged', onInputSelectionChanged);
+        emitter.removeListener?.('composerInputRestoreKeyboard', onComposerInputRestoreKeyboard);
+      } catch {
+        // Ignore emitter cleanup failures
+      }
+    };
+  }, [
+    isThreadOpen,
+    selectedConversationId,
+    handleComposerSelectionChange,
+    handleComposerInputWrapTap,
+  ]);
 
   // Lazy-load shared Capybara sticker catalog once when opening the Sticker tab
   useEffect(() => {
@@ -2270,17 +2892,35 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   useEffect(() => {
     messageDraftRef.current = '';
     setMessageDraft('');
+    resetComposerSelection(false);
     setSendError(null);
     setAttachmentError(null);
     setMessagesError(null);
     setChatInfoOpen(false);
     setMoreMenuOpen(false);
     setAddMembersOpen(false);
+    emojiPickerOpenRef.current = false;
+    reactionPickerMessageIdRef.current = null;
     setEmojiPickerOpen(false);
     setReactionPickerMessageId(null);
+    setInputCaretMode({
+      selector: '#chat-message-input',
+      inputMode: 'text',
+      keepFocus: false,
+    });
     setQuickReactMessageId(null);
     setQuickReactPlacement('top');
     clearLongPressTimer();
+    clearSwipeGesture();
+    replyingToRef.current = null;
+    setReplyingTo(null);
+    setComposerFocused(false);
+    setComposerActionsCollapsed(false);
+    setHighlightedMessageId(null);
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
     setStickerFeedback(null);
     setSelectedAddUsers([]);
     setAddMemberSearch('');
@@ -2309,7 +2949,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       lastRenderedMessageIdRef.current = null;
     }
     lastMarkedReadKeyRef.current = '';
-  }, [selectedConversationId, clearLongPressTimer, clearScheduledRepins]);
+  }, [selectedConversationId, clearLongPressTimer, clearScheduledRepins, clearSwipeGesture]);
 
   // Load thread messages when selecting a conversation or tapping Refresh
   useEffect(() => {
@@ -2369,6 +3009,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     }
     return chatConversations.find((c) => c.id === selectedConversationId) ?? null;
   }, [chatConversations, selectedConversationId]);
+  activeConversationRef.current = activeConversation;
 
   const activeMessages = useMemo(() => {
     if (!selectedConversationId) {
@@ -2376,6 +3017,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     }
     return chatMessagesByConversation[selectedConversationId] ?? [];
   }, [chatMessagesByConversation, selectedConversationId]);
+  activeMessagesRef.current = activeMessages;
 
   const activeThreadMessagesEntry = selectedConversationId
     ? chatMessagesByConversation[selectedConversationId]
@@ -2827,22 +3469,72 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       if (!trimmed) {
         return;
       }
+      const activeQuote = replyingToRef.current;
 
       sendingRef.current.add(targetConversationId);
       setSendingByConversation((prev) =>
         prev[targetConversationId] ? prev : { ...prev, [targetConversationId]: true },
       );
       setSendError(null);
+
+      // Optimistically insert text message with preserved replyTo preview so sent replies render immediately
+      const optimisticSeq = ++optimisticTextSeqRef.current;
+      const optimisticId = `${OPTIMISTIC_TEXT_ID_PREFIX}${Date.now()}-${optimisticSeq}`;
+      const selfUserId = auth.userId || auth.user?.id || '';
+      const selfMember = selfUserId
+        ? activeConversationRef.current?.members.find((m) => m.id === selfUserId)
+        : undefined;
+      const optimisticMessage: IChatMessage = {
+        id: optimisticId,
+        conversationId: targetConversationId,
+        sender: {
+          id: selfUserId,
+          username: selfMember?.username || auth.user?.username || '',
+          fullName:
+            selfMember?.fullName || auth.user?.fullName || auth.user?.username || '',
+          avatarUrl: selfMember?.avatarUrl || auth.user?.avatarImageUrl || '',
+          ...(typeof selfMember?.nickname === 'string' && selfMember.nickname.trim()
+            ? { nickname: selfMember.nickname.trim() }
+            : {}),
+        },
+        content: trimmed,
+        sharedPost: null,
+        attachments: [],
+        reactions: [],
+        ...(activeQuote ? { replyToMessageId: activeQuote.id, replyTo: activeQuote } : {}),
+        createdAt: new Date().toISOString(),
+      };
+
+      appendChatMessage(targetConversationId, optimisticMessage);
+      if (selectedConversationIdRef.current === targetConversationId) {
+        if (activeQuote && replyingToRef.current?.id === activeQuote.id) {
+          replyingToRef.current = null;
+          setReplyingTo(null);
+        }
+        scrollMessagesToBottom({ force: true, smooth: false });
+      }
+
       try {
         const res = await sendChatMessage(
           targetConversationId,
-          { content: trimmed },
+          {
+            content: trimmed,
+            ...(activeQuote ? { replyToMessageId: activeQuote.id } : {}),
+          },
           auth.token,
         );
         if (!res.message.id) {
           throw new Error(t('chat.sendError'));
         }
-        appendChatMessage(targetConversationId, res.message);
+        const hydratedMessage: IChatMessage =
+          activeQuote && !res.message.replyTo
+            ? {
+                ...res.message,
+                replyToMessageId: res.message.replyToMessageId || activeQuote.id,
+                replyTo: activeQuote,
+              }
+            : res.message;
+        replaceOptimisticChatMessage(targetConversationId, optimisticId, hydratedMessage);
         if (res.conversation.id) {
           upsertChatConversation(res.conversation);
         }
@@ -2853,11 +3545,19 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           ) {
             messageDraftRef.current = '';
             setMessageDraft('');
+            const keepTrayOpen =
+              emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current;
+            resetComposerSelection(keepTrayOpen);
           }
           scrollMessagesToBottom({ force: true, smooth: false });
         }
       } catch (err: unknown) {
+        removeChatMessage(targetConversationId, optimisticId);
         if (selectedConversationIdRef.current === targetConversationId) {
+          if (activeQuote && !replyingToRef.current) {
+            replyingToRef.current = activeQuote;
+            setReplyingTo(activeQuote);
+          }
           setSendError(err instanceof Error && err.message ? err.message : t('chat.sendError'));
         }
       } finally {
@@ -2874,9 +3574,14 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     },
     [
       auth.token,
+      auth.userId,
+      auth.user,
       appendChatMessage,
+      replaceOptimisticChatMessage,
+      removeChatMessage,
       upsertChatConversation,
       scrollMessagesToBottom,
+      resetComposerSelection,
       t,
     ],
   );
@@ -2892,127 +3597,162 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     [openPost],
   );
 
-  const handlePickAndUploadAttachment = useCallback(async () => {
-    const targetConversationId = selectedConversationIdRef.current;
-    if (!auth.token || !targetConversationId || uploadingRef.current.has(targetConversationId)) {
-      return;
-    }
-
-    const rawDraft = messageDraftRef.current;
-    const caption = rawDraft.trim();
-
-    uploadingRef.current.add(targetConversationId);
-    setUploadingByConversation((prev) =>
-      prev[targetConversationId] ? prev : { ...prev, [targetConversationId]: true },
-    );
-    setAttachmentError(null);
-    setSendError(null);
-
-    try {
-      const apiBase = getEffectiveApiBaseUrl();
-      const uploadUrl = `${apiBase}${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(targetConversationId)}/attachments`;
-      const result = await pickAndUploadFile({
-        uploadUrl,
-        token: auth.token,
-        fieldName: 'file',
-        accept: 'image/*,video/*,*/*',
-        maxSizeBytes: MAX_CHAT_ATTACHMENT_BYTES,
-        ...(caption ? { extraFields: { content: caption } } : {}),
-      });
-
-      if (result.cancelled) {
+  const handlePickAndUploadAttachment = useCallback(
+    async (mode: 'media' | 'file' = 'file') => {
+      const targetConversationId = selectedConversationIdRef.current;
+      if (!auth.token || !targetConversationId || uploadingRef.current.has(targetConversationId)) {
         return;
       }
 
-      if (!result.ok) {
-        if (selectedConversationIdRef.current === targetConversationId) {
-          const bodyObj =
-            result.body && typeof result.body === 'object'
-              ? (result.body as Record<string, unknown>)
-              : null;
-          const serverErr =
-            (typeof bodyObj?.message === 'string' && bodyObj.message.trim()) ||
-            (typeof bodyObj?.error === 'string' && bodyObj.error.trim()) ||
-            '';
-          const mappedError =
-            result.error === 'file_too_large'
-              ? t('chat.attachmentTooLarge')
-              : result.error === 'empty_file'
-                ? t('chat.attachmentEmptyError')
-                : result.error === 'bridge_unavailable'
-                  ? t('chat.attachmentUnsupported')
-                  : serverErr || t('chat.attachmentUploadError');
-          setAttachmentError(mappedError);
+      const rawDraft = messageDraftRef.current;
+      const caption = rawDraft.trim();
+      const activeQuote = replyingToRef.current;
+      const accept = mode === 'media' ? 'image/*,video/*' : '*/*';
+
+      uploadingRef.current.add(targetConversationId);
+      setUploadingByConversation((prev) =>
+        prev[targetConversationId] ? prev : { ...prev, [targetConversationId]: true },
+      );
+      setAttachmentError(null);
+      setSendError(null);
+
+      try {
+        const apiBase = getEffectiveApiBaseUrl();
+        const uploadUrl = `${apiBase}${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(targetConversationId)}/attachments`;
+        const extraFields: Record<string, string> = {};
+        if (caption) {
+          extraFields.content = caption;
         }
-        return;
-      }
+        if (activeQuote?.id) {
+          extraFields.replyToMessageId = activeQuote.id;
+        }
 
-      const bodyObj =
-        result.body && typeof result.body === 'object'
-          ? (result.body as Record<string, unknown>)
-          : null;
-      const rawMessage =
-        bodyObj?.message && typeof bodyObj.message === 'object'
-          ? (bodyObj.message as Partial<IChatMessage>)
-          : null;
-      const rawConversation =
-        bodyObj?.conversation && typeof bodyObj.conversation === 'object'
-          ? (bodyObj.conversation as Partial<IChatConversation>)
-          : null;
-      const topLevelAttachments = Array.isArray(bodyObj?.attachments)
-        ? bodyObj.attachments
-            .map((item) => normalizeChatAttachment(item as Partial<IChatAttachment>))
-            .filter((item): item is IChatAttachment => item !== null)
-        : [];
-
-      if (rawMessage) {
-        const normalizedMsg = normalizeChatMessage({
-          ...rawMessage,
-          ...(topLevelAttachments.length > 0 &&
-          (!Array.isArray(rawMessage.attachments) || rawMessage.attachments.length === 0)
-            ? { attachments: topLevelAttachments }
-            : {}),
+        const result = await pickAndUploadFile({
+          uploadUrl,
+          token: auth.token,
+          fieldName: 'file',
+          accept,
+          maxSizeBytes: MAX_CHAT_ATTACHMENT_BYTES,
+          ...(Object.keys(extraFields).length > 0 ? { extraFields } : {}),
         });
-        if (normalizedMsg.id) {
-          appendChatMessage(targetConversationId, normalizedMsg);
-        }
-      }
 
-      if (rawConversation) {
-        const normalizedConv = normalizeChatConversation(rawConversation);
-        if (normalizedConv.id) {
-          upsertChatConversation(normalizedConv);
+        if (result.cancelled) {
+          return;
         }
-      }
 
-      if (selectedConversationIdRef.current === targetConversationId) {
-        if (
-          caption &&
-          (messageDraftRef.current === rawDraft || messageDraftRef.current.trim() === caption)
-        ) {
-          messageDraftRef.current = '';
-          setMessageDraft('');
+        if (!result.ok) {
+          if (selectedConversationIdRef.current === targetConversationId) {
+            const bodyObj =
+              result.body && typeof result.body === 'object'
+                ? (result.body as Record<string, unknown>)
+                : null;
+            const serverErr =
+              (typeof bodyObj?.message === 'string' && bodyObj.message.trim()) ||
+              (typeof bodyObj?.error === 'string' && bodyObj.error.trim()) ||
+              '';
+            const mappedError =
+              result.error === 'file_too_large'
+                ? t('chat.attachmentTooLarge')
+                : result.error === 'total_too_large'
+                  ? t('chat.attachmentTotalTooLarge')
+                  : result.error === 'empty_file'
+                    ? t('chat.attachmentEmptyError')
+                    : result.error === 'bridge_unavailable'
+                      ? t('chat.attachmentUnsupported')
+                      : serverErr || t('chat.attachmentUploadError');
+            setAttachmentError(mappedError);
+          }
+          return;
         }
-        scrollMessagesToBottom({ force: true, smooth: false });
-      }
-    } catch (err: unknown) {
-      if (selectedConversationIdRef.current === targetConversationId) {
-        setAttachmentError(
-          err instanceof Error && err.message ? err.message : t('chat.attachmentUploadError'),
-        );
-      }
-    } finally {
-      uploadingRef.current.delete(targetConversationId);
-      setUploadingByConversation((prev) => {
-        if (!prev[targetConversationId]) {
-          return prev;
+
+        const bodyObj =
+          result.body && typeof result.body === 'object'
+            ? (result.body as Record<string, unknown>)
+            : null;
+        const rawMessage =
+          bodyObj?.message && typeof bodyObj.message === 'object'
+            ? (bodyObj.message as Partial<IChatMessage>)
+            : null;
+        const rawConversation =
+          bodyObj?.conversation && typeof bodyObj.conversation === 'object'
+            ? (bodyObj.conversation as Partial<IChatConversation>)
+            : null;
+        const topLevelAttachments = Array.isArray(bodyObj?.attachments)
+          ? bodyObj.attachments
+              .map((item) => normalizeChatAttachment(item as Partial<IChatAttachment>))
+              .filter((item): item is IChatAttachment => item !== null)
+          : [];
+
+        if (rawMessage) {
+          const normalizedMsg = normalizeChatMessage({
+            ...rawMessage,
+            ...(topLevelAttachments.length > 0 &&
+            (!Array.isArray(rawMessage.attachments) || rawMessage.attachments.length === 0)
+              ? { attachments: topLevelAttachments }
+              : {}),
+          });
+          if (normalizedMsg.id) {
+            const hydratedMsg: IChatMessage =
+              activeQuote && !normalizedMsg.replyTo
+                ? {
+                    ...normalizedMsg,
+                    replyToMessageId: normalizedMsg.replyToMessageId || activeQuote.id,
+                    replyTo: activeQuote,
+                  }
+                : normalizedMsg;
+            appendChatMessage(targetConversationId, hydratedMsg);
+          }
         }
-        const next = { ...prev };
-        delete next[targetConversationId];
-        return next;
-      });
-    }
-  }, [auth.token, appendChatMessage, upsertChatConversation, scrollMessagesToBottom, t]);
+
+        if (rawConversation) {
+          const normalizedConv = normalizeChatConversation(rawConversation);
+          if (normalizedConv.id) {
+            upsertChatConversation(normalizedConv);
+          }
+        }
+
+        if (selectedConversationIdRef.current === targetConversationId) {
+          if (
+            caption &&
+            (messageDraftRef.current === rawDraft || messageDraftRef.current.trim() === caption)
+          ) {
+            messageDraftRef.current = '';
+            setMessageDraft('');
+            resetComposerSelection(false);
+          }
+          if (activeQuote && replyingToRef.current?.id === activeQuote.id) {
+            replyingToRef.current = null;
+            setReplyingTo(null);
+          }
+          scrollMessagesToBottom({ force: true, smooth: false });
+        }
+      } catch (err: unknown) {
+        if (selectedConversationIdRef.current === targetConversationId) {
+          setAttachmentError(
+            err instanceof Error && err.message ? err.message : t('chat.attachmentUploadError'),
+          );
+        }
+      } finally {
+        uploadingRef.current.delete(targetConversationId);
+        setUploadingByConversation((prev) => {
+          if (!prev[targetConversationId]) {
+            return prev;
+          }
+          const next = { ...prev };
+          delete next[targetConversationId];
+          return next;
+        });
+      }
+    },
+    [
+      auth.token,
+      appendChatMessage,
+      upsertChatConversation,
+      scrollMessagesToBottom,
+      resetComposerSelection,
+      t,
+    ],
+  );
 
   const handleDownloadAttachment = useCallback(
     async (att: IChatAttachment) => {
@@ -3096,7 +3836,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         !targetConversationId ||
         !messageId ||
         !cleanEmoji ||
-        isOptimisticStickerMessageId(messageId)
+        isOptimisticChatMessageId(messageId)
       ) {
         return;
       }
@@ -3145,20 +3885,48 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setQuickReactMessageId(null);
     const wasComposerTrayOpen =
       emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current;
+    reactionPickerMessageIdRef.current = null;
     setReactionPickerMessageId(null);
+    const currentDraft = messageDraftRef.current;
+    const caret = getEffectiveComposerSelection(currentDraft);
     if (wasComposerTrayOpen) {
+      emojiPickerOpenRef.current = false;
       setEmojiPickerOpen(false);
+      setComposerFocused(true);
+      setComposerActionsCollapsed(true);
+      setComposerSelection(caret);
+      setComposerSelectionVersion((v) => v + 1);
+      setInputCaretMode({
+        selector: '#chat-message-input',
+        inputMode: 'text',
+        keepFocus: true,
+        reopenKeyboard: true,
+        preserveExistingSelection: false,
+        value: currentDraft,
+        selectionStart: caret.start,
+        selectionEnd: caret.end,
+      });
       return;
     }
     const recents = getRecentEmojis();
     setRecentEmojis(recents);
     setRecentStickerKeys(getRecentStickerKeys());
     setEmojiCategory(recents.length > 0 ? 'recent' : 'smileys');
-    dismissSoftKeyboard('#chat-message-input');
+    emojiPickerOpenRef.current = true;
+    setComposerFocused(true);
+    setComposerActionsCollapsed(true);
+    setComposerSelection(caret);
+    setComposerSelectionVersion((v) => v + 1);
+    dismissSoftKeyboard('#chat-message-input', {
+      keepCaretFocus: true,
+      value: currentDraft,
+      selectionStart: caret.start,
+      selectionEnd: caret.end,
+    });
     setEmojiPickerOpen(true);
     isAtBottomRef.current = true;
     scheduleKeyboardPinToBottom();
-  }, [scheduleKeyboardPinToBottom]);
+  }, [getEffectiveComposerSelection, scheduleKeyboardPinToBottom]);
 
   const handleOpenReactionEmojiPicker = useCallback((messageId: string) => {
     const recents = getRecentEmojis();
@@ -3167,6 +3935,13 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setPickerTab('emoji');
     setMoreMenuOpen(false);
     setQuickReactMessageId(null);
+    reactionPickerMessageIdRef.current = messageId;
+    emojiPickerOpenRef.current = true;
+    setInputCaretMode({
+      selector: '#chat-message-input',
+      inputMode: 'text',
+      keepFocus: false,
+    });
     dismissSoftKeyboard('#chat-message-input');
     setReactionPickerMessageId(messageId);
     setEmojiPickerOpen(true);
@@ -3186,10 +3961,26 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       }
 
       // Auto-close the sticker/emoji sheet synchronously before firing the network request
+      const activeQuote = replyingToRef.current;
+      emojiPickerOpenRef.current = false;
+      reactionPickerMessageIdRef.current = null;
       setEmojiPickerOpen(false);
       setReactionPickerMessageId(null);
+      setInputCaretMode({
+        selector: '#chat-message-input',
+        inputMode: 'text',
+        keepFocus: false,
+      });
+      setComposerFocused(false);
+      if (messageDraftRef.current.trim().length === 0) {
+        setComposerActionsCollapsed(false);
+      }
       setSendError(null);
       setStickerFeedback(null);
+      if (activeQuote && replyingToRef.current?.id === activeQuote.id) {
+        replyingToRef.current = null;
+        setReplyingTo(null);
+      }
       startStickerCooldown(STICKER_COOLDOWN_MS);
 
       // Instant optimistic sticker insert (0ms perceived latency)
@@ -3214,6 +4005,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         sticker,
         attachments: [],
         reactions: [],
+        ...(activeQuote ? { replyToMessageId: activeQuote.id, replyTo: activeQuote } : {}),
         createdAt: new Date().toISOString(),
       };
 
@@ -3224,19 +4016,35 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       try {
         const res = await sendChatMessage(
           targetConversationId,
-          { stickerPackId: sticker.packId, stickerId: sticker.id },
+          {
+            stickerPackId: sticker.packId,
+            stickerId: sticker.id,
+            ...(activeQuote ? { replyToMessageId: activeQuote.id } : {}),
+          },
           auth.token,
         );
         if (!res.message.id) {
           throw new Error(t('chat.stickerSendError'));
         }
-        replaceOptimisticChatMessage(targetConversationId, optimisticId, res.message);
+        const hydratedMessage: IChatMessage =
+          activeQuote && !res.message.replyTo
+            ? {
+                ...res.message,
+                replyToMessageId: res.message.replyToMessageId || activeQuote.id,
+                replyTo: activeQuote,
+              }
+            : res.message;
+        replaceOptimisticChatMessage(targetConversationId, optimisticId, hydratedMessage);
         if (res.conversation.id) {
           upsertChatConversation(res.conversation);
         }
       } catch (err: unknown) {
         removeChatMessage(targetConversationId, optimisticId);
         if (selectedConversationIdRef.current === targetConversationId) {
+          if (activeQuote && !replyingToRef.current) {
+            replyingToRef.current = activeQuote;
+            setReplyingTo(activeQuote);
+          }
           if (
             err instanceof ApiError &&
             (err.status === 429 || err.code === 'STICKER_RATE_LIMITED')
@@ -3274,16 +4082,39 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     (emoji: string) => {
       const updatedRecent = recordRecentEmoji(emoji);
       setRecentEmojis(updatedRecent);
-      if (reactionPickerMessageId) {
-        const targetId = reactionPickerMessageId;
+      if (reactionPickerMessageIdRef.current) {
+        const targetId = reactionPickerMessageIdRef.current;
+        emojiPickerOpenRef.current = false;
+        reactionPickerMessageIdRef.current = null;
         setEmojiPickerOpen(false);
         setReactionPickerMessageId(null);
         void handleToggleReaction(targetId, emoji);
         return;
       }
-      handleDraftChange(`${messageDraftRef.current}${emoji}`);
+      const currentDraft = messageDraftRef.current;
+      const currentSelection = getEffectiveComposerSelection(currentDraft);
+      const { nextValue, nextCaret } = insertTextAtCaret(currentDraft, emoji, currentSelection);
+      const nextSelection: CaretSelection = { start: nextCaret, end: nextCaret };
+      composerSelectionRef.current = nextSelection;
+      composerSelectionKnownRef.current = true;
+      setComposerSelection(nextSelection);
+      setComposerSelectionVersion((v) => v + 1);
+      setComposerFocused(true);
+      setComposerActionsCollapsed(true);
+      handleDraftChange(nextValue);
+      const keepTrayFocusMode =
+        emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current;
+      syncInputCaret({
+        selector: '#chat-message-input',
+        value: nextValue,
+        selectionStart: nextCaret,
+        selectionEnd: nextCaret,
+        inputMode: keepTrayFocusMode ? 'none' : 'text',
+        keepFocus: true,
+        scrollToCaret: true,
+      });
     },
-    [handleDraftChange, handleToggleReaction, reactionPickerMessageId],
+    [getEffectiveComposerSelection, handleDraftChange, handleToggleReaction],
   );
 
   const handleOpenNativeBubble = useCallback(
@@ -3533,10 +4364,19 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         style={threadShellStyle}
         bindlayoutchange={handleThreadLayoutChange}
         bindmousemove={(evt: MessagePressEventLike) => moveAnyActiveLongPress(evt)}
-        bindtouchmove={(evt: MessagePressEventLike) => moveAnyActiveLongPress(evt)}
+        bindtouchmove={(evt: MessagePressEventLike) => {
+          moveAnyActiveLongPress(evt);
+          moveActiveSwipe(evt);
+        }}
         bindmouseup={() => clearLongPressTimer(false)}
-        bindtouchend={() => clearLongPressTimer(false)}
-        bindtouchcancel={() => clearLongPressTimer(true)}
+        bindtouchend={() => {
+          clearLongPressTimer(false);
+          endActiveSwipe(false);
+        }}
+        bindtouchcancel={() => {
+          clearLongPressTimer(true);
+          endActiveSwipe(true);
+        }}
       >
         <view className="chat-thread-header">
           <view className="chat-scroll-fade-top" />
@@ -3871,7 +4711,29 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                 const sticker = msg.sticker ?? null;
                 const stickerImgKey = `msg-sticker-${msg.id}`;
                 const isOptimisticSticker = isOptimisticStickerMessageId(msg.id);
-                const isQuickReactOpen = !isOptimisticSticker && quickReactMessageId === msg.id;
+                const isOptimisticAny = isOptimisticChatMessageId(msg.id);
+                const isQuickReactOpen = !isOptimisticAny && quickReactMessageId === msg.id;
+                const isHighlighted = highlightedMessageId === msg.id;
+                const isSwipingThis = Boolean(
+                  activeSwipe && activeSwipe.msgId === msg.id && activeSwipe.offsetX > 0,
+                );
+                const swipeOffsetPx = isSwipingThis ? (activeSwipe?.offsetX ?? 0) : 0;
+                const swipeReady = Boolean(isSwipingThis && activeSwipe?.ready);
+                const swipeProgress = Math.min(1, swipeOffsetPx / SWIPE_QUOTE_TRIGGER_PX);
+                const swipeRowStyle = isSwipingThis
+                  ? `transform:translateX(${swipeOffsetPx}px);transition:none;`
+                  : undefined;
+                const swipeBadgeStyle = isSwipingThis
+                  ? `opacity:${Math.max(0.15, swipeProgress).toFixed(2)};transform:translateY(-50%) scale(${(0.68 + 0.36 * swipeProgress).toFixed(2)});`
+                  : undefined;
+                const replyTo = msg.replyTo ?? null;
+                const replySenderName = replyTo
+                  ? resolveGroupMemberDisplayName(activeConversation, replyTo.sender)
+                  : '';
+                const replySummary = replyTo
+                  ? resolveReplyPreviewSummary(replyTo, t, locale, auth.token)
+                  : null;
+                const replyThumbKey = replyTo ? `msg-reply-thumb-${msg.id}-${replyTo.id}` : '';
                 const reactedEmojiSet = new Set(
                   reactions.filter((r) => r.reactedByMe).map((r) => r.emoji),
                 );
@@ -3882,7 +4744,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                     : 'chat-quick-react-bar--top',
                   isOwn ? 'chat-quick-react-bar--own' : 'chat-quick-react-bar--peer',
                 ].join(' ');
-                const messageLongPressProps = isOptimisticSticker
+                const messageLongPressProps = isOptimisticAny
                   ? {}
                   : {
                       bindlongpress: (evt: MessagePressEventLike) => {
@@ -3890,12 +4752,20 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                       },
                       bindtouchstart: (evt: MessagePressEventLike) => {
                         startMessageLongPress(msg.id, 'touch', evt, index);
+                        startMessageSwipe(msg.id, evt);
                       },
                       bindtouchmove: (evt: MessagePressEventLike) => {
                         moveAnyActiveLongPress(evt, msg.id);
+                        moveActiveSwipe(evt, msg.id);
                       },
-                      bindtouchend: () => clearLongPressTimer(false),
-                      bindtouchcancel: () => clearLongPressTimer(true),
+                      bindtouchend: () => {
+                        clearLongPressTimer(false);
+                        endActiveSwipe(false, msg.id);
+                      },
+                      bindtouchcancel: () => {
+                        clearLongPressTimer(true);
+                        endActiveSwipe(true, msg.id);
+                      },
                       bindmousedown: (evt: MessagePressEventLike) => {
                         startMessageLongPress(msg.id, 'mouse', evt, index);
                       },
@@ -3909,6 +4779,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                   'chat-msg-row',
                   isOwn ? 'chat-msg-row--own' : 'chat-msg-row--peer',
                   isQuickReactOpen ? 'chat-msg-row--selected' : '',
+                  isHighlighted ? 'chat-msg-row--highlighted' : '',
                   reactions.length > 0 ? 'chat-msg-row--has-reactions' : '',
                   index > 0
                     ? isFirstInGroup
@@ -3927,6 +4798,82 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                   .filter(Boolean)
                   .join(' ');
 
+                const renderQuotedHeader = (standalone: boolean) => {
+                  if (!replyTo || !replySummary) {
+                    return null;
+                  }
+                  const quoteCardClass = [
+                    'chat-bubble-quote',
+                    isOwn ? 'chat-bubble-quote--own' : 'chat-bubble-quote--peer',
+                    standalone ? 'chat-bubble-quote--standalone' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ');
+                  const quoteIconColor =
+                    isOwn && !standalone ? 'rgba(255, 255, 255, 0.88)' : mutedIconColor;
+                  return (
+                    <view
+                      className={quoteCardClass}
+                      accessibility-element={true}
+                      accessibility-label={`${t('chat.jumpToQuotedMessage')}: ${replySenderName} ${replySummary.snippet}`}
+                      accessibility-traits="button"
+                      bindtap={() => {
+                        if (shouldSuppressMessageTap(msg.id)) {
+                          return;
+                        }
+                        handleJumpToQuotedMessage(replyTo.id);
+                      }}
+                    >
+                      <view
+                        className={
+                          isOwn && !standalone
+                            ? 'chat-bubble-quote-bar chat-bubble-quote-bar--own'
+                            : 'chat-bubble-quote-bar'
+                        }
+                      />
+                      <view className="chat-bubble-quote-body">
+                        <text
+                          className={
+                            isOwn && !standalone
+                              ? 'chat-bubble-quote-sender chat-bubble-quote-sender--own'
+                              : 'chat-bubble-quote-sender'
+                          }
+                          text-maxline="1"
+                        >
+                          {replySenderName}
+                        </text>
+                        <view className="chat-bubble-quote-snippet-row">
+                          {replySummary.iconName && (
+                            <NavIcon
+                              name={replySummary.iconName}
+                              size={12}
+                              color={quoteIconColor}
+                            />
+                          )}
+                          <text
+                            className={
+                              isOwn && !standalone
+                                ? 'chat-bubble-quote-text chat-bubble-quote-text--own'
+                                : 'chat-bubble-quote-text'
+                            }
+                            text-maxline="2"
+                          >
+                            {replySummary.snippet}
+                          </text>
+                        </view>
+                      </view>
+                      {replySummary.thumbUrl && !failedImages[replyThumbKey] && (
+                        <image
+                          className="chat-bubble-quote-thumb"
+                          src={replySummary.thumbUrl}
+                          mode="aspectFill"
+                          binderror={() => handleImageError(replyThumbKey)}
+                        />
+                      )}
+                    </view>
+                  );
+                };
+
                 return (
                   <view key={msg.id} id={`chat-msg-${msg.id}`} className={rowClassName}>
                     {isGroup && !isOwn && isFirstInGroup && (
@@ -3935,13 +4882,32 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                       </text>
                     )}
 
-                    <view
-                      className={
-                        isOwn
-                          ? 'chat-msg-bubble-row chat-msg-bubble-row--own'
-                          : 'chat-msg-bubble-row chat-msg-bubble-row--peer'
-                      }
-                    >
+                    <view className="chat-msg-swipe-track">
+                      {isSwipingThis && swipeOffsetPx >= 4 && (
+                        <view
+                          className={
+                            swipeReady
+                              ? 'chat-swipe-quote-badge chat-swipe-quote-badge--ready'
+                              : 'chat-swipe-quote-badge'
+                          }
+                          style={swipeBadgeStyle}
+                        >
+                          <NavIcon
+                            name="quote"
+                            size={18}
+                            color={swipeReady ? '#ffffff' : primaryIconColor}
+                          />
+                        </view>
+                      )}
+
+                      <view
+                        className={
+                          isOwn
+                            ? 'chat-msg-bubble-row chat-msg-bubble-row--own'
+                            : 'chat-msg-bubble-row chat-msg-bubble-row--peer'
+                        }
+                        style={swipeRowStyle}
+                      >
                       {!isOwn &&
                         (isLastInGroup ? (
                           senderAvatar && !failedImages[senderAvatarKey] ? (
@@ -4008,14 +4974,30 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                               >
                                 <NavIcon name="plus" size={16} color={primaryIconColor} />
                               </view>
+                              <view className="chat-quick-react-divider" />
+                              <view
+                                className="chat-quick-react-quote-btn"
+                                accessibility-element={true}
+                                accessibility-label={t('chat.quoteAction')}
+                                accessibility-traits="button"
+                                bindtap={() => handleStartQuoteMessage(msg)}
+                              >
+                                <NavIcon name="quote" size={15} color={primaryIconColor} />
+                                <text className="chat-quick-react-quote-text" text-maxline="1">
+                                  {t('chat.quoteAction')}
+                                </text>
+                              </view>
                             </view>
                           )}
+
+                          {!msg.content && renderQuotedHeader(true)}
 
                           {!!msg.content && (
                             <view
                               className={bubbleClassName}
                               {...messageLongPressProps}
                             >
+                              {renderQuotedHeader(false)}
                               <text
                                 className={
                                   isOwn
@@ -4313,6 +5295,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
                         </view>
                       </view>
                     </view>
+                    </view>
 
                     {isLastInGroup && !!timeLabel && (
                       <text
@@ -4368,64 +5351,166 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
           <view className="chat-composer-row">
             <view
               className={
-                uploadingAttachment
-                  ? 'chat-header-orb chat-composer-icon-btn chat-composer-attach-btn chat-header-orb--disabled'
-                  : 'chat-header-orb chat-composer-icon-btn chat-composer-attach-btn'
+                composerActionsCollapsed
+                  ? 'chat-composer-left-actions chat-composer-left-actions--collapsed'
+                  : 'chat-composer-left-actions'
               }
-              accessibility-element={true}
-              accessibility-label={t('chat.attachFile')}
-              accessibility-traits="button"
-              bindtap={() => {
-                void handlePickAndUploadAttachment();
-              }}
             >
-              <NavIcon name="paperclip" size={19} color={primaryIconColor} />
+              {composerActionsCollapsed ? (
+                <view
+                  className="chat-header-orb chat-composer-icon-btn chat-composer-expand-btn"
+                  accessibility-element={true}
+                  accessibility-label={t('chat.expandComposerActions')}
+                  accessibility-traits="button"
+                  bindtap={handleExpandComposerActions}
+                >
+                  <NavIcon name="chevron-right" size={19} color={primaryIconColor} />
+                </view>
+              ) : (
+                <>
+                  <view
+                    className={
+                      uploadingAttachment
+                        ? 'chat-header-orb chat-composer-icon-btn chat-composer-media-btn chat-header-orb--disabled'
+                        : 'chat-header-orb chat-composer-icon-btn chat-composer-media-btn'
+                    }
+                    accessibility-element={true}
+                    accessibility-label={t('chat.attachMedia')}
+                    accessibility-traits="button"
+                    bindtap={() => {
+                      void handlePickAndUploadAttachment('media');
+                    }}
+                  >
+                    <NavIcon name="photo-video" size={19} color={primaryIconColor} />
+                  </view>
+
+                  <view
+                    className={
+                      uploadingAttachment
+                        ? 'chat-header-orb chat-composer-icon-btn chat-composer-attach-btn chat-header-orb--disabled'
+                        : 'chat-header-orb chat-composer-icon-btn chat-composer-attach-btn'
+                    }
+                    accessibility-element={true}
+                    accessibility-label={t('chat.attachFile')}
+                    accessibility-traits="button"
+                    bindtap={() => {
+                      void handlePickAndUploadAttachment('file');
+                    }}
+                  >
+                    <NavIcon name="paperclip" size={19} color={primaryIconColor} />
+                  </view>
+                </>
+              )}
             </view>
 
             <view
-              className={
-                emojiPickerOpen && !reactionPickerMessageId
-                  ? 'chat-header-orb chat-composer-icon-btn chat-composer-emoji-btn chat-header-icon-btn--active'
-                  : 'chat-header-orb chat-composer-icon-btn chat-composer-emoji-btn'
-              }
-              accessibility-element={true}
-              accessibility-label={t('chat.emojiPicker')}
-              accessibility-traits="button"
-              bindtap={handleToggleComposerEmojiPicker}
+              className={[
+                'chat-composer-card',
+                replyingTo ? 'chat-composer-card--quoting' : '',
+                composerFocused ? 'chat-composer-card--focused' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
             >
-              <NavIcon
-                name="smile"
-                size={19}
-                color={
-                  emojiPickerOpen && !reactionPickerMessageId
-                    ? selectedPillIconColor
-                    : primaryIconColor
-                }
-              />
-            </view>
+              {replyingTo && (() => {
+                const composerQuoteSender = resolveGroupMemberDisplayName(
+                  activeConversation,
+                  replyingTo.sender,
+                );
+                const composerQuoteSummary = resolveReplyPreviewSummary(
+                  replyingTo,
+                  t,
+                  locale,
+                  auth.token,
+                );
+                const composerQuoteThumbKey = `composer-quote-thumb-${replyingTo.id}`;
+                return (
+                  <view className="chat-composer-quote">
+                    <view className="chat-composer-quote-bar" />
+                    <view className="chat-composer-quote-body">
+                      <text className="chat-composer-quote-sender" text-maxline="1">
+                        {composerQuoteSender}
+                      </text>
+                      <view className="chat-composer-quote-snippet-row">
+                        {composerQuoteSummary.iconName && (
+                          <NavIcon
+                            name={composerQuoteSummary.iconName}
+                            size={13}
+                            color={mutedIconColor}
+                          />
+                        )}
+                        <text className="chat-composer-quote-snippet" text-maxline="1">
+                          {composerQuoteSummary.snippet}
+                        </text>
+                      </view>
+                    </view>
+                    {composerQuoteSummary.thumbUrl && !failedImages[composerQuoteThumbKey] && (
+                      <image
+                        className="chat-composer-quote-thumb"
+                        src={composerQuoteSummary.thumbUrl}
+                        mode="aspectFill"
+                        binderror={() => handleImageError(composerQuoteThumbKey)}
+                      />
+                    )}
+                    <view
+                      className="chat-composer-quote-close"
+                      accessibility-element={true}
+                      accessibility-label={t('chat.cancelQuote')}
+                      accessibility-traits="button"
+                      bindtap={handleCancelQuote}
+                    >
+                      <NavIcon name="close" size={16} color="var(--accent-ink)" />
+                    </view>
+                  </view>
+                );
+              })()}
 
-            <view
-              className="chat-composer-input-wrap"
-              bindtap={() => {
-                if (emojiPickerOpenRef.current) {
-                  setEmojiPickerOpen(false);
-                  setReactionPickerMessageId(null);
-                }
-              }}
-            >
-              <LynxInput
-                id="chat-message-input"
-                variant="glass-pill"
-                value={messageDraft}
-                onChange={handleDraftChange}
-                placeholder={t('chat.messagePlaceholder')}
-                maxLength={4000}
-                confirmType="send"
-                onFocus={handleComposerFocus}
-                onConfirm={(next) => {
-                  void handleSendMessage(next);
-                }}
-              />
+              <view className="chat-composer-input-row">
+                <view
+                  className="chat-composer-input-wrap"
+                  bindtap={handleComposerInputWrapTap}
+                >
+                  <LynxInput
+                    id="chat-message-input"
+                    value={messageDraft}
+                    onChange={handleComposerInputChange}
+                    selection={composerSelection}
+                    selectionVersion={composerSelectionVersion}
+                    onSelectionChange={handleComposerSelectionChange}
+                    keepFocusedVisual={emojiPickerOpen && !reactionPickerMessageId}
+                    placeholder={t('chat.messagePlaceholder')}
+                    maxLength={4000}
+                    confirmType="send"
+                    onFocus={handleComposerFocus}
+                    onBlur={handleComposerBlur}
+                    onConfirm={(next) => {
+                      void handleSendMessage(next);
+                    }}
+                  />
+                </view>
+
+                <view
+                  className={
+                    emojiPickerOpen && !reactionPickerMessageId
+                      ? 'chat-composer-inline-emoji-btn chat-composer-emoji-btn chat-composer-inline-emoji-btn--active'
+                      : 'chat-composer-inline-emoji-btn chat-composer-emoji-btn'
+                  }
+                  accessibility-element={true}
+                  accessibility-label={t('chat.emojiPicker')}
+                  accessibility-traits="button"
+                  bindtap={handleToggleComposerEmojiPicker}
+                >
+                  <NavIcon
+                    name="smile"
+                    size={20}
+                    color={
+                      emojiPickerOpen && !reactionPickerMessageId
+                        ? selectedPillIconColor
+                        : mutedIconColor
+                    }
+                  />
+                </view>
+              </view>
             </view>
 
             <view

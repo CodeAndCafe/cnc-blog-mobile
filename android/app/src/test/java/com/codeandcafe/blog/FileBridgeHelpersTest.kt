@@ -1,11 +1,15 @@
 package com.codeandcafe.blog
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.nio.charset.StandardCharsets
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class FileBridgeHelpersTest {
@@ -365,5 +369,237 @@ class FileBridgeHelpersTest {
         assertEquals("unauthorized", NativeFileBridgeHelper.mapHttpErrorCode(403))
         assertEquals("bad_request", NativeFileBridgeHelper.mapHttpErrorCode(400))
         assertEquals("http_500", NativeFileBridgeHelper.mapHttpErrorCode(500))
+    }
+
+    @Test
+    fun mediaExtensionMimeResolution_coversAllRequiredPhotoAndVideoFormats() {
+        val expected = mapOf(
+            "clip.mp4" to "video/mp4",
+            "demo.webm" to "video/webm",
+            "iphone.mov" to "video/quicktime",
+            "movie.m4v" to "video/x-m4v",
+            "legacy.3gp" to "video/3gpp",
+            "capture.mkv" to "video/x-matroska",
+            "stream.ogv" to "video/ogg",
+            "shot.heic" to "image/heic",
+            "live.heif" to "image/heif",
+            "photo.jpg" to "image/jpeg",
+            "graphic.png" to "image/png",
+            "sticker.webp" to "image/webp",
+            "loop.gif" to "image/gif",
+        )
+        for ((name, mime) in expected) {
+            assertEquals(
+                "Unexpected MIME for $name",
+                mime,
+                NativeFileBridgeHelper.resolveUploadMimeType("application/octet-stream", name),
+            )
+        }
+    }
+
+    @Test
+    fun mediaPickerPlan_selectsNativePhotoPickerOnApi33OrRExt2AndFallsBackCleanly() {
+        assertTrue(NativeFileBridgeHelper.isPhotoAndVideoAccept("image/*,video/*"))
+        assertTrue(NativeFileBridgeHelper.isPhotoAndVideoAccept("image/jpeg, video/mp4"))
+        assertFalse(NativeFileBridgeHelper.isPhotoAndVideoAccept("*/*"))
+        assertFalse(NativeFileBridgeHelper.isPhotoAndVideoAccept("image/*"))
+        assertFalse(NativeFileBridgeHelper.isPhotoAndVideoAccept("image/*,video/*,*/*"))
+        assertFalse(NativeFileBridgeHelper.isPhotoAndVideoAccept("application/pdf"))
+
+        // API 33+ with Photo Picker available -> native Photo & Video picker up to 5 items
+        val api33Plan = NativeFileBridgeHelper.resolvePickerLaunchPlan(
+            accept = "image/*,video/*",
+            sdkInt = 33,
+            rExtensionVersion = 0,
+            photoPickerActivityAvailable = true,
+        )
+        assertEquals(NativeFileBridgeHelper.PickerMode.PHOTO_AND_VIDEO_PICKER, api33Plan.mode)
+        assertEquals(listOf("image/*", "video/*"), api33Plan.mimeTypes)
+        assertEquals(5, api33Plan.maxItems)
+        assertTrue(api33Plan.allowMultiple)
+
+        // API 30-32 with R-ext >= 2 -> native Photo & Video picker up to 5 items
+        val rExtPlan = NativeFileBridgeHelper.resolvePickerLaunchPlan(
+            accept = "image/*,video/*",
+            sdkInt = 31,
+            rExtensionVersion = 2,
+            photoPickerActivityAvailable = true,
+        )
+        assertEquals(NativeFileBridgeHelper.PickerMode.PHOTO_AND_VIDEO_PICKER, rExtPlan.mode)
+        assertEquals(5, rExtPlan.maxItems)
+
+        // Older API 29 -> ACTION_OPEN_DOCUMENT multi-select with image/* and video/*
+        val api29Plan = NativeFileBridgeHelper.resolvePickerLaunchPlan(
+            accept = "image/*,video/*",
+            sdkInt = 29,
+            rExtensionVersion = 0,
+            photoPickerActivityAvailable = true,
+        )
+        assertEquals(NativeFileBridgeHelper.PickerMode.OPEN_DOCUMENT_MEDIA_MULTI, api29Plan.mode)
+        assertEquals(listOf("image/*", "video/*"), api29Plan.mimeTypes)
+        assertEquals(5, api29Plan.maxItems)
+        assertTrue(api29Plan.allowMultiple)
+
+        // API 34 when Photo Picker activity cannot resolve -> fallback to OPEN_DOCUMENT_MEDIA_MULTI
+        val unavailableFallbackPlan = NativeFileBridgeHelper.resolvePickerLaunchPlan(
+            accept = "image/*,video/*",
+            sdkInt = 34,
+            rExtensionVersion = 7,
+            photoPickerActivityAvailable = false,
+        )
+        assertEquals(
+            NativeFileBridgeHelper.PickerMode.OPEN_DOCUMENT_MEDIA_MULTI,
+            unavailableFallbackPlan.mode,
+        )
+
+        // General file picker (*/*) and single-image cover picker (image/*) remain single document
+        val filePlan = NativeFileBridgeHelper.resolvePickerLaunchPlan(
+            accept = "*/*",
+            sdkInt = 35,
+        )
+        assertEquals(NativeFileBridgeHelper.PickerMode.OPEN_DOCUMENT_SINGLE, filePlan.mode)
+        assertEquals(listOf("*/*"), filePlan.mimeTypes)
+        assertEquals(1, filePlan.maxItems)
+        assertFalse(filePlan.allowMultiple)
+
+        val coverPlan = NativeFileBridgeHelper.resolvePickerLaunchPlan(
+            accept = "image/*",
+            sdkInt = 35,
+        )
+        assertEquals(NativeFileBridgeHelper.PickerMode.OPEN_DOCUMENT_SINGLE, coverPlan.mode)
+        assertEquals(listOf("image/*"), coverPlan.mimeTypes)
+        assertFalse(coverPlan.allowMultiple)
+
+        // Deduplicates and caps picked items to 5
+        val capped = NativeFileBridgeHelper.capAndDeduplicatePicked(
+            listOf("u1", "u2", "u2", "u3", "u4", "u5", "u6", "u7"),
+        )
+        assertEquals(listOf("u1", "u2", "u3", "u4", "u5"), capped)
+    }
+
+    @Test
+    fun writeMultipartRequestBody_streamsMultipleMediaFilesWithExtraFieldsAndEnforcesLimits() {
+        val out = ByteArrayOutputStream()
+        val photoBytes = "fake-jpeg-data".toByteArray(StandardCharsets.UTF_8)
+        val videoBytes = "fake-mp4-video-stream".toByteArray(StandardCharsets.UTF_8)
+        val webmBytes = "fake-webm-clip".toByteArray(StandardCharsets.UTF_8)
+        val sources = listOf(
+            NativeFileBridgeHelper.MultipartFileSource(
+                fileName = "sunset.jpg",
+                mimeType = "image/jpeg",
+                reportedSize = photoBytes.size.toLong(),
+                openStream = { ByteArrayInputStream(photoBytes) },
+            ),
+            NativeFileBridgeHelper.MultipartFileSource(
+                fileName = "reel.mp4",
+                mimeType = "video/mp4",
+                reportedSize = videoBytes.size.toLong(),
+                openStream = { ByteArrayInputStream(videoBytes) },
+            ),
+            NativeFileBridgeHelper.MultipartFileSource(
+                fileName = "clip.webm",
+                mimeType = "video/webm",
+                reportedSize = webmBytes.size.toLong(),
+                openStream = { ByteArrayInputStream(webmBytes) },
+            ),
+        )
+
+        val summary = NativeFileBridgeHelper.writeMultipartRequestBody(
+            out = out,
+            boundary = "TestBoundary123",
+            extraFields = linkedMapOf(
+                "content" to "Weekend photos and clips",
+                "replyToMessageId" to "550e8400-e29b-41d4-a716-446655440999",
+            ),
+            fieldName = "file",
+            sources = sources,
+            maxPerFileBytes = NativeFileBridgeHelper.HARD_MAX_UPLOAD_BYTES,
+            maxTotalBytes = NativeFileBridgeHelper.MAX_TOTAL_UPLOAD_BYTES,
+        )
+
+        assertEquals(3, summary.fileCount)
+        assertEquals("sunset.jpg", summary.firstFileName)
+        assertEquals("image/jpeg", summary.firstMimeType)
+        assertEquals(
+            (photoBytes.size + videoBytes.size + webmBytes.size).toLong(),
+            summary.totalBytes,
+        )
+
+        val bodyText = out.toString(StandardCharsets.UTF_8.name())
+        assertTrue(bodyText.contains("name=\"content\"\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nWeekend photos and clips\r\n"))
+        assertTrue(bodyText.contains("name=\"replyToMessageId\"\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n550e8400-e29b-41d4-a716-446655440999\r\n"))
+        assertTrue(bodyText.contains("name=\"file\"; filename=\"sunset.jpg\"\r\nContent-Type: image/jpeg\r\n\r\nfake-jpeg-data\r\n"))
+        assertTrue(bodyText.contains("name=\"file\"; filename=\"reel.mp4\"\r\nContent-Type: video/mp4\r\n\r\nfake-mp4-video-stream\r\n"))
+        assertTrue(bodyText.contains("name=\"file\"; filename=\"clip.webm\"\r\nContent-Type: video/webm\r\n\r\nfake-webm-clip\r\n"))
+        assertTrue(bodyText.endsWith("--TestBoundary123--\r\n"))
+
+        // Precheck enforces 50 MB per-file ceiling and 100 MB multi-file total ceiling
+        val oversizedPerFile = NativeFileBridgeHelper.validateMultipartSources(
+            sources = listOf(
+                NativeFileBridgeHelper.MultipartFileSource(
+                    fileName = "huge.mp4",
+                    mimeType = "video/mp4",
+                    reportedSize = NativeFileBridgeHelper.HARD_MAX_UPLOAD_BYTES + 1L,
+                    openStream = { null },
+                ),
+            ),
+            maxPerFileBytes = NativeFileBridgeHelper.HARD_MAX_UPLOAD_BYTES,
+        )
+        assertEquals("file_too_large", oversizedPerFile?.first)
+
+        val oversizedTotal = NativeFileBridgeHelper.validateMultipartSources(
+            sources = listOf(
+                NativeFileBridgeHelper.MultipartFileSource(
+                    fileName = "v1.mp4",
+                    mimeType = "video/mp4",
+                    reportedSize = 45_000_000L,
+                    openStream = { null },
+                ),
+                NativeFileBridgeHelper.MultipartFileSource(
+                    fileName = "v2.mp4",
+                    mimeType = "video/mp4",
+                    reportedSize = 45_000_000L,
+                    openStream = { null },
+                ),
+                NativeFileBridgeHelper.MultipartFileSource(
+                    fileName = "v3.mp4",
+                    mimeType = "video/mp4",
+                    reportedSize = 20_000_000L,
+                    openStream = { null },
+                ),
+            ),
+            maxPerFileBytes = NativeFileBridgeHelper.HARD_MAX_UPLOAD_BYTES,
+            maxTotalBytes = NativeFileBridgeHelper.MAX_TOTAL_UPLOAD_BYTES,
+        )
+        assertEquals("total_too_large", oversizedTotal?.first)
+
+        // Streaming enforces total cap even when reportedSize is null
+        try {
+            NativeFileBridgeHelper.writeMultipartRequestBody(
+                out = ByteArrayOutputStream(),
+                boundary = "CapBoundary",
+                extraFields = emptyMap(),
+                fieldName = "file",
+                sources = listOf(
+                    NativeFileBridgeHelper.MultipartFileSource(
+                        fileName = "a.bin",
+                        mimeType = "application/octet-stream",
+                        reportedSize = null,
+                        openStream = { ByteArrayInputStream(ByteArray(12)) },
+                    ),
+                    NativeFileBridgeHelper.MultipartFileSource(
+                        fileName = "b.bin",
+                        mimeType = "application/octet-stream",
+                        reportedSize = null,
+                        openStream = { ByteArrayInputStream(ByteArray(12)) },
+                    ),
+                ),
+                maxPerFileBytes = 20L,
+                maxTotalBytes = 20L,
+            )
+            fail("Expected TotalTooLargeException when streaming exceeds maxTotalBytes")
+        } catch (_: NativeFileBridgeHelper.TotalTooLargeException) {
+            // Expected
+        }
     }
 }

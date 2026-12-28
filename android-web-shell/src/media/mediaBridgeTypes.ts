@@ -138,3 +138,27 @@ export function parseMediaViewerRequest(
     locale: normalizeMediaViewerLocale(data.locale, fallbackLocale),
   };
 }
+
+export function resolveAuthenticatedInlineUrl(item: MediaViewerItem): string {
+  const raw = item.inlineUrl.trim();
+  if (!raw || !item.token) {
+    return raw;
+  }
+  try {
+    const isAbsolute = /^https?:\/\//i.test(raw);
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://api.codeandcafe.com';
+    const parsed = new URL(raw, isAbsolute ? undefined : origin);
+    if (!parsed.searchParams.has('inline')) {
+      parsed.searchParams.set('inline', '1');
+    }
+    if (!parsed.searchParams.has('token')) {
+      parsed.searchParams.set('token', item.token);
+    }
+    return isAbsolute ? parsed.toString() : `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    return raw;
+  }
+}

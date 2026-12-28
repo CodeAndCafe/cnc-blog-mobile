@@ -279,7 +279,7 @@ function AppShell() {
       case 'about':
         return <AboutScreen />;
       case 'login':
-        return <LoginScreen />;
+        return <LoginScreen initialUsername={route.prefillUsername} />;
       case 'register':
         return <CreateAccountScreen />;
       case 'forgot-password':

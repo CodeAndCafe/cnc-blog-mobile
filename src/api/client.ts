@@ -31,6 +31,8 @@ import type {
   IChatReactionSummary,
   IChatReactionToggleResponse,
   IChatReadResponse,
+  IChatReplyAttachmentPreview,
+  IChatReplyPreview,
   IChatSticker,
   IChatStickerCatalogResponse,
   IChatStickerPack,
@@ -66,6 +68,8 @@ import type {
   IPublicCvResponse,
   IPublicCvUser,
   IRegisterResponse,
+  IResendVerificationPayload,
+  IResendVerificationResponse,
   ISendChatMessagePayload,
   ISendChatMessageResponse,
   ISharedPostPreview,
@@ -73,6 +77,7 @@ import type {
   IUpdatePostResponse,
   IUploadImageResponse,
   IUserProfile,
+  IVerifyEmailResponse,
   LanguageCode,
   MediaViewerItem,
   NotificationStreamPayload,
@@ -113,6 +118,8 @@ export const API_ENDPOINTS = {
   CREATE_USER: '/api/users',
   LOGIN: '/api/users/login',
   FORGOT_PASSWORD: '/api/auth/forgot-password',
+  VERIFY_EMAIL: '/api/auth/verify-email',
+  RESEND_VERIFICATION: '/api/auth/resend-verification',
   PROFILE: '/api/users/profile',
   ME_CV: '/api/me/cv',
   ME_POSTS: '/api/me/posts',
@@ -141,6 +148,8 @@ const SAFE_RASTER_DATA_URI_REGEX =
 export class ApiError extends Error {
   status: number;
   code?: string;
+  requiresVerification?: boolean;
+  email?: string;
   retryAfterMs?: number;
   details?: unknown;
 
@@ -150,10 +159,22 @@ export class ApiError extends Error {
     this.status = status;
     this.details = details;
     if (details && typeof details === 'object') {
-      const rec = details as { code?: unknown; error?: unknown; retryAfterMs?: unknown };
+      const rec = details as {
+        code?: unknown;
+        error?: unknown;
+        requiresVerification?: unknown;
+        email?: unknown;
+        retryAfterMs?: unknown;
+      };
       const maybeCode = rec.code ?? rec.error;
       if (typeof maybeCode === 'string' && maybeCode.trim().length > 0) {
         this.code = maybeCode.trim();
+      }
+      if (typeof rec.requiresVerification === 'boolean') {
+        this.requiresVerification = rec.requiresVerification;
+      }
+      if (typeof rec.email === 'string' && rec.email.trim().length > 0) {
+        this.email = rec.email.trim();
       }
       if (
         typeof rec.retryAfterMs === 'number' &&
@@ -797,6 +818,8 @@ async function apiRequest<T>(path: string, options: RequestOptions = {}): Promis
     const isAuthCredentialEndpoint =
       normalizedPath === API_ENDPOINTS.LOGIN ||
       normalizedPath === API_ENDPOINTS.CREATE_USER ||
+      normalizedPath === API_ENDPOINTS.VERIFY_EMAIL ||
+      normalizedPath === API_ENDPOINTS.RESEND_VERIFICATION ||
       normalizedPath === API_ENDPOINTS.AUTH_LOGOUT;
 
     if (response.status === 401 && Boolean(effectiveToken) && !isAuthCredentialEndpoint) {
@@ -1093,9 +1116,63 @@ export async function getCategories(query: string): Promise<string[]> {
 }
 
 export async function registerUser(payload: ICreateAccountPayload): Promise<IRegisterResponse> {
-  return apiRequest<IRegisterResponse>(API_ENDPOINTS.CREATE_USER, {
+  const raw = await apiRequest<Partial<IRegisterResponse>>(API_ENDPOINTS.CREATE_USER, {
     method: 'POST',
     body: payload,
+  });
+  return {
+    message: typeof raw?.message === 'string' ? raw.message : '',
+    requiresVerification: Boolean(raw?.requiresVerification),
+    ...(typeof raw?.email === 'string' && raw.email.trim().length > 0
+      ? { email: raw.email.trim() }
+      : {}),
+    ...(typeof raw?.verificationSent === 'boolean'
+      ? { verificationSent: raw.verificationSent }
+      : {}),
+    ...(typeof raw?.expiresInHours === 'number' && Number.isFinite(raw.expiresInHours)
+      ? { expiresInHours: raw.expiresInHours }
+      : {}),
+  };
+}
+
+export async function verifyEmailToken(
+  token: string,
+  locale?: LanguageCode | string,
+): Promise<IVerifyEmailResponse> {
+  const normalizedLocale =
+    typeof locale === 'string' && locale.trim().length > 0 ? locale.trim() : 'vi';
+  return apiRequest<IVerifyEmailResponse>(API_ENDPOINTS.VERIFY_EMAIL, {
+    method: 'POST',
+    body: {
+      token: token.trim(),
+      locale: normalizedLocale,
+    },
+    token: null,
+  });
+}
+
+export async function resendVerificationEmail(
+  payload: IResendVerificationPayload,
+): Promise<IResendVerificationResponse> {
+  const body: Record<string, string> = {
+    locale:
+      typeof payload.locale === 'string' && payload.locale.trim().length > 0
+        ? payload.locale.trim()
+        : 'vi',
+  };
+  if (typeof payload.email === 'string' && payload.email.trim().length > 0) {
+    body.email = payload.email.trim();
+  }
+  if (typeof payload.username === 'string' && payload.username.trim().length > 0) {
+    body.username = payload.username.trim();
+  }
+  if (typeof payload.identifier === 'string' && payload.identifier.trim().length > 0) {
+    body.identifier = payload.identifier.trim();
+  }
+  return apiRequest<IResendVerificationResponse>(API_ENDPOINTS.RESEND_VERIFICATION, {
+    method: 'POST',
+    body,
+    token: null,
   });
 }
 
@@ -2162,6 +2239,8 @@ export const SAFE_CHAT_VIDEO_MIMES = new Set<string>([
   'video/quicktime',
   'video/ogg',
   'video/x-m4v',
+  'video/3gpp',
+  'video/x-matroska',
 ]);
 
 export const SAFE_CHAT_IMAGE_MIMES = new Set<string>([
@@ -2170,6 +2249,8 @@ export const SAFE_CHAT_IMAGE_MIMES = new Set<string>([
   'image/webp',
   'image/gif',
   'image/avif',
+  'image/heic',
+  'image/heif',
 ]);
 
 function normalizeMimeTypeBase(mimeType?: string | null): string {
@@ -2424,6 +2505,65 @@ export async function getChatStickers(): Promise<IChatStickerCatalogResponse> {
   return { packs };
 }
 
+export function normalizeChatReplyAttachmentPreview(
+  raw: Partial<IChatReplyAttachmentPreview> | null | undefined,
+): IChatReplyAttachmentPreview | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  const downloadUrl = typeof raw.downloadUrl === 'string' ? raw.downloadUrl.trim() : '';
+  if (!id && !downloadUrl) {
+    return null;
+  }
+  const mimeType =
+    typeof raw.mimeType === 'string' && raw.mimeType.trim()
+      ? raw.mimeType.trim()
+      : 'application/octet-stream';
+  return {
+    id,
+    fileName: typeof raw.fileName === 'string' && raw.fileName.trim() ? raw.fileName.trim() : 'file',
+    mimeType,
+    kind: normalizeChatAttachmentKind(raw.kind, mimeType),
+    downloadUrl: downloadUrl || (id ? `${API_ENDPOINTS.CHAT}/attachments/${id}/download` : ''),
+  };
+}
+
+export function normalizeChatReplyPreview(
+  raw: Partial<IChatReplyPreview> | null | undefined,
+): IChatReplyPreview | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '';
+  if (!id) {
+    return null;
+  }
+  const sticker = normalizeChatSticker(raw.sticker);
+  const sharedPostTitle =
+    typeof raw.sharedPostTitle === 'string' && raw.sharedPostTitle.trim().length > 0
+      ? raw.sharedPostTitle.trim()
+      : null;
+  const firstAttachment = normalizeChatReplyAttachmentPreview(raw.firstAttachment);
+  const rawAttachmentCount =
+    typeof raw.attachmentCount === 'number' && Number.isFinite(raw.attachmentCount) && raw.attachmentCount > 0
+      ? Math.floor(raw.attachmentCount)
+      : firstAttachment
+        ? 1
+        : 0;
+
+  return {
+    id,
+    sender: normalizeChatUser(raw.sender),
+    content: typeof raw.content === 'string' ? raw.content : '',
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : '',
+    ...(sticker ? { sticker } : {}),
+    ...(sharedPostTitle ? { sharedPostTitle } : {}),
+    ...(rawAttachmentCount > 0 ? { attachmentCount: rawAttachmentCount } : {}),
+    ...(firstAttachment ? { firstAttachment } : {}),
+  };
+}
+
 export function normalizeChatMessage(
   raw: Partial<IChatMessage> | null | undefined,
 ): IChatMessage {
@@ -2434,6 +2574,11 @@ export function normalizeChatMessage(
     : [];
   const reactions = normalizeChatReactions(raw?.reactions);
   const sticker = normalizeChatSticker(raw?.sticker);
+  const replyTo = normalizeChatReplyPreview(raw?.replyTo);
+  const rawReplyToMessageId =
+    typeof raw?.replyToMessageId === 'string' && raw.replyToMessageId.trim().length > 0
+      ? raw.replyToMessageId.trim()
+      : replyTo?.id ?? '';
 
   return {
     id: typeof raw?.id === 'string' ? raw.id : '',
@@ -2444,6 +2589,8 @@ export function normalizeChatMessage(
     ...(attachments.length > 0 ? { attachments } : {}),
     ...(reactions.length > 0 ? { reactions } : {}),
     ...(sticker ? { sticker } : {}),
+    ...(rawReplyToMessageId ? { replyToMessageId: rawReplyToMessageId } : {}),
+    ...(replyTo ? { replyTo } : {}),
     createdAt: typeof raw?.createdAt === 'string' ? raw.createdAt : '',
   };
 }
@@ -2729,6 +2876,9 @@ export async function sendChatMessage(
   }
   if (typeof payload.stickerId === 'string' && payload.stickerId.trim().length > 0) {
     body.stickerId = payload.stickerId.trim();
+  }
+  if (typeof payload.replyToMessageId === 'string' && payload.replyToMessageId.trim().length > 0) {
+    body.replyToMessageId = payload.replyToMessageId.trim();
   }
   const raw = await apiRequest<Partial<ISendChatMessageResponse>>(
     `${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(conversationId)}/messages`,

@@ -9,6 +9,7 @@ import {
   logoutAuth,
   registerUser,
   requestPasswordReset,
+  resendVerificationEmail,
   resolveMediaUrl,
 } from '../api/client';
 import { BrandLogo } from '../components/BrandLogo';
@@ -69,6 +70,8 @@ export const RESERVED_USERNAMES: ReadonlySet<string> = new Set([
   'login',
   'create-account',
   'forgot-password',
+  'verify-email',
+  'activate',
   'about',
   'new-post',
   'edit-post',
@@ -103,6 +106,8 @@ const DEFAULT_DOB = '2000-01-01';
 const MIN_PASSWORD_LENGTH = 6;
 const INITIAL_VISIBLE_POSTS = 4;
 const USER_ID_COPIED_DURATION_MS = 2000;
+const RESEND_COOLDOWN_SECONDS = 60;
+const DEFAULT_ACTIVATION_EXPIRY_HOURS = 24;
 const RAUTHY_RECOVERY_URL = 'https://sso.codeandcafe.com';
 const RAUTHY_ACCOUNT_PORTAL_URL = 'https://sso.codeandcafe.com/auth/v1/account?v=info';
 const WEB_SITE_BASE_URL = 'https://codeandcafe.com';
@@ -173,6 +178,32 @@ function getInitials(name?: string | null): string {
   return cleaned.slice(0, 2).toUpperCase();
 }
 
+function isEmailNotVerifiedError(err: unknown, expectedStatus: 403 | 409): err is ApiError {
+  return (
+    err instanceof ApiError &&
+    err.status === expectedStatus &&
+    (err.code === 'EMAIL_NOT_VERIFIED' || err.requiresVerification === true)
+  );
+}
+
+function useCooldownSeconds() {
+  const [secondsLeft, setSecondsLeft] = useState(0);
+
+  useEffect(() => {
+    if (secondsLeft <= 0) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setSecondsLeft((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [secondsLeft]);
+
+  return [secondsLeft, setSecondsLeft] as const;
+}
+
 function localizeAuthError(
   err: unknown,
   t: TranslateFn,
@@ -185,6 +216,9 @@ function localizeAuthError(
     }
     if (err.status === 401 && context === 'login') {
       return t('pages.login.error_invalid_credentials');
+    }
+    if (err.status === 403 && isEmailNotVerifiedError(err, 403)) {
+      return t('pages.login.unverified_title');
     }
     if (err.status === 409) {
       return context === 'register'
@@ -1140,31 +1174,72 @@ function SystemSectionCard({ userId }: SystemSectionCardProps) {
   );
 }
 
-export function LoginScreen() {
-  const { t, auth, navigateAuth, navigateReplace, openExternalUrl } = useApp();
+interface UnverifiedLoginNotice {
+  identifier: string;
+  maskedEmail?: string;
+}
+
+export interface LoginScreenProps {
+  initialUsername?: string;
+}
+
+export function LoginScreen({ initialUsername }: LoginScreenProps = {}) {
+  const { t, locale, auth, navigateAuth, navigateReplace, openExternalUrl } = useApp();
 
   const primaryIconColor = 'var(--color-01)';
   const mutedIconColor = 'var(--ink-muted)';
 
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(initialUsername ?? '');
   const [password, setPassword] = useState('');
   const [usernameError, setUsernameError] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [errorBanner, setErrorBanner] = useState('');
   const [ssoInfoBanner, setSsoInfoBanner] = useState('');
+  const [unverifiedBanner, setUnverifiedBanner] = useState<UnverifiedLoginNotice | null>(null);
+  const [resendingActivation, setResendingActivation] = useState(false);
+  const [resendCooldown, setResendCooldown] = useCooldownSeconds();
+  const [resendSuccess, setResendSuccess] = useState('');
+  const [resendError, setResendError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [ssoLoading, setSsoLoading] = useState(false);
+
+  const isMountedRef = useRef(true);
+  const lastPrefillRef = useRef<string | undefined>(initialUsername);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initialUsername && initialUsername !== lastPrefillRef.current) {
+      lastPrefillRef.current = initialUsername;
+      setUsername(initialUsername);
+      setUsernameError('');
+      setErrorBanner('');
+      setUnverifiedBanner(null);
+      setResendSuccess('');
+      setResendError('');
+      setResendCooldown(0);
+    }
+  }, [initialUsername, setResendCooldown]);
 
   const handleUsernameChange = useCallback(
     (val: string) => {
       setUsername(val);
       setUsernameError('');
       setErrorBanner('');
+      setUnverifiedBanner(null);
+      setResendSuccess('');
+      setResendError('');
+      setResendCooldown(0);
       if (auth.sessionExpired) {
         auth.dismissSessionExpired();
       }
     },
-    [auth],
+    [auth, setResendCooldown],
   );
 
   const handlePasswordChange = useCallback(
@@ -1192,6 +1267,7 @@ export function LoginScreen() {
       setUsernameError(hasUsername ? '' : t('pages.login.validation_required'));
       setPasswordError(hasPassword ? '' : t('pages.login.validation_required'));
       setErrorBanner(t('pages.login.validation_required'));
+      setUnverifiedBanner(null);
       return;
     }
 
@@ -1200,6 +1276,9 @@ export function LoginScreen() {
     setPasswordError('');
     setErrorBanner('');
     setSsoInfoBanner('');
+    setUnverifiedBanner(null);
+    setResendSuccess('');
+    setResendError('');
 
     try {
       const res = await loginUser({
@@ -1223,11 +1302,66 @@ export function LoginScreen() {
 
       navigateReplace('profile');
     } catch (err) {
-      setErrorBanner(localizeAuthError(err, t, 'pages.login.login_failed', 'login'));
+      if (isEmailNotVerifiedError(err, 403)) {
+        setErrorBanner('');
+        setUnverifiedBanner({
+          identifier: trimmedUsername,
+          ...(err.email ? { maskedEmail: err.email } : {}),
+        });
+      } else {
+        setErrorBanner(localizeAuthError(err, t, 'pages.login.login_failed', 'login'));
+      }
     } finally {
-      setSubmitting(false);
+      if (isMountedRef.current) {
+        setSubmitting(false);
+      }
     }
   }, [submitting, username, password, t, auth, navigateReplace]);
+
+  const handleResendActivation = useCallback(async () => {
+    if (!unverifiedBanner || resendingActivation || resendCooldown > 0) {
+      return;
+    }
+    const identifier = username.trim() || unverifiedBanner.identifier;
+    if (!identifier) {
+      return;
+    }
+
+    setResendingActivation(true);
+    setResendError('');
+    setResendSuccess('');
+    try {
+      await resendVerificationEmail({
+        identifier,
+        locale,
+      });
+      if (!isMountedRef.current) {
+        return;
+      }
+      setResendSuccess(t('pages.login.resend_success'));
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
+    } catch (err) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (err instanceof ApiError && err.retryAfterMs && err.retryAfterMs > 0) {
+        setResendCooldown(Math.max(1, Math.ceil(err.retryAfterMs / 1000)));
+      }
+      setResendError(localizeAuthError(err, t, 'pages.login.resend_failed', 'login'));
+    } finally {
+      if (isMountedRef.current) {
+        setResendingActivation(false);
+      }
+    }
+  }, [
+    unverifiedBanner,
+    resendingActivation,
+    resendCooldown,
+    username,
+    locale,
+    t,
+    setResendCooldown,
+  ]);
 
   const handleRauthySso = useCallback(async () => {
     if (ssoLoading) {
@@ -1275,6 +1409,66 @@ export function LoginScreen() {
                 bindtap={() => auth.dismissSessionExpired()}
               >
                 <NavIcon name="close" size={16} color={primaryIconColor} />
+              </view>
+            </view>
+          )}
+
+          {unverifiedBanner && (
+            <view className="status-banner auth-unverified-banner">
+              <view className="auth-unverified-header">
+                <view className="auth-unverified-icon">
+                  <NavIcon name="alert-circle" size={17} color="var(--warning-ink)" />
+                </view>
+                <text className="auth-unverified-title">{t('pages.login.unverified_title')}</text>
+              </view>
+
+              <text className="auth-unverified-desc">
+                {unverifiedBanner.maskedEmail
+                  ? t('pages.login.unverified_desc_with_email', {
+                      email: unverifiedBanner.maskedEmail,
+                    })
+                  : t('pages.login.unverified_desc')}
+              </text>
+
+              {!!resendSuccess && (
+                <view className="auth-unverified-feedback auth-unverified-feedback--success">
+                  <NavIcon name="check" size={14} color="var(--success-ink)" />
+                  <text className="auth-unverified-feedback-text auth-unverified-feedback-text--success">
+                    {resendSuccess}
+                  </text>
+                </view>
+              )}
+
+              {!!resendError && (
+                <view className="auth-unverified-feedback auth-unverified-feedback--error">
+                  <NavIcon name="alert-circle" size={14} color="var(--danger-ink)" />
+                  <text className="auth-unverified-feedback-text auth-unverified-feedback-text--error">
+                    {resendError}
+                  </text>
+                </view>
+              )}
+
+              <view
+                className={
+                  resendingActivation || resendCooldown > 0
+                    ? 'auth-unverified-resend-btn auth-unverified-resend-btn--disabled'
+                    : 'auth-unverified-resend-btn'
+                }
+                accessibility-element={true}
+                accessibility-label={t('pages.login.resend_activation_btn')}
+                accessibility-traits="button"
+                bindtap={() => {
+                  void handleResendActivation();
+                }}
+              >
+                <NavIcon name="mail" size={15} color="var(--warning-ink)" />
+                <text className="auth-unverified-resend-text" text-maxline="1">
+                  {resendingActivation
+                    ? t('pages.login.resending_activation')
+                    : resendCooldown > 0
+                      ? t('pages.login.resend_cooldown', { seconds: resendCooldown })
+                      : t('pages.login.resend_activation_btn')}
+                </text>
               </view>
             </view>
           )}
@@ -1396,8 +1590,15 @@ interface RegisterFieldErrors {
   confirmPassword?: string;
 }
 
+interface PendingActivationState {
+  email: string;
+  username: string;
+  expiresInHours: number;
+  alreadyRegisteredUnverified: boolean;
+}
+
 export function CreateAccountScreen() {
-  const { t, navigateReplace } = useApp();
+  const { t, locale, navigateReplace } = useApp();
 
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
@@ -1414,6 +1615,19 @@ export function CreateAccountScreen() {
   const [successBanner, setSuccessBanner] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [registered, setRegistered] = useState(false);
+  const [pendingActivation, setPendingActivation] = useState<PendingActivationState | null>(null);
+  const [resendingActivation, setResendingActivation] = useState(false);
+  const [resendCooldown, setResendCooldown] = useCooldownSeconds();
+  const [resendSuccess, setResendSuccess] = useState('');
+  const [resendError, setResendError] = useState('');
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const clearFieldError = useCallback((field: keyof RegisterFieldErrors) => {
     setFieldErrors((prev) => {
@@ -1437,7 +1651,7 @@ export function CreateAccountScreen() {
   );
 
   const handleRegister = useCallback(async () => {
-    if (submitting || registered) {
+    if (submitting || registered || pendingActivation) {
       return;
     }
 
@@ -1512,7 +1726,7 @@ export function CreateAccountScreen() {
     setSuccessBanner('');
 
     try {
-      await registerUser({
+      const res = await registerUser({
         username: trimmedUsername,
         fullName: trimmedFullName,
         email: trimmedEmail,
@@ -1520,18 +1734,59 @@ export function CreateAccountScreen() {
         avatarImageUrl: trimmedAvatarUrl,
         password,
         confirmPassword,
+        locale,
       });
 
-      setRegistered(true);
-      setSuccessBanner(t('pages.register.success_message'));
+      if (!isMountedRef.current) {
+        return;
+      }
+
+      if (res.requiresVerification) {
+        const verifiedTargetEmail =
+          res.email && !res.email.includes('*') ? res.email : trimmedEmail;
+        setPendingActivation({
+          email: verifiedTargetEmail || trimmedEmail,
+          username: trimmedUsername,
+          expiresInHours:
+            typeof res.expiresInHours === 'number' && res.expiresInHours > 0
+              ? res.expiresInHours
+              : DEFAULT_ACTIVATION_EXPIRY_HOURS,
+          alreadyRegisteredUnverified: false,
+        });
+        setResendSuccess('');
+        setResendError('');
+        setResendCooldown(0);
+      } else {
+        setRegistered(true);
+        setSuccessBanner(t('pages.register.success_message'));
+      }
     } catch (err) {
-      setErrorBanner(localizeAuthError(err, t, 'pages.register.failed_message', 'register'));
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (isEmailNotVerifiedError(err, 409)) {
+        setErrorBanner('');
+        setPendingActivation({
+          email: trimmedEmail || err.email || '',
+          username: trimmedUsername,
+          expiresInHours: DEFAULT_ACTIVATION_EXPIRY_HOURS,
+          alreadyRegisteredUnverified: true,
+        });
+        setResendSuccess('');
+        setResendError('');
+        setResendCooldown(0);
+      } else {
+        setErrorBanner(localizeAuthError(err, t, 'pages.register.failed_message', 'register'));
+      }
     } finally {
-      setSubmitting(false);
+      if (isMountedRef.current) {
+        setSubmitting(false);
+      }
     }
   }, [
     submitting,
     registered,
+    pendingActivation,
     username,
     fullName,
     email,
@@ -1539,8 +1794,173 @@ export function CreateAccountScreen() {
     avatarImageUrl,
     password,
     confirmPassword,
+    locale,
     t,
+    setResendCooldown,
   ]);
+
+  const handleResendActivation = useCallback(async () => {
+    if (!pendingActivation || resendingActivation || resendCooldown > 0) {
+      return;
+    }
+    setResendingActivation(true);
+    setResendError('');
+    setResendSuccess('');
+    try {
+      await resendVerificationEmail({
+        email: pendingActivation.email,
+        locale,
+      });
+      if (!isMountedRef.current) {
+        return;
+      }
+      setResendSuccess(
+        t('pages.register.resendSuccess', { email: pendingActivation.email }),
+      );
+      setResendCooldown(RESEND_COOLDOWN_SECONDS);
+    } catch (err) {
+      if (!isMountedRef.current) {
+        return;
+      }
+      if (err instanceof ApiError && err.retryAfterMs && err.retryAfterMs > 0) {
+        setResendCooldown(Math.max(1, Math.ceil(err.retryAfterMs / 1000)));
+      }
+      setResendError(localizeAuthError(err, t, 'pages.register.resendFailed', 'register'));
+    } finally {
+      if (isMountedRef.current) {
+        setResendingActivation(false);
+      }
+    }
+  }, [pendingActivation, resendingActivation, resendCooldown, locale, t, setResendCooldown]);
+
+  if (pendingActivation) {
+    return (
+      <scroll-view className="screen-scroll" scroll-orientation="vertical">
+        <view className="screen-container auth-screen auth-screen--centered">
+          <view className="card-surface auth-card auth-verify-card">
+            <view className="auth-brand-header auth-verify-header">
+              <view className="auth-verify-badge">
+                <NavIcon name="mail" size={28} color="var(--accent-ink)" />
+              </view>
+              <text className="auth-card-title">{t('pages.register.verifyTitle')}</text>
+              <text className="auth-card-subtitle">{t('pages.register.verifySubtitle')}</text>
+            </view>
+
+            {pendingActivation.alreadyRegisteredUnverified && (
+              <view className="status-banner auth-verify-notice">
+                <view className="auth-verify-notice-row">
+                  <NavIcon name="alert-circle" size={16} color="var(--warning-ink)" />
+                  <text className="status-banner-text auth-verify-notice-text">
+                    {t('pages.register.verifyAlreadyPendingNotice')}
+                  </text>
+                </view>
+              </view>
+            )}
+
+            <view className="auth-verify-email-box">
+              <text className="auth-verify-email-label">
+                {t('pages.register.verifyEmailLabel')}
+              </text>
+              <text className="auth-verify-email-value">{pendingActivation.email}</text>
+            </view>
+
+            <view className="auth-verify-hints">
+              <view className="auth-verify-hint-row">
+                <view className="auth-verify-hint-dot" />
+                <text className="auth-verify-hint-text">
+                  {t('pages.register.verifyExpiryHint', {
+                    hours: pendingActivation.expiresInHours,
+                  })}
+                </text>
+              </view>
+              <view className="auth-verify-hint-row">
+                <view className="auth-verify-hint-dot" />
+                <text className="auth-verify-hint-text">{t('pages.register.verifySpamHint')}</text>
+              </view>
+            </view>
+
+            {!!resendSuccess && (
+              <view className="status-banner status-banner--success auth-verify-feedback">
+                <NavIcon name="check" size={15} color="var(--success-ink)" />
+                <text className="status-banner-text status-banner-text--success auth-verify-feedback-text">
+                  {resendSuccess}
+                </text>
+              </view>
+            )}
+
+            {!!resendError && (
+              <view className="status-banner status-banner--error auth-verify-feedback">
+                <NavIcon name="alert-circle" size={15} color="var(--danger-ink)" />
+                <text className="status-banner-text status-banner-text--error auth-verify-feedback-text">
+                  {resendError}
+                </text>
+              </view>
+            )}
+
+            <view className="auth-action-stack">
+              <view
+                className="btn-primary"
+                accessibility-element={true}
+                accessibility-label={t('pages.register.activatedSignInBtn')}
+                accessibility-traits="button"
+                bindtap={() =>
+                  navigateReplace(
+                    pendingActivation.username
+                      ? { name: 'login', prefillUsername: pendingActivation.username }
+                      : 'login',
+                  )
+                }
+              >
+                <text className="btn-primary-text" text-maxline="1">
+                  {t('pages.register.activatedSignInBtn')}
+                </text>
+              </view>
+
+              <view
+                className={
+                  resendingActivation || resendCooldown > 0
+                    ? 'btn-outline auth-verify-resend-btn btn-primary--disabled'
+                    : 'btn-outline auth-verify-resend-btn'
+                }
+                accessibility-element={true}
+                accessibility-label={t('pages.register.resendActivationBtn')}
+                accessibility-traits="button"
+                bindtap={() => {
+                  void handleResendActivation();
+                }}
+              >
+                <NavIcon name="mail" size={16} color="var(--color-01)" />
+                <text className="btn-outline-text" text-maxline="1">
+                  {resendingActivation
+                    ? t('pages.register.resendingActivation')
+                    : resendCooldown > 0
+                      ? t('pages.register.resendCooldown', { seconds: resendCooldown })
+                      : t('pages.register.resendActivationBtn')}
+                </text>
+              </view>
+            </view>
+
+            <view className="auth-footer-row">
+              <view
+                className="auth-text-link-hit"
+                accessibility-element={true}
+                accessibility-label={t('pages.register.useAnotherEmail')}
+                accessibility-traits="button"
+                bindtap={() => {
+                  setPendingActivation(null);
+                  setResendSuccess('');
+                  setResendError('');
+                  setResendCooldown(0);
+                }}
+              >
+                <text className="auth-text-link">{t('pages.register.useAnotherEmail')}</text>
+              </view>
+            </view>
+          </view>
+        </view>
+      </scroll-view>
+    );
+  }
 
   const resolvedPreviewUrl = resolveMediaUrl(avatarImageUrl);
   const showAvatarImage = resolvedPreviewUrl.length > 0 && !avatarLoadError;

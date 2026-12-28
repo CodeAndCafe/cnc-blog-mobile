@@ -9,10 +9,11 @@ import {
   type MouseEvent,
   type TouchEvent,
 } from 'react';
-import type {
-  MediaViewerItem,
-  MediaViewerLocaleCode,
-  MediaViewerState,
+import {
+  resolveAuthenticatedInlineUrl,
+  type MediaViewerItem,
+  type MediaViewerLocaleCode,
+  type MediaViewerState,
 } from './mediaBridgeTypes';
 import './MediaViewerOverlay.css';
 
@@ -102,6 +103,8 @@ function formatMediaSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+const MAX_VIDEO_BLOB_FALLBACK_BYTES = 52_428_800;
+
 function CloseIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -184,6 +187,9 @@ export function MediaViewerOverlay({
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const [errorKey, setErrorKey] = useState<string | null>(null);
   const [zoomedKey, setZoomedKey] = useState<string | null>(null);
+  const [blobVideoFallback, setBlobVideoFallback] = useState<{ key: string; url: string } | null>(
+    null,
+  );
   const [downloading, setDownloading] = useState<boolean>(false);
   const [toast, setToast] = useState<{ text: string; isError: boolean } | null>(null);
 
@@ -202,6 +208,8 @@ export function MediaViewerOverlay({
 
   const imgRef = useRef<HTMLImageElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const blobFallbackAttemptedRef = useRef<Set<string>>(new Set());
+  const blobFetchAbortRef = useRef<AbortController | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const lastImageTapRef = useRef<number>(0);
@@ -249,9 +257,90 @@ export function MediaViewerOverlay({
   const mediaInstanceKey = activeItem
     ? `${activeItem.id}|${activeItem.inlineUrl}|${retryKey}`
     : '';
+  const effectiveInlineUrl = activeItem ? resolveAuthenticatedInlineUrl(activeItem) : '';
+  const activeVideoSrc =
+    activeItem?.kind === 'video'
+      ? blobVideoFallback && blobVideoFallback.key === mediaInstanceKey
+        ? blobVideoFallback.url
+        : effectiveInlineUrl
+      : '';
   const mediaLoaded = Boolean(mediaInstanceKey) && loadedKey === mediaInstanceKey;
   const mediaError = Boolean(mediaInstanceKey) && errorKey === mediaInstanceKey;
   const zoomed = Boolean(mediaInstanceKey) && zoomedKey === mediaInstanceKey;
+
+  useEffect(() => {
+    return () => {
+      if (blobVideoFallback?.url) {
+        URL.revokeObjectURL(blobVideoFallback.url);
+      }
+    };
+  }, [blobVideoFallback]);
+
+  useEffect(() => {
+    blobFetchAbortRef.current?.abort();
+    blobFetchAbortRef.current = null;
+    setBlobVideoFallback((prev) => (prev && prev.key === mediaInstanceKey ? prev : null));
+  }, [mediaInstanceKey]);
+
+  const handleVideoElementError = useCallback(() => {
+    if (!activeItem || activeItem.kind !== 'video' || !mediaInstanceKey) {
+      return;
+    }
+    const alreadyUsingBlob = blobVideoFallback?.key === mediaInstanceKey;
+    const alreadyTried = blobFallbackAttemptedRef.current.has(mediaInstanceKey);
+    const canTryBlobFallback =
+      !alreadyUsingBlob &&
+      !alreadyTried &&
+      (activeItem.sizeBytes <= 0 || activeItem.sizeBytes <= MAX_VIDEO_BLOB_FALLBACK_BYTES);
+
+    if (!canTryBlobFallback) {
+      setLoadedKey((prev) => (prev === mediaInstanceKey ? null : prev));
+      setErrorKey(mediaInstanceKey);
+      return;
+    }
+
+    blobFallbackAttemptedRef.current.add(mediaInstanceKey);
+    const fetchUrl = activeItem.token ? activeItem.downloadUrl || effectiveInlineUrl : effectiveInlineUrl;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    blobFetchAbortRef.current?.abort();
+    blobFetchAbortRef.current = controller;
+
+    const headers: Record<string, string> = {};
+    if (activeItem.token) {
+      headers.Authorization = `Bearer ${activeItem.token}`;
+    }
+
+    void fetch(fetchUrl, {
+      method: 'GET',
+      headers,
+      ...(controller ? { signal: controller.signal } : {}),
+    })
+      .then((res) => {
+        if (!res.ok) {
+          throw new Error(`http_${res.status}`);
+        }
+        return res.blob();
+      })
+      .then((rawBlob) => {
+        if (controller?.signal.aborted) {
+          return;
+        }
+        const typedBlob =
+          rawBlob.type || !activeItem.mimeType
+            ? rawBlob
+            : new Blob([rawBlob], { type: activeItem.mimeType });
+        const objectUrl = URL.createObjectURL(typedBlob);
+        setBlobVideoFallback({ key: mediaInstanceKey, url: objectUrl });
+        setErrorKey((prev) => (prev === mediaInstanceKey ? null : prev));
+      })
+      .catch(() => {
+        if (controller?.signal.aborted) {
+          return;
+        }
+        setLoadedKey((prev) => (prev === mediaInstanceKey ? null : prev));
+        setErrorKey(mediaInstanceKey);
+      });
+  }, [activeItem, blobVideoFallback, effectiveInlineUrl, mediaInstanceKey]);
 
   const syncCachedMediaReady = useCallback(
     (key: string) => {
@@ -357,6 +446,9 @@ export function MediaViewerOverlay({
   }, [activeItem, downloading, onDownload, showToast, copy]);
 
   const handleRetry = useCallback(() => {
+    blobFetchAbortRef.current?.abort();
+    blobFetchAbortRef.current = null;
+    setBlobVideoFallback(null);
     setErrorKey(null);
     setLoadedKey(null);
     setRetryKey((prev) => prev + 1);
@@ -535,9 +627,9 @@ export function MediaViewerOverlay({
         ) : activeItem.kind === 'video' ? (
           <div className="mv-video-frame" onClick={(evt) => evt.stopPropagation()}>
             <video
-              key={mediaInstanceKey}
+              key={`${mediaInstanceKey}|${activeVideoSrc}`}
               ref={handleVideoRef}
-              src={activeItem.inlineUrl}
+              src={activeVideoSrc}
               controls
               autoPlay
               playsInline
@@ -555,10 +647,11 @@ export function MediaViewerOverlay({
                 setLoadedKey(mediaInstanceKey);
                 setErrorKey((prev) => (prev === mediaInstanceKey ? null : prev));
               }}
-              onError={() => {
-                setLoadedKey((prev) => (prev === mediaInstanceKey ? null : prev));
-                setErrorKey(mediaInstanceKey);
+              onPlaying={() => {
+                setLoadedKey(mediaInstanceKey);
+                setErrorKey((prev) => (prev === mediaInstanceKey ? null : prev));
               }}
+              onError={handleVideoElementError}
             />
           </div>
         ) : (
@@ -566,7 +659,7 @@ export function MediaViewerOverlay({
             <img
               key={mediaInstanceKey}
               ref={handleImageRef}
-              src={activeItem.inlineUrl}
+              src={effectiveInlineUrl}
               alt={activeItem.fileName}
               className={
                 zoomed
