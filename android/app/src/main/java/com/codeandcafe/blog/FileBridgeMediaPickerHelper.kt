@@ -87,11 +87,15 @@ internal object FileBridgeMediaPickerHelper {
     fun buildOpenDocumentFallbackIntent(
         request: NativeFileBridgeHelper.FilePickAndUploadRequest,
     ): Intent {
-        val isMediaMulti = isPhotoAndVideoAccept(request.accept)
+        return buildOpenDocumentFallbackIntentForAccept(request.accept)
+    }
+
+    fun buildOpenDocumentFallbackIntentForAccept(accept: String?): Intent {
+        val isMediaMulti = isPhotoAndVideoAccept(accept)
         val mimeTypes = if (isMediaMulti) {
             arrayOf("image/*", "video/*")
         } else {
-            FileBridgeParsersAndValidators.parseAcceptToMimeTypes(request.accept)
+            FileBridgeParsersAndValidators.parseAcceptToMimeTypes(accept)
         }
         return Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -108,6 +112,19 @@ internal object FileBridgeMediaPickerHelper {
         context: Context,
         request: NativeFileBridgeHelper.FilePickAndUploadRequest,
     ): Intent {
+        return buildPickerIntentForAccept(
+            context = context,
+            accept = request.accept,
+            maxFiles = NativeFileBridgeHelper.MAX_MULTI_UPLOAD_FILES,
+        )
+    }
+
+    @SuppressLint("InlinedApi")
+    fun buildPickerIntentForAccept(
+        context: Context,
+        accept: String?,
+        maxFiles: Int = NativeFileBridgeHelper.MAX_MULTI_UPLOAD_FILES,
+    ): Intent {
         val sdkInt = Build.VERSION.SDK_INT
         val rExt = readRExtensionVersion()
         val photoPickerIntent = Intent(MediaStore.ACTION_PICK_IMAGES)
@@ -117,21 +134,25 @@ internal object FileBridgeMediaPickerHelper {
             false
         }
         val plan = resolvePickerLaunchPlan(
-            accept = request.accept,
+            accept = accept,
             sdkInt = sdkInt,
             rExtensionVersion = rExt,
             photoPickerActivityAvailable = canResolvePhotoPicker,
+        )
+        val cappedMaxItems = minOf(
+            plan.maxItems,
+            maxFiles.coerceIn(1, NativeFileBridgeHelper.MAX_MULTI_UPLOAD_FILES),
         )
         return when (plan.mode) {
             NativeFileBridgeHelper.PickerMode.PHOTO_AND_VIDEO_PICKER -> {
                 val maxLimit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     try {
-                        minOf(plan.maxItems, MediaStore.getPickImagesMaxLimit()).coerceAtLeast(1)
+                        minOf(cappedMaxItems, MediaStore.getPickImagesMaxLimit()).coerceAtLeast(1)
                     } catch (_: Throwable) {
-                        plan.maxItems
+                        cappedMaxItems
                     }
                 } else {
-                    plan.maxItems
+                    cappedMaxItems
                 }
                 // Leaving intent.type unset on ACTION_PICK_IMAGES displays both Photos and Videos.
                 photoPickerIntent.apply {
@@ -145,7 +166,9 @@ internal object FileBridgeMediaPickerHelper {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = NativeFileBridgeHelper.DEFAULT_ACCEPT
                     putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
-                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    if (cappedMaxItems > 1) {
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    }
                 }
             }
             NativeFileBridgeHelper.PickerMode.OPEN_DOCUMENT_SINGLE -> {

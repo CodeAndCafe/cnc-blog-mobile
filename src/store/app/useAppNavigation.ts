@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from '@lynx-js/react';
 
+import { invalidatePostDetailCache, invalidatePostListCache } from '../../api/postCache';
+import { invalidatePostCache, primePostDetailCache } from '../../api/posts';
 import type {
   AuthScreenName,
   IPostItem,
@@ -16,7 +18,89 @@ import {
   rootRouteForTab,
   routeToTab,
 } from './bootHelpers';
-import type { BackHandler, RegisteredBackHandler } from './types';
+import type {
+  BackHandler,
+  FinishDeletePostOptions,
+  PostRefInput,
+  RegisteredBackHandler,
+} from './types';
+
+const ALL_TABS: readonly TabKey[] = ['home', 'chat', 'write', 'account'] as const;
+
+function normalizeRefValue(value: string | null | undefined): string {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
+
+function collectUniqueLowerRefs(input?: PostRefInput): string[] {
+  if (!input) {
+    return [];
+  }
+  const list = typeof input === 'string' ? [input] : input;
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of list) {
+    const norm = normalizeRefValue(item);
+    if (norm && !seen.has(norm)) {
+      seen.add(norm);
+      result.push(norm);
+    }
+  }
+  return result;
+}
+
+function routeMatchesPostRefs(entry: ScreenRoute, refSet: Set<string>): boolean {
+  if (entry.name === 'post-detail') {
+    const candidates = [
+      entry.slugOrTitle,
+      entry.initialPost?.id,
+      entry.initialPost?._id,
+      entry.initialPost?.slug,
+    ];
+    return candidates.some((candidate) => {
+      const norm = normalizeRefValue(candidate);
+      return Boolean(norm && refSet.has(norm));
+    });
+  }
+  if (entry.name === 'edit-post') {
+    const candidates = [
+      entry.slugOrId,
+      entry.initialPost?.id,
+      entry.initialPost?._id,
+      entry.initialPost?.slug,
+    ];
+    return candidates.some((candidate) => {
+      const norm = normalizeRefValue(candidate);
+      return Boolean(norm && refSet.has(norm));
+    });
+  }
+  return false;
+}
+
+function collapseAdjacentMatchingPostDetails(
+  stack: ScreenRoute[],
+  matchSet: Set<string>,
+): ScreenRoute[] {
+  const result: ScreenRoute[] = [];
+  for (const entry of stack) {
+    const prev = result[result.length - 1];
+    if (
+      entry.name === 'post-detail' &&
+      prev?.name === 'post-detail' &&
+      routeMatchesPostRefs(entry, matchSet) &&
+      routeMatchesPostRefs(prev, matchSet)
+    ) {
+      result[result.length - 1] = {
+        ...prev,
+        slugOrTitle: entry.slugOrTitle,
+        initialPost: entry.initialPost ?? prev.initialPost,
+        ...(entry.highlightCommentId ? { highlightCommentId: entry.highlightCommentId } : {}),
+      };
+      continue;
+    }
+    result.push(entry);
+  }
+  return result;
+}
 
 export interface UseAppNavigationParams {
   resolvedInitialRoute: ScreenRoute;
@@ -58,6 +142,12 @@ export function useAppNavigation({
   activeTabRef.current = activeTab;
   const tabStacksRef = useRef<Record<TabKey, ScreenRoute[]>>(tabStacks);
   tabStacksRef.current = tabStacks;
+  const postDetailKeySeqRef = useRef<number>(1);
+  const nextPostDetailKey = useCallback((): string => {
+    const seq = postDetailKeySeqRef.current;
+    postDetailKeySeqRef.current += 1;
+    return `pd-${seq}`;
+  }, []);
 
   const navigateTab = useCallback(
     (tab: TabKey) => {
@@ -206,18 +296,25 @@ export function useAppNavigation({
     (slugOrTitle: string, post?: IPostItem, highlightCommentId?: string) => {
       setNotificationsOpen(false);
       const tab = activeTabRef.current;
+      const routeKey = nextPostDetailKey();
       setTabStacks((prev) => {
         const stack = prev[tab] ?? [rootRouteForTab(tab, isLoggedInRef.current)];
         return {
           ...prev,
           [tab]: [
             ...stack,
-            { name: 'post-detail', slugOrTitle, initialPost: post, highlightCommentId },
+            {
+              name: 'post-detail',
+              slugOrTitle,
+              initialPost: post,
+              highlightCommentId,
+              routeKey,
+            },
           ],
         };
       });
     },
-    [isLoggedInRef, setNotificationsOpen],
+    [isLoggedInRef, nextPostDetailKey, setNotificationsOpen],
   );
 
   const openEditPost = useCallback(
@@ -243,106 +340,277 @@ export function useAppNavigation({
     [isLoggedInRef, setNotificationsOpen],
   );
 
+  const syncPostRouteSlug = useCallback(
+    (currentSlugOrTitle: string, canonicalPost: IPostItem) => {
+      const nextSlug = (canonicalPost.slug || '').trim();
+      if (!nextSlug) {
+        return;
+      }
+      const matchSet = new Set(
+        collectUniqueLowerRefs([
+          currentSlugOrTitle,
+          canonicalPost.id,
+          canonicalPost._id,
+          nextSlug,
+        ]),
+      );
+      if (matchSet.size === 0) {
+        return;
+      }
+
+      setTabStacks((prev) => {
+        let anyChanged = false;
+        const nextStacks: Record<TabKey, ScreenRoute[]> = { ...prev };
+
+        for (const tabKey of ALL_TABS) {
+          const stack = prev[tabKey] ?? [];
+          let stackChanged = false;
+          const updated = stack.map((entry) => {
+            if (entry.name !== 'post-detail' || !routeMatchesPostRefs(entry, matchSet)) {
+              return entry;
+            }
+            const needsSlugUpdate = entry.slugOrTitle !== nextSlug;
+            const needsPostUpdate =
+              !entry.initialPost ||
+              entry.initialPost.slug !== nextSlug ||
+              (canonicalPost.content.trim().length > 0 &&
+                !entry.initialPost.content.trim().length);
+            if (!needsSlugUpdate && !needsPostUpdate) {
+              return entry;
+            }
+            stackChanged = true;
+            return {
+              ...entry,
+              slugOrTitle: nextSlug,
+              initialPost: canonicalPost,
+            };
+          });
+          if (stackChanged) {
+            anyChanged = true;
+            nextStacks[tabKey] = updated;
+          }
+        }
+
+        return anyChanged ? nextStacks : prev;
+      });
+    },
+    [],
+  );
+
   const finishEditPost = useCallback(
-    (updatedPost: IPostItem) => {
+    (updatedPost: IPostItem, previousRefs?: PostRefInput) => {
       setNotificationsOpen(false);
       setPostsVersion((prev) => prev + 1);
-      const canonicalRef = updatedPost.slug || updatedPost.id || updatedPost._id;
+      const canonicalRef = (updatedPost.slug || updatedPost.id || updatedPost._id || '').trim();
+      const canonicalEditId = (updatedPost.id || canonicalRef || '').trim();
       const tab = activeTabRef.current;
+
+      const currentActiveStack = tabStacksRef.current[tab] ?? [];
+      const currentTop = currentActiveStack[currentActiveStack.length - 1];
+      const currentBelow =
+        currentActiveStack.length >= 2
+          ? currentActiveStack[currentActiveStack.length - 2]
+          : undefined;
+
+      const canonicalSet = new Set(
+        collectUniqueLowerRefs([updatedPost.slug, updatedPost.id, updatedPost._id]),
+      );
+
+      const discoveredOldRefs: Array<string | null | undefined> = [];
+      if (typeof previousRefs === 'string') {
+        discoveredOldRefs.push(previousRefs);
+      } else if (Array.isArray(previousRefs)) {
+        discoveredOldRefs.push(...previousRefs);
+      }
+      if (currentTop?.name === 'edit-post') {
+        discoveredOldRefs.push(
+          currentTop.slugOrId,
+          currentTop.initialPost?.slug,
+          currentTop.initialPost?.id,
+          currentTop.initialPost?._id,
+        );
+        if (currentBelow?.name === 'post-detail') {
+          const belowId = normalizeRefValue(currentBelow.initialPost?.id);
+          const updatedId = normalizeRefValue(updatedPost.id);
+          if (!belowId || !updatedId || belowId === updatedId) {
+            discoveredOldRefs.push(currentBelow.slugOrTitle, currentBelow.initialPost?.slug);
+          }
+        }
+      }
+
+      const staleCacheRefs = collectUniqueLowerRefs(discoveredOldRefs).filter(
+        (ref) => !canonicalSet.has(ref),
+      );
+      invalidatePostListCache();
+      if (staleCacheRefs.length > 0) {
+        invalidatePostDetailCache(staleCacheRefs);
+      }
+      if (canonicalRef && updatedPost.content.trim().length > 0) {
+        primePostDetailCache(updatedPost);
+      }
+
+      const matchSet = new Set<string>([
+        ...canonicalSet,
+        ...collectUniqueLowerRefs(discoveredOldRefs),
+      ]);
+      const freshRouteKey = nextPostDetailKey();
+
       setTabStacks((prev) => {
-        const stack = prev[tab] ?? [rootRouteForTab(tab, isLoggedInRef.current)];
-        const top = stack[stack.length - 1];
-        const below = stack.length >= 2 ? stack[stack.length - 2] : undefined;
+        const nextStacks: Record<TabKey, ScreenRoute[]> = {
+          home: prev.home ?? [{ name: 'home' }],
+          chat: prev.chat ?? [{ name: 'chat' }],
+          write: prev.write ?? [{ name: 'write' }],
+          account: prev.account ?? [rootRouteForTab('account', isLoggedInRef.current)],
+        };
+
+        for (const tabKey of ALL_TABS) {
+          const stack = nextStacks[tabKey];
+          const rewritten = stack.map((entry): ScreenRoute => {
+            if (entry.name === 'post-detail' && routeMatchesPostRefs(entry, matchSet)) {
+              return {
+                ...entry,
+                slugOrTitle: canonicalRef || entry.slugOrTitle,
+                initialPost: updatedPost,
+              };
+            }
+            if (entry.name === 'edit-post' && routeMatchesPostRefs(entry, matchSet)) {
+              return {
+                ...entry,
+                slugOrId: canonicalEditId || entry.slugOrId,
+                initialPost: updatedPost,
+              };
+            }
+            return entry;
+          });
+          nextStacks[tabKey] = collapseAdjacentMatchingPostDetails(rewritten, matchSet);
+        }
+
+        const activeStack =
+          nextStacks[tab] ?? [rootRouteForTab(tab, isLoggedInRef.current)];
+        const top = activeStack[activeStack.length - 1];
+        const below =
+          activeStack.length >= 2 ? activeStack[activeStack.length - 2] : undefined;
 
         if (top?.name === 'edit-post' && below?.name === 'post-detail') {
-          return {
-            ...prev,
-            [tab]: [
-              ...stack.slice(0, -2),
-              {
-                ...below,
-                slugOrTitle: canonicalRef || below.slugOrTitle,
-                initialPost: updatedPost,
-              },
-            ],
-          };
+          const belowId = normalizeRefValue(below.initialPost?.id);
+          const updatedId = normalizeRefValue(updatedPost.id);
+          const isSameDetail =
+            routeMatchesPostRefs(below, matchSet) ||
+            !belowId ||
+            !updatedId ||
+            belowId === updatedId;
+          if (isSameDetail) {
+            const updatedBelow: ScreenRoute = {
+              ...below,
+              slugOrTitle: canonicalRef || below.slugOrTitle,
+              initialPost: updatedPost,
+            };
+            nextStacks[tab] = collapseAdjacentMatchingPostDetails(
+              [...activeStack.slice(0, -2), updatedBelow],
+              matchSet,
+            );
+            return nextStacks;
+          }
         }
 
         if (top?.name === 'edit-post') {
-          const base = stack.slice(0, -1);
-          return {
-            ...prev,
-            [tab]: [
+          const base = activeStack.slice(0, -1);
+          nextStacks[tab] = collapseAdjacentMatchingPostDetails(
+            [
               ...base,
               {
                 name: 'post-detail',
                 slugOrTitle: canonicalRef,
                 initialPost: updatedPost,
+                routeKey: freshRouteKey,
               },
             ],
-          };
+            matchSet,
+          );
+          return nextStacks;
         }
 
-        return {
-          ...prev,
-          [tab]: [
-            ...stack,
+        if (top?.name === 'post-detail' && routeMatchesPostRefs(top, matchSet)) {
+          nextStacks[tab] = [
+            ...activeStack.slice(0, -1),
             {
-              name: 'post-detail',
-              slugOrTitle: canonicalRef,
+              ...top,
+              slugOrTitle: canonicalRef || top.slugOrTitle,
               initialPost: updatedPost,
             },
-          ],
-        };
+          ];
+          return nextStacks;
+        }
+
+        nextStacks[tab] = [
+          ...activeStack,
+          {
+            name: 'post-detail',
+            slugOrTitle: canonicalRef,
+            initialPost: updatedPost,
+            routeKey: freshRouteKey,
+          },
+        ];
+        return nextStacks;
       });
     },
-    [isLoggedInRef, setNotificationsOpen, setPostsVersion],
+    [isLoggedInRef, nextPostDetailKey, setNotificationsOpen, setPostsVersion],
   );
 
   const finishDeletePost = useCallback(
-    (deletedIdOrSlug?: string) => {
+    (deletedIdOrSlug?: PostRefInput, options?: FinishDeletePostOptions) => {
+      const shouldNavigateHome = options?.navigateHome !== false;
       setNotificationsOpen(false);
       setExternalSharePost(null);
       setForwardModalPost(null);
       setForwardModalHint(null);
       setPostsVersion((prev) => prev + 1);
 
-      const normalizedTarget =
-        typeof deletedIdOrSlug === 'string' && deletedIdOrSlug.trim().length > 0
-          ? deletedIdOrSlug.trim().toLowerCase()
-          : null;
       const originTab = activeTabRef.current;
+      const rawRefs: Array<string | null | undefined> = [];
+      if (typeof deletedIdOrSlug === 'string') {
+        rawRefs.push(deletedIdOrSlug);
+      } else if (Array.isArray(deletedIdOrSlug)) {
+        rawRefs.push(...deletedIdOrSlug);
+      }
+
+      if (shouldNavigateHome) {
+        const originStack = tabStacksRef.current[originTab] ?? [];
+        const top = originStack[originStack.length - 1];
+        if (top?.name === 'post-detail') {
+          rawRefs.push(
+            top.slugOrTitle,
+            top.initialPost?.slug,
+            top.initialPost?.id,
+            top.initialPost?._id,
+          );
+        } else if (top?.name === 'edit-post') {
+          rawRefs.push(
+            top.slugOrId,
+            top.initialPost?.slug,
+            top.initialPost?.id,
+            top.initialPost?._id,
+          );
+        }
+      }
+
+      const targetRefs = collectUniqueLowerRefs(rawRefs);
+      invalidatePostCache(targetRefs.length > 0 ? targetRefs : undefined);
+      const refSet = new Set<string>(targetRefs);
 
       const matchesDeleted = (entry: ScreenRoute): boolean => {
         if (entry.name !== 'post-detail' && entry.name !== 'edit-post') {
           return false;
         }
-        if (!normalizedTarget) {
+        if (refSet.size === 0) {
           return true;
         }
-        const candidates: Array<string | undefined> =
-          entry.name === 'post-detail'
-            ? [
-                entry.slugOrTitle,
-                entry.initialPost?.id,
-                entry.initialPost?._id,
-                entry.initialPost?.slug,
-              ]
-            : [
-                entry.slugOrId,
-                entry.initialPost?.id,
-                entry.initialPost?._id,
-                entry.initialPost?.slug,
-              ];
-        return candidates.some(
-          (candidate) =>
-            typeof candidate === 'string' && candidate.trim().toLowerCase() === normalizedTarget,
-        );
+        return routeMatchesPostRefs(entry, refSet);
       };
 
       const scrubStack = (tabKey: TabKey, stack: ScreenRoute[]): ScreenRoute[] => {
         const cleaned = stack.filter((entry) => !matchesDeleted(entry));
-        if (tabKey === originTab) {
+        if (shouldNavigateHome && tabKey === originTab) {
           while (
             cleaned.length > 0 &&
             (cleaned[cleaned.length - 1]?.name === 'edit-post' ||
@@ -354,14 +622,23 @@ export function useAppNavigation({
         return cleaned.length > 0 ? cleaned : [rootRouteForTab(tabKey, isLoggedInRef.current)];
       };
 
-      setTabStacks((prev) => ({
-        home: [{ name: 'home' }],
-        chat: scrubStack('chat', prev.chat ?? []),
-        write: scrubStack('write', prev.write ?? []),
-        account: scrubStack('account', prev.account ?? []),
-      }));
-      activeTabRef.current = 'home';
-      setActiveTab('home');
+      if (shouldNavigateHome) {
+        setTabStacks((prev) => ({
+          home: [{ name: 'home' }],
+          chat: scrubStack('chat', prev.chat ?? []),
+          write: scrubStack('write', prev.write ?? []),
+          account: scrubStack('account', prev.account ?? []),
+        }));
+        activeTabRef.current = 'home';
+        setActiveTab('home');
+      } else {
+        setTabStacks((prev) => ({
+          home: scrubStack('home', prev.home ?? []),
+          chat: scrubStack('chat', prev.chat ?? []),
+          write: scrubStack('write', prev.write ?? []),
+          account: scrubStack('account', prev.account ?? []),
+        }));
+      }
     },
     [
       isLoggedInRef,
@@ -600,25 +877,46 @@ export function useAppNavigation({
     };
   }, [goBack, isBubbleMode, setSession, refreshProfileInternal, openChat]);
 
-  return {
-    activeTab,
-    setActiveTab,
-    activeTabRef,
-    tabStacks,
-    setTabStacks,
-    tabStacksRef,
-    backHandlerCount,
-    navigateTab,
-    navigateReplace,
-    openPost,
-    openEditPost,
-    finishEditPost,
-    finishDeletePost,
-    openChat,
-    clearChatRouteConversation,
-    openAbout,
-    navigateAuth,
-    goBack,
-    registerBackHandler,
-  };
+  return useMemo(
+    () => ({
+      activeTab,
+      setActiveTab,
+      activeTabRef,
+      tabStacks,
+      setTabStacks,
+      tabStacksRef,
+      backHandlerCount,
+      navigateTab,
+      navigateReplace,
+      openPost,
+      openEditPost,
+      finishEditPost,
+      syncPostRouteSlug,
+      finishDeletePost,
+      openChat,
+      clearChatRouteConversation,
+      openAbout,
+      navigateAuth,
+      goBack,
+      registerBackHandler,
+    }),
+    [
+      activeTab,
+      tabStacks,
+      backHandlerCount,
+      navigateTab,
+      navigateReplace,
+      openPost,
+      openEditPost,
+      finishEditPost,
+      syncPostRouteSlug,
+      finishDeletePost,
+      openChat,
+      clearChatRouteConversation,
+      openAbout,
+      navigateAuth,
+      goBack,
+      registerBackHandler,
+    ],
+  );
 }

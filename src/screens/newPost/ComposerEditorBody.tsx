@@ -3,6 +3,7 @@ import { LynxInput } from '../../components/LynxInput';
 import { NavIcon } from '../../components/NavIcons';
 import { PostCard } from '../../components/PostCard';
 import type { IPostItem, LanguageCode } from '../../types/models';
+import type { PostSlugPreviewResult } from '../../utils/postSlug';
 import type { TranslateFn } from '../../utils/time';
 import { ComposerCategorySection } from './ComposerCategorySection';
 import { ComposerCoverSection } from './ComposerCoverSection';
@@ -15,6 +16,7 @@ export interface ComposerEditorBodyProps {
   isEditMode: boolean;
   isAuthorizedToEdit: boolean;
   editingPostSlug?: string;
+  slugPreview?: PostSlugPreviewResult | null;
   mode: ComposerMode;
   drafts: LocaleDrafts;
   activeLocale: LanguageCode;
@@ -61,6 +63,7 @@ export function ComposerEditorBody({
   isEditMode,
   isAuthorizedToEdit,
   editingPostSlug,
+  slugPreview,
   mode,
   drafts,
   activeLocale,
@@ -136,11 +139,46 @@ export function ComposerEditorBody({
         </view>
 
         {isEditMode && !!editingPostSlug && (
-          <view className="compose-slug-note">
-            <text className="compose-slug-path" text-maxline="1">
-              {`/blogs/${editingPostSlug}`}
+          <view
+            className={
+              slugPreview?.willChange
+                ? 'compose-slug-note compose-slug-note--changed'
+                : 'compose-slug-note'
+            }
+          >
+            <view className="compose-slug-header">
+              <text className="compose-slug-label" text-maxline="1">
+                {slugPreview?.willChange
+                  ? t('pages.editPost.slugNextLabel')
+                  : t('pages.editPost.slugCurrentLabel')}
+              </text>
+              {slugPreview?.willChange && (
+                <view className="compose-slug-badge">
+                  <text className="compose-slug-badge-text" text-maxline="1">
+                    {t('pages.editPost.slugWillUpdateBadge')}
+                  </text>
+                </view>
+              )}
+            </view>
+            {slugPreview?.willChange ? (
+              <view className="compose-slug-paths">
+                <text className="compose-slug-path compose-slug-path--previous" text-maxline="1">
+                  {`/blogs/${editingPostSlug}`}
+                </text>
+                <text className="compose-slug-path compose-slug-path--next" text-maxline="1">
+                  {`/blogs/${slugPreview.nextSlug}`}
+                </text>
+              </view>
+            ) : (
+              <text className="compose-slug-path" text-maxline="1">
+                {`/blogs/${editingPostSlug}`}
+              </text>
+            )}
+            <text className="compose-slug-hint">
+              {slugPreview?.willChange
+                ? t('pages.editPost.slugChangedNote')
+                : t('pages.editPost.slugNote')}
             </text>
-            <text className="compose-slug-hint">{t('pages.editPost.slugNote')}</text>
           </view>
         )}
 
@@ -250,7 +288,11 @@ export function ComposerEditorBody({
                   onClearFieldError('description');
                 }}
                 multiline
+                autoGrow
                 rows={3}
+                minRows={3}
+                maxRows={6}
+                maxHeightPx={156}
                 maxLength={1000}
                 error={fieldErrors.description}
                 disabled={submitting}
@@ -299,7 +341,11 @@ export function ComposerEditorBody({
                   onClearFieldError('content');
                 }}
                 multiline
+                autoGrow
                 rows={isEditMode ? 8 : 5}
+                minRows={isEditMode ? 8 : 5}
+                maxRows={14}
+                maxHeightPx={340}
                 maxLength={200000}
                 error={fieldErrors.content}
                 disabled={submitting}

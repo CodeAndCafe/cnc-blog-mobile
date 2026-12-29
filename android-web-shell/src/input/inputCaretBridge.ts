@@ -1,333 +1,64 @@
-export const INPUT_CARET_MODE_EVENT = 'cnc:input-caret-mode';
-export const SYNC_INPUT_CARET_EVENT = 'cnc:sync-input-caret';
-export const DEFAULT_CHAT_INPUT_SELECTOR = '#chat-message-input';
+import {
+  DEFAULT_CHAT_INPUT_SELECTOR,
+  INPUT_CARET_MODE_EVENT,
+  INPUT_DELETE_BACKWARD_EVENT,
+  NO_FOCUS_THEFT_SELECTORS,
+  SYNC_INPUT_CARET_EVENT,
+  applyInputModeAttribute,
+  clampCaretOffset,
+  clampGraphemeOffset,
+  deleteGraphemeBeforeSelection,
+  findDirectNativeTextInput,
+  findNativeTextInput,
+  isInputElementFocused,
+  pathContainsSelector,
+  pathHitsOtherEditableControl,
+  safeFocusInput,
+  safeSetSelectionRange,
+  scrollInputCaretIntoView,
+  syncTextareaAutoGrow,
+  type CaretInputMode,
+  type DeleteBackwardOptions,
+  type EditableTextControl,
+  type InputCaretController,
+  type InputCaretControllerConfig,
+  type InputCaretModeOptions,
+  type InputCaretResult,
+  type SyncInputCaretOptions,
+} from './inputCaretHelpers';
 
-export type CaretInputMode = 'none' | 'text';
+export {
+  DEFAULT_CHAT_INPUT_SELECTOR,
+  INPUT_CARET_MODE_EVENT,
+  INPUT_DELETE_BACKWARD_EVENT,
+  SYNC_INPUT_CARET_EVENT,
+  clampGraphemeOffset,
+  deleteGraphemeBeforeSelection,
+  findDirectNativeTextInput,
+  findNativeTextInput,
+  isInputElementFocused,
+  scrollInputCaretIntoView,
+  syncTextareaAutoGrow,
+  type CaretInputMode,
+  type DeleteBackwardOptions,
+  type InputCaretController,
+  type InputCaretControllerConfig,
+  type InputCaretModeOptions,
+  type InputCaretResult,
+  type InputSelectionEventPayload,
+  type SyncInputCaretOptions,
+} from './inputCaretHelpers';
 
-export interface InputCaretModeOptions {
-  selector?: string;
-  inputMode: CaretInputMode;
-  keepFocus?: boolean;
-  dismissSoftKeyboard?: boolean;
-  reopenKeyboard?: boolean;
-  preserveExistingSelection?: boolean;
-  value?: string;
-  selectionStart?: number;
-  selectionEnd?: number;
-  hideNativeKeyboard?: () => void;
-}
-
-export interface SyncInputCaretOptions {
-  selector?: string;
-  value?: string;
-  selectionStart: number;
-  selectionEnd?: number;
-  inputMode?: CaretInputMode;
-  keepFocus?: boolean;
-  scrollToCaret?: boolean;
-}
-
-export interface InputCaretResult {
-  ok: boolean;
-  inputMode?: CaretInputMode;
-  selectionStart?: number;
-  selectionEnd?: number;
-}
-
-export type InputSelectionEventPayload = {
-  selector: string;
-  selectionStart: number;
-  selectionEnd: number;
-};
-
-export interface InputCaretControllerConfig {
-  getRoot: () => ParentNode | ShadowRoot | Document | HTMLElement | null | undefined;
-  getShadowHost?: () => HTMLElement | null | undefined;
-  selector?: string;
-  onSelectionChanged?: (payload: InputSelectionEventPayload) => void;
-  onUserRequestKeyboard?: (payload: InputSelectionEventPayload) => void;
-}
-
-export interface InputCaretController {
-  attach: () => void;
+/**
+ * Single unified FocusGate per active selector.
+ * Replaces the previous competing `noneModeFocusGuards`, `programmaticGuardDepth`,
+ * `[60, 160]` blind refocus `setTimeout` chains, and `DIRECT_INPUT_TAP_WINDOW_MS` race heuristic.
+ */
+interface ActiveInputGate {
+  input: EditableTextControl;
+  composing: boolean;
+  suppressProgrammatic: boolean;
   detach: () => void;
-  setCaretMode: (options: InputCaretModeOptions) => InputCaretResult;
-  syncCaret: (options: SyncInputCaretOptions) => InputCaretResult;
-  getMode: (selector?: string) => CaretInputMode;
-  getSelection: (selector?: string) => { start: number; end: number } | null;
-}
-
-type EditableTextControl = HTMLInputElement | HTMLTextAreaElement;
-
-const NO_FOCUS_THEFT_SELECTORS = [
-  '.chat-composer-emoji-btn',
-  '.chat-composer-inline-emoji-btn',
-  '.chat-emoji-cell',
-  '.chat-picker-tabs',
-  '.chat-picker-tab',
-  '.chat-sticker-tab-btn',
-  '.chat-sticker-cell',
-  '.chat-filter-pill',
-  '.chat-inline-tray-header',
-  '.chat-inline-tray-close-btn',
-  '.chat-inline-tray-scroll',
-  '.chat-sticker-sheet-body',
-  '.chat-composer-expand-btn',
-  '.chat-inline-tray',
-];
-
-const FOLLOWUP_REFOCUS_DELAYS_MS = [60, 160] as const;
-const DIRECT_INPUT_TAP_WINDOW_MS = 260;
-
-function isTextControl(node: unknown): node is EditableTextControl {
-  if (!node || typeof node !== 'object') {
-    return false;
-  }
-  const tag = (node as { tagName?: unknown }).tagName;
-  if (typeof tag !== 'string') {
-    return false;
-  }
-  const upper = tag.toUpperCase();
-  return upper === 'INPUT' || upper === 'TEXTAREA';
-}
-
-function unwrapShadowTextControl(node: Element | null): EditableTextControl | null {
-  if (!node) {
-    return null;
-  }
-  if (isTextControl(node)) {
-    return node;
-  }
-  const sr = (node as HTMLElement & { shadowRoot?: ShadowRoot | null }).shadowRoot;
-  if (sr) {
-    const directById = sr.querySelector('#input');
-    if (isTextControl(directById)) {
-      return directById;
-    }
-    const directInput = sr.querySelector('input, textarea');
-    if (isTextControl(directInput)) {
-      return directInput;
-    }
-    const nested = sr.querySelectorAll('*');
-    for (let i = 0; i < nested.length; i += 1) {
-      const child = nested[i];
-      if ((child as HTMLElement & { shadowRoot?: ShadowRoot | null }).shadowRoot) {
-        const found = unwrapShadowTextControl(child);
-        if (found) {
-          return found;
-        }
-      }
-    }
-  }
-  const descendant = node.querySelector('input, textarea');
-  if (isTextControl(descendant)) {
-    return descendant;
-  }
-  return null;
-}
-
-function searchShadowTreeForInput(
-  root: ParentNode,
-  selector: string,
-  visited: Set<Node>,
-): EditableTextControl | null {
-  if (visited.has(root)) {
-    return null;
-  }
-  visited.add(root);
-
-  if (typeof root.querySelector === 'function') {
-    try {
-      const matched = root.querySelector(selector);
-      const unwrapped = unwrapShadowTextControl(matched);
-      if (unwrapped) {
-        return unwrapped;
-      }
-    } catch {
-      // Ignore invalid CSS selector errors.
-    }
-  }
-
-  if (typeof root.querySelectorAll === 'function') {
-    const all = root.querySelectorAll('*');
-    for (let i = 0; i < all.length; i += 1) {
-      const el = all[i] as HTMLElement & { shadowRoot?: ShadowRoot | null };
-      if (el.shadowRoot) {
-        const found = searchShadowTreeForInput(el.shadowRoot, selector, visited);
-        if (found) {
-          return found;
-        }
-      }
-    }
-  }
-
-  return null;
-}
-
-export function findNativeTextInput(
-  root: ParentNode | ShadowRoot | Document | HTMLElement | null | undefined,
-  selector = DEFAULT_CHAT_INPUT_SELECTOR,
-): EditableTextControl | null {
-  const cleanSelector = selector.trim() || DEFAULT_CHAT_INPUT_SELECTOR;
-  const visited = new Set<Node>();
-
-  if (root) {
-    const hostShadow = (root as HTMLElement & { shadowRoot?: ShadowRoot | null }).shadowRoot;
-    if (hostShadow) {
-      const fromShadow = searchShadowTreeForInput(hostShadow, cleanSelector, visited);
-      if (fromShadow) {
-        return fromShadow;
-      }
-    }
-    const fromRoot = searchShadowTreeForInput(root, cleanSelector, visited);
-    if (fromRoot) {
-      return fromRoot;
-    }
-  }
-
-  if (typeof document !== 'undefined' && root !== document) {
-    return searchShadowTreeForInput(document, cleanSelector, visited);
-  }
-  return null;
-}
-
-function clampCaretOffset(raw: number | null | undefined, length: number): number {
-  const safeLen = Math.max(0, length);
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) {
-    return safeLen;
-  }
-  return Math.max(0, Math.min(safeLen, Math.round(raw)));
-}
-
-export function isInputElementFocused(input: EditableTextControl | null): boolean {
-  if (!input || typeof document === 'undefined') {
-    return false;
-  }
-  let active: Element | null = document.activeElement;
-  let guard = 0;
-  while (active && guard < 12) {
-    if (active === input) {
-      return true;
-    }
-    const sr = (active as HTMLElement & { shadowRoot?: ShadowRoot | null }).shadowRoot;
-    if (!sr || !sr.activeElement || sr.activeElement === active) {
-      break;
-    }
-    active = sr.activeElement;
-    guard += 1;
-  }
-  return false;
-}
-
-export function scrollInputCaretIntoView(
-  input: EditableTextControl,
-  caretEnd: number,
-): void {
-  const len = input.value.length;
-  const clampedEnd = clampCaretOffset(caretEnd, len);
-
-  if (input.tagName.toUpperCase() === 'TEXTAREA') {
-    if (clampedEnd >= len) {
-      try {
-        input.scrollTop = input.scrollHeight;
-      } catch {
-        // Ignore readonly layout errors in tests.
-      }
-    }
-    return;
-  }
-
-  try {
-    const scrollWidth = typeof input.scrollWidth === 'number' ? input.scrollWidth : 0;
-    const clientWidth = typeof input.clientWidth === 'number' ? input.clientWidth : 0;
-    if (clampedEnd >= len) {
-      input.scrollLeft = scrollWidth;
-      return;
-    }
-    if (scrollWidth > clientWidth && len > 0) {
-      const ratio = clampedEnd / len;
-      const approxCaretX = Math.round(ratio * scrollWidth);
-      const currentLeft = typeof input.scrollLeft === 'number' ? input.scrollLeft : 0;
-      const edgePad = Math.min(28, Math.round(clientWidth * 0.2));
-      if (approxCaretX < currentLeft + edgePad || approxCaretX > currentLeft + clientWidth - edgePad) {
-        input.scrollLeft = Math.max(
-          0,
-          Math.min(scrollWidth, Math.round(approxCaretX - clientWidth * 0.65)),
-        );
-      }
-    }
-  } catch {
-    // Ignore layout scroll errors in non-browser runtimes.
-  }
-}
-
-function safeFocusInput(input: EditableTextControl): void {
-  try {
-    input.focus({ preventScroll: true });
-  } catch {
-    try {
-      input.focus();
-    } catch {
-      // Ignore focus errors on detached elements.
-    }
-  }
-}
-
-function safeSetSelectionRange(
-  input: EditableTextControl,
-  start: number,
-  end: number,
-): void {
-  try {
-    if (typeof input.setSelectionRange === 'function') {
-      input.setSelectionRange(start, end);
-    }
-  } catch {
-    // Some non-text input types disallow setSelectionRange; ignore safely.
-  }
-}
-
-function applyInputModeAttribute(
-  input: EditableTextControl,
-  inputMode: CaretInputMode,
-): void {
-  try {
-    input.setAttribute('inputmode', inputMode);
-    if ('inputMode' in input) {
-      input.inputMode = inputMode;
-    }
-  } catch {
-    // Ignore attribute errors.
-  }
-}
-
-function matchesAnySelector(node: unknown, selectors: readonly string[]): boolean {
-  if (!node || typeof node !== 'object') {
-    return false;
-  }
-  const el = node as Element;
-  if (typeof el.matches !== 'function') {
-    return false;
-  }
-  for (let i = 0; i < selectors.length; i += 1) {
-    try {
-      if (el.matches(selectors[i])) {
-        return true;
-      }
-    } catch {
-      // Ignore selector errors.
-    }
-  }
-  return false;
-}
-
-function pathContainsSelector(path: EventTarget[], selectors: readonly string[]): boolean {
-  for (let i = 0; i < path.length; i += 1) {
-    if (matchesAnySelector(path[i], selectors)) {
-      return true;
-    }
-  }
-  return false;
 }
 
 export function createInputCaretController(
@@ -336,189 +67,182 @@ export function createInputCaretController(
   const defaultSelector = config.selector?.trim() || DEFAULT_CHAT_INPUT_SELECTOR;
   const modeBySelector = new Map<string, CaretInputMode>();
   const selectionBySelector = new Map<string, { start: number; end: number }>();
-  const timersBySelector = new Map<string, ReturnType<typeof setTimeout>[]>();
-  const rafsBySelector = new Map<string, number[]>();
-  const directInputTapAtBySelector = new Map<string, number>();
-  const noneModeFocusGuards = new Map<string, () => void>();
+  const rafBySelector = new Map<string, number>();
+  const gateBySelector = new Map<string, ActiveInputGate>();
+  const cachedInputBySelector = new Map<string, WeakRef<EditableTextControl>>();
 
   let attached = false;
-  let programmaticGuardDepth = 0;
+  let surfaceActive = Boolean(config.initialActive);
+  let interactionListenersAttached = false;
 
-  const detachNoneModeFocusGuard = (selector: string) => {
-    const cleanup = noneModeFocusGuards.get(selector);
-    if (cleanup) {
-      cleanup();
-      noneModeFocusGuards.delete(selector);
+  const cancelPendingRaf = (selector: string) => {
+    const rafId = rafBySelector.get(selector);
+    if (rafId !== undefined) {
+      rafBySelector.delete(selector);
+      if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+        window.cancelAnimationFrame(rafId);
+      }
     }
   };
 
-  const attachNoneModeFocusGuard = (selector: string, input: EditableTextControl) => {
-    detachNoneModeFocusGuard(selector);
-    const rootNode =
-      typeof input.getRootNode === 'function' ? input.getRootNode() : null;
-    const hostEl =
-      rootNode && 'host' in rootNode
-        ? ((rootNode as ShadowRoot).host as HTMLElement | null)
-        : null;
-    const outerRoot =
-      hostEl && typeof hostEl.getRootNode === 'function' ? hostEl.getRootNode() : null;
-
-    const suppressSpuriousFocus = (evt: Event) => {
-      if (modeBySelector.get(selector) !== 'none') {
-        return;
-      }
-      if (evt.target === input || (hostEl !== null && evt.target === hostEl)) {
-        evt.stopImmediatePropagation();
-        evt.stopPropagation();
-      }
-    };
-
-    const targets: EventTarget[] = [];
-    if (rootNode && typeof rootNode.addEventListener === 'function') {
-      targets.push(rootNode);
+  const cacheResolvedInput = (
+    selector: string,
+    input: EditableTextControl | null,
+  ): EditableTextControl | null => {
+    if (input && typeof WeakRef === 'function') {
+      cachedInputBySelector.set(selector, new WeakRef(input));
     }
-    if (hostEl && typeof hostEl.addEventListener === 'function') {
-      targets.push(hostEl);
-    }
-    if (
-      outerRoot &&
-      outerRoot !== rootNode &&
-      typeof outerRoot.addEventListener === 'function'
-    ) {
-      targets.push(outerRoot);
-    }
-
-    for (const target of targets) {
-      target.addEventListener('focus', suppressSpuriousFocus, true);
-      target.addEventListener('focusin', suppressSpuriousFocus, true);
-    }
-
-    noneModeFocusGuards.set(selector, () => {
-      for (const target of targets) {
-        target.removeEventListener('focus', suppressSpuriousFocus, true);
-        target.removeEventListener('focusin', suppressSpuriousFocus, true);
-      }
-    });
+    return input;
   };
 
-  const cancelPending = (selector: string) => {
-    const timers = timersBySelector.get(selector);
-    if (timers) {
-      for (const timer of timers) {
-        clearTimeout(timer);
+  const resolveInput = (selector: string, allowDeepScan = false): EditableTextControl | null => {
+    const cachedRef = cachedInputBySelector.get(selector);
+    if (cachedRef) {
+      const cached = cachedRef.deref();
+      if (cached && cached.isConnected) {
+        return cached;
       }
-      timersBySelector.delete(selector);
+      cachedInputBySelector.delete(selector);
     }
-    const rafs = rafsBySelector.get(selector);
-    if (rafs && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
-      for (const id of rafs) {
-        window.cancelAnimationFrame(id);
-      }
-      rafsBySelector.delete(selector);
-    }
-  };
 
-  const resolveInput = (selector: string): EditableTextControl | null => {
     const root = config.getRoot();
-    const fromRoot = findNativeTextInput(root, selector);
-    if (fromRoot) {
-      return fromRoot;
-    }
+    const directFromRoot = findDirectNativeTextInput(root, selector);
+    if (directFromRoot) return cacheResolvedInput(selector, directFromRoot);
+
     const host = config.getShadowHost?.();
     if (host && host !== root) {
-      return findNativeTextInput(host, selector);
+      const directFromHost = findDirectNativeTextInput(host, selector);
+      if (directFromHost) return cacheResolvedInput(selector, directFromHost);
+    }
+
+    // Never run a full-tree querySelectorAll('*') scan on hot pointer/touch/selection events.
+    if (!allowDeepScan) return null;
+
+    const deepFromRoot = findNativeTextInput(root, selector);
+    if (deepFromRoot) return cacheResolvedInput(selector, deepFromRoot);
+    if (host && host !== root) {
+      return cacheResolvedInput(selector, findNativeTextInput(host, selector));
     }
     return null;
   };
 
-  const withProgrammaticFocusGuard = (input: EditableTextControl, fn: () => void) => {
-    const rootNode =
-      typeof input.getRootNode === 'function' ? input.getRootNode() : null;
+  const detachGate = (selector: string) => {
+    const existing = gateBySelector.get(selector);
+    if (existing) {
+      existing.detach();
+      gateBySelector.delete(selector);
+    }
+  };
+
+  const ensureGate = (selector: string, input: EditableTextControl): ActiveInputGate => {
+    const existing = gateBySelector.get(selector);
+    if (existing && existing.input === input) return existing;
+    detachGate(selector);
+
+    const rootNode = typeof input.getRootNode === 'function' ? input.getRootNode() : null;
     const hostEl =
-      rootNode && 'host' in rootNode
-        ? ((rootNode as ShadowRoot).host as HTMLElement | null)
-        : null;
+      rootNode && 'host' in rootNode ? ((rootNode as ShadowRoot).host as HTMLElement | null) : null;
     const outerRoot =
       hostEl && typeof hostEl.getRootNode === 'function' ? hostEl.getRootNode() : null;
 
-    const stopProgrammaticFocusEvent = (evt: Event) => {
+    const gate: ActiveInputGate = {
+      input,
+      composing: false,
+      suppressProgrammatic: false,
+      detach: () => {},
+    };
+
+    const onFocusOrBlurCapture = (evt: Event) => {
+      const isTarget = evt.target === input || (hostEl !== null && evt.target === hostEl);
+      if (!isTarget) return;
+      if (gate.suppressProgrammatic) {
+        evt.stopImmediatePropagation();
+        evt.stopPropagation();
+        return;
+      }
       if (
-        programmaticGuardDepth > 0 &&
-        (evt.target === input || (hostEl !== null && evt.target === hostEl))
+        modeBySelector.get(selector) === 'none' &&
+        (evt.type === 'focus' || evt.type === 'focusin')
       ) {
         evt.stopImmediatePropagation();
         evt.stopPropagation();
       }
     };
 
+    const onCompositionStart = () => {
+      gate.composing = true;
+    };
+    const onCompositionEnd = () => {
+      gate.composing = false;
+    };
+
     const targets: EventTarget[] = [];
-    if (rootNode && typeof rootNode.addEventListener === 'function') {
-      targets.push(rootNode);
-    }
-    if (hostEl && typeof hostEl.addEventListener === 'function') {
-      targets.push(hostEl);
-    }
-    if (
-      outerRoot &&
-      outerRoot !== rootNode &&
-      typeof outerRoot.addEventListener === 'function'
-    ) {
+    if (rootNode && typeof rootNode.addEventListener === 'function') targets.push(rootNode);
+    if (hostEl && typeof hostEl.addEventListener === 'function') targets.push(hostEl);
+    if (outerRoot && outerRoot !== rootNode && typeof outerRoot.addEventListener === 'function') {
       targets.push(outerRoot);
     }
 
-    programmaticGuardDepth += 1;
     for (const target of targets) {
-      target.addEventListener('focus', stopProgrammaticFocusEvent, true);
-      target.addEventListener('blur', stopProgrammaticFocusEvent, true);
-      target.addEventListener('focusin', stopProgrammaticFocusEvent, true);
-      target.addEventListener('focusout', stopProgrammaticFocusEvent, true);
+      target.addEventListener('focus', onFocusOrBlurCapture, true);
+      target.addEventListener('blur', onFocusOrBlurCapture, true);
+      target.addEventListener('focusin', onFocusOrBlurCapture, true);
+      target.addEventListener('focusout', onFocusOrBlurCapture, true);
     }
+    input.addEventListener('compositionstart', onCompositionStart);
+    input.addEventListener('compositionend', onCompositionEnd);
+
+    gate.detach = () => {
+      for (const target of targets) {
+        target.removeEventListener('focus', onFocusOrBlurCapture, true);
+        target.removeEventListener('blur', onFocusOrBlurCapture, true);
+        target.removeEventListener('focusin', onFocusOrBlurCapture, true);
+        target.removeEventListener('focusout', onFocusOrBlurCapture, true);
+      }
+      input.removeEventListener('compositionstart', onCompositionStart);
+      input.removeEventListener('compositionend', onCompositionEnd);
+    };
+
+    gateBySelector.set(selector, gate);
+    return gate;
+  };
+
+  const runGuarded = (selector: string, input: EditableTextControl, fn: () => void) => {
+    const gate = ensureGate(selector, input);
+    const prev = gate.suppressProgrammatic;
+    gate.suppressProgrammatic = true;
     try {
       fn();
     } finally {
-      for (const target of targets) {
-        target.removeEventListener('focus', stopProgrammaticFocusEvent, true);
-        target.removeEventListener('blur', stopProgrammaticFocusEvent, true);
-        target.removeEventListener('focusin', stopProgrammaticFocusEvent, true);
-        target.removeEventListener('focusout', stopProgrammaticFocusEvent, true);
-      }
-      programmaticGuardDepth = Math.max(0, programmaticGuardDepth - 1);
+      gate.suppressProgrammatic = prev;
     }
   };
 
   const reportSelectionIfChanged = (selector: string, input: EditableTextControl) => {
-    if (programmaticGuardDepth > 0) {
-      return;
-    }
+    if (gateBySelector.get(selector)?.suppressProgrammatic) return;
     const len = input.value.length;
     const start = clampCaretOffset(input.selectionStart, len);
     const end = Math.max(start, clampCaretOffset(input.selectionEnd, len));
     const prev = selectionBySelector.get(selector);
-    if (prev && prev.start === start && prev.end === end) {
-      return;
-    }
+    if (prev && prev.start === start && prev.end === end) return;
     selectionBySelector.set(selector, { start, end });
-    config.onSelectionChanged?.({
-      selector,
-      selectionStart: start,
-      selectionEnd: end,
-    });
+    config.onSelectionChanged?.({ selector, selectionStart: start, selectionEnd: end });
   };
 
   const setCaretMode = (options: InputCaretModeOptions): InputCaretResult => {
     const selector = options.selector?.trim() || defaultSelector;
     const nextMode: CaretInputMode = options.inputMode === 'none' ? 'none' : 'text';
-    cancelPending(selector);
+    cancelPendingRaf(selector);
     modeBySelector.set(selector, nextMode);
+    if (!surfaceActive) setSurfaceActive(true);
 
-    const input = resolveInput(selector);
+    const input = resolveInput(selector, true);
     if (!input) {
-      if (nextMode === 'none' && options.dismissSoftKeyboard) {
-        options.hideNativeKeyboard?.();
-      }
+      if (nextMode === 'none' && options.dismissSoftKeyboard) options.hideNativeKeyboard?.();
       return { ok: false, inputMode: nextMode };
     }
 
+    ensureGate(selector, input);
     if (typeof options.value === 'string' && input.value !== options.value) {
       input.value = options.value;
     }
@@ -526,13 +250,9 @@ export function createInputCaretController(
     const len = input.value.length;
     const recorded = selectionBySelector.get(selector);
     const fallbackStart =
-      typeof input.selectionStart === 'number'
-        ? input.selectionStart
-        : recorded?.start ?? len;
+      typeof input.selectionStart === 'number' ? input.selectionStart : (recorded?.start ?? len);
     const fallbackEnd =
-      typeof input.selectionEnd === 'number'
-        ? input.selectionEnd
-        : recorded?.end ?? fallbackStart;
+      typeof input.selectionEnd === 'number' ? input.selectionEnd : (recorded?.end ?? fallbackStart);
 
     const start = clampCaretOffset(
       options.selectionStart !== undefined ? options.selectionStart : fallbackStart,
@@ -553,11 +273,9 @@ export function createInputCaretController(
 
     if (nextMode === 'none') {
       applyInputModeAttribute(input, 'none');
-      attachNoneModeFocusGuard(selector, input);
-
       if (options.dismissSoftKeyboard) {
         if (isInputElementFocused(input)) {
-          withProgrammaticFocusGuard(input, () => {
+          runGuarded(selector, input, () => {
             try {
               input.blur();
             } catch {
@@ -569,66 +287,39 @@ export function createInputCaretController(
       }
 
       if (options.keepFocus !== false) {
-        const applyCaretFocus = () => {
-          if (modeBySelector.get(selector) !== 'none') {
-            return;
-          }
+        const applyNoneCaret = () => {
+          if (modeBySelector.get(selector) !== 'none') return;
           const liveInput = resolveInput(selector) ?? input;
           applyInputModeAttribute(liveInput, 'none');
           const latest = selectionBySelector.get(selector) ?? { start, end };
           const liveLen = liveInput.value.length;
           const liveStart = clampCaretOffset(latest.start, liveLen);
           const liveEnd = Math.max(liveStart, clampCaretOffset(latest.end, liveLen));
-          withProgrammaticFocusGuard(liveInput, () => {
-            safeFocusInput(liveInput);
-          });
+          runGuarded(selector, liveInput, () => safeFocusInput(liveInput));
           safeSetSelectionRange(liveInput, liveStart, liveEnd);
           scrollInputCaretIntoView(liveInput, liveEnd);
         };
 
-        applyCaretFocus();
-
-        if (options.dismissSoftKeyboard) {
-          const scheduledTimers: ReturnType<typeof setTimeout>[] = [];
-          for (const delay of FOLLOWUP_REFOCUS_DELAYS_MS) {
-            scheduledTimers.push(
-              setTimeout(() => {
-                applyCaretFocus();
-              }, delay),
-            );
-          }
-          timersBySelector.set(selector, scheduledTimers);
-
-          if (
-            typeof window !== 'undefined' &&
-            typeof window.requestAnimationFrame === 'function'
-          ) {
-            const rafId = window.requestAnimationFrame(() => {
-              applyCaretFocus();
-            });
-            rafsBySelector.set(selector, [rafId]);
-          }
+        applyNoneCaret();
+        if (
+          options.dismissSoftKeyboard &&
+          typeof window !== 'undefined' &&
+          typeof window.requestAnimationFrame === 'function'
+        ) {
+          const rafId = window.requestAnimationFrame(() => {
+            rafBySelector.delete(selector);
+            applyNoneCaret();
+          });
+          rafBySelector.set(selector, rafId);
         }
       }
-
-      return {
-        ok: true,
-        inputMode: 'none',
-        selectionStart: start,
-        selectionEnd: end,
-      };
+      return { ok: true, inputMode: 'none', selectionStart: start, selectionEnd: end };
     }
 
-    // Restoring normal soft keyboard mode ('text')
-    detachNoneModeFocusGuard(selector);
     applyInputModeAttribute(input, 'text');
-    const lastDirectTapAt = directInputTapAtBySelector.get(selector) ?? 0;
-    const hadRecentDirectInputTap =
-      lastDirectTapAt > 0 && Date.now() - lastDirectTapAt <= DIRECT_INPUT_TAP_WINDOW_MS;
-
     if (options.keepFocus === false) {
       if (isInputElementFocused(input)) {
-        withProgrammaticFocusGuard(input, () => {
+        runGuarded(selector, input, () => {
           try {
             input.blur();
           } catch {
@@ -636,21 +327,11 @@ export function createInputCaretController(
           }
         });
       }
-      return {
-        ok: true,
-        inputMode: 'text',
-        selectionStart: start,
-        selectionEnd: end,
-      };
+      return { ok: true, inputMode: 'text', selectionStart: start, selectionEnd: end };
     }
 
-    const shouldPreserveTapSelection =
-      Boolean(options.preserveExistingSelection) && hadRecentDirectInputTap;
-
-    if (options.reopenKeyboard && isInputElementFocused(input) && !hadRecentDirectInputTap) {
-      // Cycling blur -> focus with inputmode="text" prompts Android WebView IME to show
-      // when transitioning directly from inputmode="none" while already focused.
-      withProgrammaticFocusGuard(input, () => {
+    if (options.reopenKeyboard && isInputElementFocused(input) && !options.preserveExistingSelection) {
+      runGuarded(selector, input, () => {
         try {
           input.blur();
         } catch {
@@ -659,12 +340,10 @@ export function createInputCaretController(
         safeFocusInput(input);
       });
     } else if (!isInputElementFocused(input)) {
-      withProgrammaticFocusGuard(input, () => {
-        safeFocusInput(input);
-      });
+      runGuarded(selector, input, () => safeFocusInput(input));
     }
 
-    if (!shouldPreserveTapSelection) {
+    if (!options.preserveExistingSelection) {
       safeSetSelectionRange(input, start, end);
       scrollInputCaretIntoView(input, end);
     }
@@ -672,10 +351,10 @@ export function createInputCaretController(
     return {
       ok: true,
       inputMode: 'text',
-      selectionStart: shouldPreserveTapSelection
+      selectionStart: options.preserveExistingSelection
         ? clampCaretOffset(input.selectionStart, input.value.length)
         : start,
-      selectionEnd: shouldPreserveTapSelection
+      selectionEnd: options.preserveExistingSelection
         ? clampCaretOffset(input.selectionEnd, input.value.length)
         : end,
     };
@@ -683,105 +362,131 @@ export function createInputCaretController(
 
   const syncCaret = (options: SyncInputCaretOptions): InputCaretResult => {
     const selector = options.selector?.trim() || defaultSelector;
-    const input = resolveInput(selector);
-    if (!input) {
-      return { ok: false };
-    }
+    if (!surfaceActive) setSurfaceActive(true);
+    const input = resolveInput(selector, true);
+    if (!input) return { ok: false };
+
+    cancelPendingRaf(selector);
+    const gate = ensureGate(selector, input);
+    const forceFlush = Boolean(options.force || options.forceSync);
 
     const effectiveMode = options.inputMode ?? modeBySelector.get(selector);
     if (effectiveMode === 'none' || effectiveMode === 'text') {
       modeBySelector.set(selector, effectiveMode);
       applyInputModeAttribute(input, effectiveMode);
-      if (effectiveMode === 'none') {
-        attachNoneModeFocusGuard(selector, input);
+    }
+
+    if (typeof options.value === 'string' && (forceFlush || input.value !== options.value)) {
+      const wasFocused = isInputElementFocused(input);
+      const shouldBreakImeComposition =
+        forceFlush && options.value === '' && (gate.composing || input.value.length > 0);
+      if (shouldBreakImeComposition && wasFocused && (effectiveMode ?? 'text') === 'text') {
+        runGuarded(selector, input, () => {
+          try {
+            input.blur();
+          } catch {
+            // Ignore blur errors.
+          }
+          input.value = '';
+          gate.composing = false;
+          if (options.keepFocus !== false) safeFocusInput(input);
+        });
       } else {
-        detachNoneModeFocusGuard(selector);
+        input.value = options.value;
+        if (forceFlush) gate.composing = false;
       }
     }
 
-    if (typeof options.value === 'string' && input.value !== options.value) {
-      input.value = options.value;
-    }
-
-    const len = input.value.length;
-    const start = clampCaretOffset(options.selectionStart, len);
+    const start = clampGraphemeOffset(input.value, options.selectionStart, 'start');
     const end = Math.max(
       start,
-      clampCaretOffset(
+      clampGraphemeOffset(
+        input.value,
         options.selectionEnd !== undefined ? options.selectionEnd : start,
-        len,
+        'end',
       ),
     );
     selectionBySelector.set(selector, { start, end });
 
-    const applySync = () => {
-      const liveInput = resolveInput(selector) ?? input;
-      if (effectiveMode === 'none' && modeBySelector.get(selector) !== 'none') {
-        return;
-      }
-      if (effectiveMode === 'none' || effectiveMode === 'text') {
-        applyInputModeAttribute(liveInput, effectiveMode);
-      }
-      if (typeof options.value === 'string' && liveInput.value !== options.value) {
-        liveInput.value = options.value;
-      }
-      if (options.keepFocus !== false) {
-        withProgrammaticFocusGuard(liveInput, () => {
-          safeFocusInput(liveInput);
-        });
-      }
-      safeSetSelectionRange(liveInput, start, end);
-      if (options.scrollToCaret !== false) {
-        scrollInputCaretIntoView(liveInput, end);
-      }
-    };
+    if (options.keepFocus !== false && !isInputElementFocused(input)) {
+      runGuarded(selector, input, () => safeFocusInput(input));
+    }
+    safeSetSelectionRange(input, start, end);
 
-    applySync();
+    const scrollHeight = options.autoGrow
+      ? syncTextareaAutoGrow(input, options.minHeightPx, options.maxHeightPx)
+      : undefined;
+    if (options.scrollToCaret !== false) scrollInputCaretIntoView(input, end);
 
-    // Re-verify on the next animation frame in case Lynx's async attribute flush
-    // touched the underlying <input> after this bridge call.
-    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    if (
+      (forceFlush || effectiveMode === 'none') &&
+      typeof window !== 'undefined' &&
+      typeof window.requestAnimationFrame === 'function'
+    ) {
       const expectedValue = input.value;
       const rafId = window.requestAnimationFrame(() => {
+        rafBySelector.delete(selector);
         const liveInput = resolveInput(selector);
-        if (!liveInput || liveInput.value !== expectedValue) {
+        if (!liveInput) return;
+        if (forceFlush && typeof options.value === 'string' && liveInput.value !== options.value) {
+          liveInput.value = options.value;
+        } else if (liveInput.value !== expectedValue) {
           return;
         }
         const latestSel = selectionBySelector.get(selector);
-        if (!latestSel || latestSel.start !== start || latestSel.end !== end) {
-          return;
-        }
-        if (effectiveMode === 'none' && modeBySelector.get(selector) !== 'none') {
-          return;
-        }
+        if (!latestSel || latestSel.start !== start || latestSel.end !== end) return;
+        if (effectiveMode === 'none' && modeBySelector.get(selector) !== 'none') return;
         if (options.keepFocus !== false && !isInputElementFocused(liveInput)) {
-          withProgrammaticFocusGuard(liveInput, () => {
-            safeFocusInput(liveInput);
-          });
+          runGuarded(selector, liveInput, () => safeFocusInput(liveInput));
         }
         safeSetSelectionRange(liveInput, start, end);
-        if (options.scrollToCaret !== false) {
-          scrollInputCaretIntoView(liveInput, end);
+        if (options.autoGrow) {
+          syncTextareaAutoGrow(liveInput, options.minHeightPx, options.maxHeightPx);
         }
+        if (options.scrollToCaret !== false) scrollInputCaretIntoView(liveInput, end);
       });
-      const existingRafs = rafsBySelector.get(selector) ?? [];
-      existingRafs.push(rafId);
-      rafsBySelector.set(selector, existingRafs);
+      rafBySelector.set(selector, rafId);
     }
 
     return {
       ok: true,
       inputMode: effectiveMode ?? modeBySelector.get(selector) ?? 'text',
+      value: input.value,
       selectionStart: start,
       selectionEnd: end,
+      ...(scrollHeight !== undefined ? { scrollHeight } : {}),
     };
+  };
+
+  const deleteBackward = (options?: DeleteBackwardOptions): InputCaretResult => {
+    const selector = options?.selector?.trim() || defaultSelector;
+    if (!surfaceActive) setSurfaceActive(true);
+    const input = resolveInput(selector, true);
+    if (!input) return { ok: false };
+
+    const recorded = selectionBySelector.get(selector);
+    const len = input.value.length;
+    const selStart =
+      typeof input.selectionStart === 'number' ? input.selectionStart : (recorded?.start ?? len);
+    const selEnd =
+      typeof input.selectionEnd === 'number' ? input.selectionEnd : (recorded?.end ?? selStart);
+
+    const { nextValue, nextCaret } = deleteGraphemeBeforeSelection(input.value, selStart, selEnd);
+    return syncCaret({
+      selector,
+      value: nextValue,
+      selectionStart: nextCaret,
+      selectionEnd: nextCaret,
+      inputMode: options?.inputMode ?? modeBySelector.get(selector),
+      keepFocus: options?.keepFocus ?? true,
+      scrollToCaret: options?.scrollToCaret ?? true,
+      forceSync: true,
+    });
   };
 
   const handleCaretModeWindowEvent = (evt: Event) => {
     const detail = (evt as CustomEvent<Partial<InputCaretModeOptions> | undefined>).detail;
-    if (!detail || typeof detail !== 'object') {
-      return;
-    }
+    if (!detail || typeof detail !== 'object') return;
     setCaretMode({
       selector: typeof detail.selector === 'string' ? detail.selector : defaultSelector,
       inputMode: detail.inputMode === 'none' ? 'none' : 'text',
@@ -790,82 +495,45 @@ export function createInputCaretController(
       reopenKeyboard: Boolean(detail.reopenKeyboard),
       preserveExistingSelection: Boolean(detail.preserveExistingSelection),
       value: typeof detail.value === 'string' ? detail.value : undefined,
-      selectionStart:
-        typeof detail.selectionStart === 'number' ? detail.selectionStart : undefined,
-      selectionEnd:
-        typeof detail.selectionEnd === 'number' ? detail.selectionEnd : undefined,
+      selectionStart: typeof detail.selectionStart === 'number' ? detail.selectionStart : undefined,
+      selectionEnd: typeof detail.selectionEnd === 'number' ? detail.selectionEnd : undefined,
     });
   };
 
   const handleSyncCaretWindowEvent = (evt: Event) => {
     const detail = (evt as CustomEvent<Partial<SyncInputCaretOptions> | undefined>).detail;
-    if (!detail || typeof detail !== 'object') {
-      return;
-    }
+    if (!detail || typeof detail !== 'object') return;
     syncCaret({
       selector: typeof detail.selector === 'string' ? detail.selector : defaultSelector,
       value: typeof detail.value === 'string' ? detail.value : undefined,
-      selectionStart:
-        typeof detail.selectionStart === 'number' ? detail.selectionStart : 0,
-      selectionEnd:
-        typeof detail.selectionEnd === 'number' ? detail.selectionEnd : undefined,
+      selectionStart: typeof detail.selectionStart === 'number' ? detail.selectionStart : 0,
+      selectionEnd: typeof detail.selectionEnd === 'number' ? detail.selectionEnd : undefined,
       inputMode:
-        detail.inputMode === 'none' || detail.inputMode === 'text'
-          ? detail.inputMode
-          : undefined,
+        detail.inputMode === 'none' || detail.inputMode === 'text' ? detail.inputMode : undefined,
       keepFocus: typeof detail.keepFocus === 'boolean' ? detail.keepFocus : true,
       scrollToCaret: typeof detail.scrollToCaret === 'boolean' ? detail.scrollToCaret : true,
+      force: Boolean(detail.force),
+      forceSync: Boolean(detail.forceSync),
+      autoGrow: Boolean(detail.autoGrow),
+      minHeightPx: typeof detail.minHeightPx === 'number' ? detail.minHeightPx : undefined,
+      maxHeightPx: typeof detail.maxHeightPx === 'number' ? detail.maxHeightPx : undefined,
     });
   };
 
-  const handleDocumentMouseDown = (evt: MouseEvent) => {
-    const path = typeof evt.composedPath === 'function' ? evt.composedPath() : [];
-    const targetInput = resolveInput(defaultSelector);
-    const hitsInput =
-      (targetInput !== null && path.includes(targetInput)) ||
-      pathContainsSelector(path, [defaultSelector, '.chat-composer-input-wrap']);
-
-    if (hitsInput) {
-      if (modeBySelector.get(defaultSelector) === 'none') {
-        directInputTapAtBySelector.set(defaultSelector, Date.now());
-        cancelPending(defaultSelector);
-        detachNoneModeFocusGuard(defaultSelector);
-        modeBySelector.set(defaultSelector, 'text');
-        if (targetInput) {
-          applyInputModeAttribute(targetInput, 'text');
-          const len = targetInput.value.length;
-          const start = clampCaretOffset(targetInput.selectionStart, len);
-          const end = Math.max(start, clampCaretOffset(targetInput.selectionEnd, len));
-          config.onUserRequestKeyboard?.({
-            selector: defaultSelector,
-            selectionStart: start,
-            selectionEnd: end,
-          });
-        }
-      }
-      return;
-    }
-
-    if (pathContainsSelector(path, NO_FOCUS_THEFT_SELECTORS)) {
-      evt.preventDefault();
-    }
+  const handleDeleteBackwardWindowEvent = (evt: Event) => {
+    const detail = (evt as CustomEvent<Partial<DeleteBackwardOptions> | undefined>).detail;
+    deleteBackward({
+      selector: typeof detail?.selector === 'string' ? detail.selector : defaultSelector,
+      inputMode:
+        detail?.inputMode === 'none' || detail?.inputMode === 'text' ? detail.inputMode : undefined,
+      keepFocus: typeof detail?.keepFocus === 'boolean' ? detail.keepFocus : true,
+      scrollToCaret: typeof detail?.scrollToCaret === 'boolean' ? detail.scrollToCaret : true,
+    });
   };
 
-  const handleDocumentTouchOrPointerDown = (evt: Event) => {
-    if (modeBySelector.get(defaultSelector) !== 'none') {
-      return;
-    }
-    const path = typeof evt.composedPath === 'function' ? evt.composedPath() : [];
-    const targetInput = resolveInput(defaultSelector);
-    const hitsInput =
-      (targetInput !== null && path.includes(targetInput)) ||
-      pathContainsSelector(path, [defaultSelector, '.chat-composer-input-wrap']);
-    if (!hitsInput) {
-      return;
-    }
-    directInputTapAtBySelector.set(defaultSelector, Date.now());
-    cancelPending(defaultSelector);
-    detachNoneModeFocusGuard(defaultSelector);
+  const restoreKeyboardOnDirectInputTap = (targetInput: EditableTextControl | null) => {
+    if (modeBySelector.get(defaultSelector) !== 'none') return;
+    cancelPendingRaf(defaultSelector);
     modeBySelector.set(defaultSelector, 'text');
     if (targetInput) {
       applyInputModeAttribute(targetInput, 'text');
@@ -880,27 +548,49 @@ export function createInputCaretController(
     }
   };
 
-  const handleSelectionSignal = () => {
-    const input = resolveInput(defaultSelector);
-    if (!input || !isInputElementFocused(input)) {
+  const handlePrimaryPointerOrMouseDown = (evt: Event) => {
+    if (!surfaceActive) return;
+    const path = typeof evt.composedPath === 'function' ? evt.composedPath() : [];
+    const targetInput = resolveInput(defaultSelector, false);
+    const hitsInput =
+      (targetInput !== null && path.includes(targetInput)) ||
+      pathContainsSelector(path, [defaultSelector, '.chat-composer-input-wrap']);
+    if (hitsInput) {
+      restoreKeyboardOnDirectInputTap(targetInput);
       return;
     }
+    if (pathHitsOtherEditableControl(path, targetInput)) return;
+    if (pathContainsSelector(path, NO_FOCUS_THEFT_SELECTORS) && evt.cancelable) {
+      evt.preventDefault();
+    }
+  };
+
+  const handlePassiveTouchStart = (evt: Event) => {
+    if (!surfaceActive || modeBySelector.get(defaultSelector) !== 'none') return;
+    const path = typeof evt.composedPath === 'function' ? evt.composedPath() : [];
+    const targetInput = resolveInput(defaultSelector, false);
+    const hitsInput =
+      (targetInput !== null && path.includes(targetInput)) ||
+      pathContainsSelector(path, [defaultSelector, '.chat-composer-input-wrap']);
+    if (hitsInput) restoreKeyboardOnDirectInputTap(targetInput);
+  };
+
+  const handleSelectionSignal = () => {
+    if (!surfaceActive) return;
+    const input = resolveInput(defaultSelector, false);
+    if (!input || !isInputElementFocused(input)) return;
     reportSelectionIfChanged(defaultSelector, input);
   };
 
-  const attach = () => {
-    if (attached || typeof document === 'undefined' || typeof window === 'undefined') {
-      return;
-    }
-    attached = true;
-    window.addEventListener(INPUT_CARET_MODE_EVENT, handleCaretModeWindowEvent);
-    window.addEventListener(SYNC_INPUT_CARET_EVENT, handleSyncCaretWindowEvent);
-    document.addEventListener('mousedown', handleDocumentMouseDown, true);
-    document.addEventListener('pointerdown', handleDocumentTouchOrPointerDown, {
+  const attachInteractionListeners = () => {
+    if (interactionListenersAttached || typeof document === 'undefined') return;
+    interactionListenersAttached = true;
+    document.addEventListener('mousedown', handlePrimaryPointerOrMouseDown, true);
+    document.addEventListener('pointerdown', handlePrimaryPointerOrMouseDown, {
       capture: true,
-      passive: true,
+      passive: false,
     });
-    document.addEventListener('touchstart', handleDocumentTouchOrPointerDown, {
+    document.addEventListener('touchstart', handlePassiveTouchStart, {
       capture: true,
       passive: true,
     });
@@ -913,28 +603,13 @@ export function createInputCaretController(
     });
   };
 
-  const detach = () => {
-    if (!attached) {
-      return;
-    }
-    attached = false;
-    for (const selector of Array.from(timersBySelector.keys())) {
-      cancelPending(selector);
-    }
-    for (const selector of Array.from(rafsBySelector.keys())) {
-      cancelPending(selector);
-    }
-    for (const selector of Array.from(noneModeFocusGuards.keys())) {
-      detachNoneModeFocusGuard(selector);
-    }
-    if (typeof window !== 'undefined') {
-      window.removeEventListener(INPUT_CARET_MODE_EVENT, handleCaretModeWindowEvent);
-      window.removeEventListener(SYNC_INPUT_CARET_EVENT, handleSyncCaretWindowEvent);
-    }
+  const detachInteractionListeners = () => {
+    if (!interactionListenersAttached) return;
+    interactionListenersAttached = false;
     if (typeof document !== 'undefined') {
-      document.removeEventListener('mousedown', handleDocumentMouseDown, true);
-      document.removeEventListener('pointerdown', handleDocumentTouchOrPointerDown, true);
-      document.removeEventListener('touchstart', handleDocumentTouchOrPointerDown, true);
+      document.removeEventListener('mousedown', handlePrimaryPointerOrMouseDown, true);
+      document.removeEventListener('pointerdown', handlePrimaryPointerOrMouseDown, true);
+      document.removeEventListener('touchstart', handlePassiveTouchStart, true);
       document.removeEventListener('selectionchange', handleSelectionSignal);
       document.removeEventListener('keyup', handleSelectionSignal, true);
       document.removeEventListener('mouseup', handleSelectionSignal, true);
@@ -942,11 +617,59 @@ export function createInputCaretController(
     }
   };
 
+  const setSurfaceActive = (active: boolean) => {
+    const next = Boolean(active);
+    if (surfaceActive === next) {
+      if (attached && next && !interactionListenersAttached) {
+        attachInteractionListeners();
+      }
+      return;
+    }
+    surfaceActive = next;
+    if (!next) {
+      detachInteractionListeners();
+      cachedInputBySelector.clear();
+      for (const selector of Array.from(rafBySelector.keys())) cancelPendingRaf(selector);
+      for (const selector of Array.from(gateBySelector.keys())) detachGate(selector);
+      modeBySelector.delete(defaultSelector);
+    } else if (attached) {
+      attachInteractionListeners();
+    }
+  };
+
+  const attach = () => {
+    if (attached || typeof document === 'undefined' || typeof window === 'undefined') return;
+    attached = true;
+    window.addEventListener(INPUT_CARET_MODE_EVENT, handleCaretModeWindowEvent);
+    window.addEventListener(SYNC_INPUT_CARET_EVENT, handleSyncCaretWindowEvent);
+    window.addEventListener(INPUT_DELETE_BACKWARD_EVENT, handleDeleteBackwardWindowEvent);
+    if (surfaceActive) {
+      attachInteractionListeners();
+    }
+  };
+
+  const detach = () => {
+    if (!attached) return;
+    attached = false;
+    for (const selector of Array.from(rafBySelector.keys())) cancelPendingRaf(selector);
+    for (const selector of Array.from(gateBySelector.keys())) detachGate(selector);
+    cachedInputBySelector.clear();
+    if (typeof window !== 'undefined') {
+      window.removeEventListener(INPUT_CARET_MODE_EVENT, handleCaretModeWindowEvent);
+      window.removeEventListener(SYNC_INPUT_CARET_EVENT, handleSyncCaretWindowEvent);
+      window.removeEventListener(INPUT_DELETE_BACKWARD_EVENT, handleDeleteBackwardWindowEvent);
+    }
+    detachInteractionListeners();
+  };
+
   return {
     attach,
     detach,
+    setSurfaceActive,
+    isSurfaceActive: () => surfaceActive,
     setCaretMode,
     syncCaret,
+    deleteBackward,
     getMode: (selector = defaultSelector) => modeBySelector.get(selector) ?? 'text',
     getSelection: (selector = defaultSelector) => selectionBySelector.get(selector) ?? null,
   };

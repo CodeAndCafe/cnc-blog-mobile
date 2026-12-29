@@ -80,7 +80,11 @@ export function InlineReplyComposer({
           username: replyTarget.replyToUser.username,
         })}
         multiline
+        autoGrow
         rows={2}
+        minRows={2}
+        maxRows={6}
+        maxHeightPx={156}
         maxLength={MAX_COMMENT_LENGTH}
         confirmType="send"
         disabled={replySubmitting}
@@ -151,7 +155,11 @@ export function RootCommentComposer({
         onChange={onChangeDraft}
         placeholder={t('comments.placeholder')}
         multiline
+        autoGrow
         rows={2}
+        minRows={2}
+        maxRows={6}
+        maxHeightPx={156}
         maxLength={MAX_COMMENT_LENGTH}
         confirmType="send"
         disabled={commentSubmitting}

@@ -1,21 +1,14 @@
 import { useCallback, useRef, useState } from '@lynx-js/react';
 
 import {
-  API_ENDPOINTS,
   ApiError,
-  downloadFile,
-  getEffectiveApiBaseUrl,
-  isChatImageAttachment,
-  isChatVideoAttachment,
-  normalizeChatAttachment,
-  normalizeChatConversation,
-  normalizeChatMessage,
-  openMediaViewer,
-  pickAndUploadFile,
-  resolveChatAttachmentUrl,
   sendChatMessage,
   toggleChatMessageReaction,
 } from '../../api/client';
+import {
+  clearConversationDraft,
+  setConversationDraftQuote,
+} from '../../lib/chatDraftStore';
 import {
   OPTIMISTIC_STICKER_ID_PREFIX,
   OPTIMISTIC_TEXT_ID_PREFIX,
@@ -26,12 +19,10 @@ import {
 import { recordRecentEmoji } from '../../lib/emojiCatalog';
 import {
   insertTextAtCaret,
-  setInputCaretMode,
   syncInputCaret,
   type CaretSelection,
 } from '../../lib/inputCaret';
 import type {
-  IChatAttachment,
   IChatConversation,
   IChatMessage,
   IChatReactionSummary,
@@ -39,11 +30,25 @@ import type {
   IChatSticker,
   IUserProfile,
   LanguageCode,
-  MediaViewerItem,
 } from '../../types/models';
 import type { TranslateFn } from '../../utils/time';
 import { applyOptimisticReactionToggle } from './chatHelpers';
-import { MAX_CHAT_ATTACHMENT_BYTES } from './chatTypes';
+import { useChatMediaUploadActions } from './useChatMediaUploadActions';
+
+export interface FailedTextMessageEntry {
+  optimisticId: string;
+  conversationId: string;
+  content: string;
+  replyTo: IChatReplyPreview | null;
+  error: string;
+}
+
+interface QueuedTextSendJob {
+  optimisticId: string;
+  conversationId: string;
+  content: string;
+  replyTo: IChatReplyPreview | null;
+}
 
 export interface UseChatMessagingActionsOptions {
   authToken: string | null;
@@ -99,6 +104,8 @@ export interface UseChatMessagingActionsOptions {
   startStickerCooldown: (durationMs: number) => void;
 }
 
+const DUPLICATE_CONFIRM_GUARD_MS = 250;
+
 export function useChatMessagingActions({
   authToken,
   authUserId,
@@ -141,48 +148,213 @@ export function useChatMessagingActions({
   startStickerCooldown,
 }: UseChatMessagingActionsOptions) {
   const [sendingByConversation, setSendingByConversation] = useState<Record<string, boolean>>({});
+  const [sendingMessageIds, setSendingMessageIds] = useState<Record<string, boolean>>({});
+  const [failedMessagesById, setFailedMessagesById] = useState<
+    Record<string, FailedTextMessageEntry>
+  >({});
   const [sendError, setSendError] = useState<string | null>(null);
-  const [uploadingByConversation, setUploadingByConversation] = useState<Record<string, boolean>>(
-    {},
-  );
-  const [attachmentError, setAttachmentError] = useState<string | null>(null);
 
-  const sendingRef = useRef<Set<string>>(new Set());
-  const uploadingRef = useRef<Set<string>>(new Set());
+  const failedMessagesByIdRef = useRef(failedMessagesById);
+  failedMessagesByIdRef.current = failedMessagesById;
+  const chatMessagesByConversationRef = useRef(chatMessagesByConversation);
+  chatMessagesByConversationRef.current = chatMessagesByConversation;
+
+  const sendQueueByConvRef = useRef<Map<string, QueuedTextSendJob[]>>(new Map());
+  const sendQueueActiveRef = useRef<Set<string>>(new Set());
+  const lastQueuedSendRef = useRef<{ convId: string; text: string; at: number } | null>(null);
   const reactionInFlightRef = useRef<Set<string>>(new Set());
   const optimisticStickerSeqRef = useRef<number>(0);
   const optimisticTextSeqRef = useRef<number>(0);
 
+  const mediaUpload = useChatMediaUploadActions({
+    authToken,
+    locale,
+    t,
+    selectedConversationId,
+    selectedConversationIdRef,
+    appendChatMessage,
+    upsertChatConversation,
+    scrollMessagesToBottom,
+    replyingToRef,
+    setReplyingTo,
+    messageDraftRef,
+    setMessageDraft,
+    resetComposerSelection,
+    setSendError,
+  });
+
   const sendingMessage = Boolean(
     selectedConversationId && sendingByConversation[selectedConversationId],
   );
-  const uploadingAttachment = Boolean(
-    selectedConversationId && uploadingByConversation[selectedConversationId],
+
+  const drainSendQueue = useCallback(
+    async (conversationId: string) => {
+      'background only';
+      if (sendQueueActiveRef.current.has(conversationId)) {
+        return;
+      }
+      const queue = sendQueueByConvRef.current.get(conversationId);
+      if (!queue || queue.length === 0) {
+        return;
+      }
+      sendQueueActiveRef.current.add(conversationId);
+      setSendingByConversation((prev) =>
+        prev[conversationId] ? prev : { ...prev, [conversationId]: true },
+      );
+
+      try {
+        while (queue.length > 0) {
+          const job = queue.shift()!;
+          try {
+            const res = await sendChatMessage(
+              job.conversationId,
+              {
+                content: job.content,
+                ...(job.replyTo ? { replyToMessageId: job.replyTo.id } : {}),
+              },
+              authToken ?? undefined,
+            );
+            if (!res.message.id) {
+              throw new Error(t('chat.sendError'));
+            }
+            const hydratedMessage: IChatMessage =
+              job.replyTo && !res.message.replyTo
+                ? {
+                    ...res.message,
+                    replyToMessageId: res.message.replyToMessageId || job.replyTo.id,
+                    replyTo: job.replyTo,
+                  }
+                : res.message;
+            replaceOptimisticChatMessage(job.conversationId, job.optimisticId, hydratedMessage);
+            if (res.conversation.id) {
+              upsertChatConversation(res.conversation);
+            }
+            setSendingMessageIds((prev) => {
+              if (!prev[job.optimisticId]) {
+                return prev;
+              }
+              const next = { ...prev };
+              delete next[job.optimisticId];
+              return next;
+            });
+            setFailedMessagesById((prev) => {
+              if (!prev[job.optimisticId]) {
+                return prev;
+              }
+              const next = { ...prev };
+              delete next[job.optimisticId];
+              return next;
+            });
+          } catch (err: unknown) {
+            const errMessage =
+              err instanceof Error && err.message ? err.message : t('chat.sendError');
+            setSendingMessageIds((prev) => {
+              if (!prev[job.optimisticId]) {
+                return prev;
+              }
+              const next = { ...prev };
+              delete next[job.optimisticId];
+              return next;
+            });
+            setFailedMessagesById((prev) => ({
+              ...prev,
+              [job.optimisticId]: {
+                optimisticId: job.optimisticId,
+                conversationId: job.conversationId,
+                content: job.content,
+                replyTo: job.replyTo,
+                error: errMessage,
+              },
+            }));
+            if (selectedConversationIdRef.current === job.conversationId) {
+              setSendError(errMessage);
+            }
+          }
+        }
+      } finally {
+        sendQueueActiveRef.current.delete(conversationId);
+        const remaining = sendQueueByConvRef.current.get(conversationId);
+        if (!remaining || remaining.length === 0) {
+          sendQueueByConvRef.current.delete(conversationId);
+          setSendingByConversation((prev) => {
+            if (!prev[conversationId]) {
+              return prev;
+            }
+            const next = { ...prev };
+            delete next[conversationId];
+            return next;
+          });
+        } else {
+          void drainSendQueue(conversationId);
+        }
+      }
+    },
+    [
+      authToken,
+      replaceOptimisticChatMessage,
+      upsertChatConversation,
+      selectedConversationIdRef,
+      t,
+    ],
+  );
+
+  const enqueueTextMessage = useCallback(
+    (job: QueuedTextSendJob) => {
+      'background only';
+      let queue = sendQueueByConvRef.current.get(job.conversationId);
+      if (!queue) {
+        queue = [];
+        sendQueueByConvRef.current.set(job.conversationId, queue);
+      }
+      queue.push(job);
+      void drainSendQueue(job.conversationId);
+    },
+    [drainSendQueue],
   );
 
   const handleSendMessage = useCallback(
     async (overrideText?: string) => {
       'background only';
       const targetConversationId = selectedConversationIdRef.current;
-      if (!authToken || !targetConversationId || sendingRef.current.has(targetConversationId)) {
+      if (!authToken || !targetConversationId) {
         return;
       }
+
+      // If user has staged media preview items waiting, Send uploads them with optional caption!
+      const stagedItems = mediaUpload.stagedMediaByConvRef.current[targetConversationId] ?? [];
+      if (stagedItems.length > 0 && overrideText === undefined) {
+        await mediaUpload.handleSendStagedMedia();
+        return;
+      }
+
       const rawDraft =
         typeof overrideText === 'string' ? overrideText : messageDraftRef.current;
       const trimmed = rawDraft.trim();
       if (!trimmed) {
         return;
       }
-      const activeQuote = replyingToRef.current;
 
-      sendingRef.current.add(targetConversationId);
-      setSendingByConversation((prev) =>
-        prev[targetConversationId] ? prev : { ...prev, [targetConversationId]: true },
-      );
+      // Guard against accidental same-tick double confirm (e.g. IME confirm + tap duplicate)
+      // while allowing distinct rapid burst messages to enqueue immediately in FIFO order.
+      const now = Date.now();
+      const last = lastQueuedSendRef.current;
+      if (
+        typeof overrideText === 'string' &&
+        last &&
+        last.convId === targetConversationId &&
+        last.text === trimmed &&
+        now - last.at < DUPLICATE_CONFIRM_GUARD_MS &&
+        messageDraftRef.current.trim().length === 0
+      ) {
+        return;
+      }
+      lastQueuedSendRef.current = { convId: targetConversationId, text: trimmed, at: now };
+
+      const activeQuote = replyingToRef.current;
       setSendError(null);
 
       const optimisticSeq = ++optimisticTextSeqRef.current;
-      const optimisticId = `${OPTIMISTIC_TEXT_ID_PREFIX}${Date.now()}-${optimisticSeq}`;
+      const optimisticId = `${OPTIMISTIC_TEXT_ID_PREFIX}${now}-${optimisticSeq}`;
       const selfUserId = authUserId || authUser?.id || '';
       const selfMember = selfUserId
         ? activeConversationRef.current?.members.find((m) => m.id === selfUserId)
@@ -205,75 +377,31 @@ export function useChatMessagingActions({
         attachments: [],
         reactions: [],
         ...(activeQuote ? { replyToMessageId: activeQuote.id, replyTo: activeQuote } : {}),
-        createdAt: new Date().toISOString(),
+        createdAt: new Date(now).toISOString(),
       };
 
-      appendChatMessage(targetConversationId, optimisticMessage);
-      if (selectedConversationIdRef.current === targetConversationId) {
-        if (activeQuote && replyingToRef.current?.id === activeQuote.id) {
-          replyingToRef.current = null;
-          setReplyingTo(null);
-        }
-        scrollMessagesToBottom({ force: true, smooth: false });
+      // Instant optimistic draft & quote clear (0ms RTT wait) + force-flush Gboard/Telex DOM input
+      messageDraftRef.current = '';
+      setMessageDraft('');
+      clearConversationDraft(targetConversationId);
+      const keepTrayOpen =
+        emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current;
+      resetComposerSelection(keepTrayOpen);
+      if (activeQuote && replyingToRef.current?.id === activeQuote.id) {
+        replyingToRef.current = null;
+        setReplyingTo(null);
       }
 
-      try {
-        const res = await sendChatMessage(
-          targetConversationId,
-          {
-            content: trimmed,
-            ...(activeQuote ? { replyToMessageId: activeQuote.id } : {}),
-          },
-          authToken,
-        );
-        if (!res.message.id) {
-          throw new Error(t('chat.sendError'));
-        }
-        const hydratedMessage: IChatMessage =
-          activeQuote && !res.message.replyTo
-            ? {
-                ...res.message,
-                replyToMessageId: res.message.replyToMessageId || activeQuote.id,
-                replyTo: activeQuote,
-              }
-            : res.message;
-        replaceOptimisticChatMessage(targetConversationId, optimisticId, hydratedMessage);
-        if (res.conversation.id) {
-          upsertChatConversation(res.conversation);
-        }
-        if (selectedConversationIdRef.current === targetConversationId) {
-          if (
-            messageDraftRef.current === rawDraft ||
-            messageDraftRef.current.trim() === trimmed
-          ) {
-            messageDraftRef.current = '';
-            setMessageDraft('');
-            const keepTrayOpen =
-              emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current;
-            resetComposerSelection(keepTrayOpen);
-          }
-          scrollMessagesToBottom({ force: true, smooth: false });
-        }
-      } catch (err: unknown) {
-        removeChatMessage(targetConversationId, optimisticId);
-        if (selectedConversationIdRef.current === targetConversationId) {
-          if (activeQuote && !replyingToRef.current) {
-            replyingToRef.current = activeQuote;
-            setReplyingTo(activeQuote);
-          }
-          setSendError(err instanceof Error && err.message ? err.message : t('chat.sendError'));
-        }
-      } finally {
-        sendingRef.current.delete(targetConversationId);
-        setSendingByConversation((prev) => {
-          if (!prev[targetConversationId]) {
-            return prev;
-          }
-          const next = { ...prev };
-          delete next[targetConversationId];
-          return next;
-        });
-      }
+      setSendingMessageIds((prev) => ({ ...prev, [optimisticId]: true }));
+      appendChatMessage(targetConversationId, optimisticMessage);
+      scrollMessagesToBottom({ force: true, smooth: false });
+
+      enqueueTextMessage({
+        optimisticId,
+        conversationId: targetConversationId,
+        content: trimmed,
+        replyTo: activeQuote ?? null,
+      });
     },
     [
       authToken,
@@ -288,251 +416,59 @@ export function useChatMessagingActions({
       emojiPickerOpenRef,
       reactionPickerMessageIdRef,
       appendChatMessage,
-      replaceOptimisticChatMessage,
-      removeChatMessage,
-      upsertChatConversation,
       scrollMessagesToBottom,
       resetComposerSelection,
-      t,
+      enqueueTextMessage,
+      mediaUpload.stagedMediaByConvRef,
+      mediaUpload.handleSendStagedMedia,
     ],
   );
 
-  const handlePickAndUploadAttachment = useCallback(
-    async (mode: 'media' | 'file' = 'file') => {
+  const handleRetryFailedMessage = useCallback(
+    (optimisticId: string) => {
       'background only';
-      const targetConversationId = selectedConversationIdRef.current;
-      if (!authToken || !targetConversationId || uploadingRef.current.has(targetConversationId)) {
+      const failed = failedMessagesByIdRef.current[optimisticId];
+      if (!failed || !authToken) {
         return;
       }
-
-      const rawDraft = messageDraftRef.current;
-      const caption = rawDraft.trim();
-      const activeQuote = replyingToRef.current;
-      const accept = mode === 'media' ? 'image/*,video/*' : '*/*';
-
-      uploadingRef.current.add(targetConversationId);
-      setUploadingByConversation((prev) =>
-        prev[targetConversationId] ? prev : { ...prev, [targetConversationId]: true },
-      );
-      setAttachmentError(null);
       setSendError(null);
-
-      try {
-        const apiBase = getEffectiveApiBaseUrl();
-        const uploadUrl = `${apiBase}${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(targetConversationId)}/attachments`;
-        const extraFields: Record<string, string> = {};
-        if (caption) {
-          extraFields.content = caption;
+      setFailedMessagesById((prev) => {
+        if (!prev[optimisticId]) {
+          return prev;
         }
-        if (activeQuote?.id) {
-          extraFields.replyToMessageId = activeQuote.id;
-        }
-
-        const result = await pickAndUploadFile({
-          uploadUrl,
-          token: authToken,
-          fieldName: 'file',
-          accept,
-          maxSizeBytes: MAX_CHAT_ATTACHMENT_BYTES,
-          ...(Object.keys(extraFields).length > 0 ? { extraFields } : {}),
-        });
-
-        if (result.cancelled) {
-          return;
-        }
-
-        if (!result.ok) {
-          if (selectedConversationIdRef.current === targetConversationId) {
-            const bodyObj =
-              result.body && typeof result.body === 'object'
-                ? (result.body as Record<string, unknown>)
-                : null;
-            const serverErr =
-              (typeof bodyObj?.message === 'string' && bodyObj.message.trim()) ||
-              (typeof bodyObj?.error === 'string' && bodyObj.error.trim()) ||
-              '';
-            const mappedError =
-              result.error === 'file_too_large'
-                ? t('chat.attachmentTooLarge')
-                : result.error === 'total_too_large'
-                  ? t('chat.attachmentTotalTooLarge')
-                  : result.error === 'empty_file'
-                    ? t('chat.attachmentEmptyError')
-                    : result.error === 'bridge_unavailable'
-                      ? t('chat.attachmentUnsupported')
-                      : serverErr || t('chat.attachmentUploadError');
-            setAttachmentError(mappedError);
-          }
-          return;
-        }
-
-        const bodyObj =
-          result.body && typeof result.body === 'object'
-            ? (result.body as Record<string, unknown>)
-            : null;
-        const rawMessage =
-          bodyObj?.message && typeof bodyObj.message === 'object'
-            ? (bodyObj.message as Partial<IChatMessage>)
-            : null;
-        const rawConversation =
-          bodyObj?.conversation && typeof bodyObj.conversation === 'object'
-            ? (bodyObj.conversation as Partial<IChatConversation>)
-            : null;
-        const topLevelAttachments = Array.isArray(bodyObj?.attachments)
-          ? bodyObj.attachments
-              .map((item) => normalizeChatAttachment(item as Partial<IChatAttachment>))
-              .filter((item): item is IChatAttachment => item !== null)
-          : [];
-
-        if (rawMessage) {
-          const normalizedMsg = normalizeChatMessage({
-            ...rawMessage,
-            ...(topLevelAttachments.length > 0 &&
-            (!Array.isArray(rawMessage.attachments) || rawMessage.attachments.length === 0)
-              ? { attachments: topLevelAttachments }
-              : {}),
-          });
-          if (normalizedMsg.id) {
-            const hydratedMsg: IChatMessage =
-              activeQuote && !normalizedMsg.replyTo
-                ? {
-                    ...normalizedMsg,
-                    replyToMessageId: normalizedMsg.replyToMessageId || activeQuote.id,
-                    replyTo: activeQuote,
-                  }
-                : normalizedMsg;
-            appendChatMessage(targetConversationId, hydratedMsg);
-          }
-        }
-
-        if (rawConversation) {
-          const normalizedConv = normalizeChatConversation(rawConversation);
-          if (normalizedConv.id) {
-            upsertChatConversation(normalizedConv);
-          }
-        }
-
-        if (selectedConversationIdRef.current === targetConversationId) {
-          if (
-            caption &&
-            (messageDraftRef.current === rawDraft || messageDraftRef.current.trim() === caption)
-          ) {
-            messageDraftRef.current = '';
-            setMessageDraft('');
-            resetComposerSelection(false);
-          }
-          if (activeQuote && replyingToRef.current?.id === activeQuote.id) {
-            replyingToRef.current = null;
-            setReplyingTo(null);
-          }
-          scrollMessagesToBottom({ force: true, smooth: false });
-        }
-      } catch (err: unknown) {
-        if (selectedConversationIdRef.current === targetConversationId) {
-          setAttachmentError(
-            err instanceof Error && err.message ? err.message : t('chat.attachmentUploadError'),
-          );
-        }
-      } finally {
-        uploadingRef.current.delete(targetConversationId);
-        setUploadingByConversation((prev) => {
-          if (!prev[targetConversationId]) {
-            return prev;
-          }
-          const next = { ...prev };
-          delete next[targetConversationId];
-          return next;
-        });
-      }
+        const next = { ...prev };
+        delete next[optimisticId];
+        return next;
+      });
+      setSendingMessageIds((prev) => ({ ...prev, [optimisticId]: true }));
+      enqueueTextMessage({
+        optimisticId: failed.optimisticId,
+        conversationId: failed.conversationId,
+        content: failed.content,
+        replyTo: failed.replyTo,
+      });
     },
-    [
-      authToken,
-      selectedConversationIdRef,
-      messageDraftRef,
-      setMessageDraft,
-      replyingToRef,
-      setReplyingTo,
-      appendChatMessage,
-      upsertChatConversation,
-      scrollMessagesToBottom,
-      resetComposerSelection,
-      t,
-    ],
+    [authToken, enqueueTextMessage],
   );
 
-  const handleDownloadAttachment = useCallback(
-    async (att: IChatAttachment) => {
+  const handleDismissFailedMessage = useCallback(
+    (optimisticId: string) => {
       'background only';
-      if (!att.downloadUrl) {
+      const failed = failedMessagesByIdRef.current[optimisticId];
+      if (!failed) {
         return;
       }
-      setAttachmentError(null);
-      const resolvedUrl = resolveChatAttachmentUrl(att.downloadUrl, null);
-      if (!resolvedUrl) {
-        setAttachmentError(t('chat.attachmentDownloadError'));
-        return;
-      }
-      const res = await downloadFile({
-        url: resolvedUrl,
-        filename: att.fileName,
-        mimeType: att.mimeType,
-        token: authToken ?? undefined,
+      removeChatMessage(failed.conversationId, optimisticId);
+      setFailedMessagesById((prev) => {
+        if (!prev[optimisticId]) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[optimisticId];
+        return next;
       });
-      if (!res.ok) {
-        setAttachmentError(t('chat.attachmentDownloadError'));
-      }
     },
-    [authToken, t],
-  );
-
-  const handleOpenMediaViewer = useCallback(
-    async (gallery: IChatAttachment[], activeId: string) => {
-      'background only';
-      setAttachmentError(null);
-      const items: MediaViewerItem[] = [];
-      let initialIndex = 0;
-
-      for (const att of gallery) {
-        const isVideo = isChatVideoAttachment(att);
-        const isImage = !isVideo && isChatImageAttachment(att);
-        if (!isVideo && !isImage) {
-          continue;
-        }
-        const inlineUrl = resolveChatAttachmentUrl(att.downloadUrl, authToken, { inline: true });
-        const downloadUrl = resolveChatAttachmentUrl(att.downloadUrl, null);
-        if (!inlineUrl || !downloadUrl) {
-          continue;
-        }
-        if (att.id === activeId) {
-          initialIndex = items.length;
-        }
-        items.push({
-          id: att.id,
-          kind: isVideo ? 'video' : 'image',
-          inlineUrl,
-          downloadUrl,
-          fileName: att.fileName,
-          mimeType: att.mimeType,
-          sizeBytes: att.sizeBytes,
-          ...(authToken ? { token: authToken } : {}),
-        });
-      }
-
-      if (items.length === 0) {
-        setAttachmentError(t('chat.mediaViewerError'));
-        return;
-      }
-
-      const res = await openMediaViewer({
-        items,
-        initialIndex,
-        locale,
-      });
-      if (!res.ok) {
-        setAttachmentError(t('chat.mediaViewerError'));
-      }
-    },
-    [authToken, locale, t],
+    [removeChatMessage],
   );
 
   const handleToggleReaction = useCallback(
@@ -557,7 +493,7 @@ export function useChatMessagingActions({
       setQuickReactMessageId(null);
       setSendError(null);
 
-      const currentList = chatMessagesByConversation[targetConversationId] ?? [];
+      const currentList = chatMessagesByConversationRef.current[targetConversationId] ?? [];
       const targetMsg = currentList.find((m) => m.id === messageId);
       const previousReactions = targetMsg?.reactions ?? [];
       const optimisticReactions = applyOptimisticReactionToggle(
@@ -590,7 +526,6 @@ export function useChatMessagingActions({
       authToken,
       authUserId,
       selectedConversationIdRef,
-      chatMessagesByConversation,
       updateChatMessageReactions,
       setQuickReactMessageId,
       setRecentEmojis,
@@ -617,11 +552,6 @@ export function useChatMessagingActions({
       reactionPickerMessageIdRef.current = null;
       setEmojiPickerOpen(false);
       setReactionPickerMessageId(null);
-      setInputCaretMode({
-        selector: '#chat-message-input',
-        inputMode: 'text',
-        keepFocus: false,
-      });
       setComposerFocused(false);
       if (messageDraftRef.current.trim().length === 0) {
         setComposerActionsCollapsed(false);
@@ -631,6 +561,7 @@ export function useChatMessagingActions({
       if (activeQuote && replyingToRef.current?.id === activeQuote.id) {
         replyingToRef.current = null;
         setReplyingTo(null);
+        setConversationDraftQuote(targetConversationId, null);
       }
       startStickerCooldown(STICKER_COOLDOWN_MS);
 
@@ -777,6 +708,7 @@ export function useChatMessagingActions({
         inputMode: keepTrayFocusMode ? 'none' : 'text',
         keepFocus: true,
         scrollToCaret: true,
+        forceSync: true,
       });
     },
     [
@@ -800,15 +732,25 @@ export function useChatMessagingActions({
 
   return {
     sendingMessage,
-    uploadingAttachment,
+    sendingMessageIds,
+    failedMessagesById,
+    uploadingAttachment: mediaUpload.uploadingAttachment,
+    stagedMediaItems: mediaUpload.stagedMediaItems,
+    activeUploadProgress: mediaUpload.activeUploadProgress,
     sendError,
     setSendError,
-    attachmentError,
-    setAttachmentError,
+    attachmentError: mediaUpload.attachmentError,
+    setAttachmentError: mediaUpload.setAttachmentError,
     handleSendMessage,
-    handlePickAndUploadAttachment,
-    handleDownloadAttachment,
-    handleOpenMediaViewer,
+    handleRetryFailedMessage,
+    handleDismissFailedMessage,
+    handlePickAndUploadAttachment: mediaUpload.handlePickAndUploadAttachment,
+    handleRemoveStagedMediaItem: mediaUpload.handleRemoveStagedMediaItem,
+    handleClearStagedMedia: mediaUpload.handleClearStagedMedia,
+    handleSendStagedMedia: mediaUpload.handleSendStagedMedia,
+    handleCancelUpload: mediaUpload.handleCancelUpload,
+    handleDownloadAttachment: mediaUpload.handleDownloadAttachment,
+    handleOpenMediaViewer: mediaUpload.handleOpenMediaViewer,
     handleToggleReaction,
     handleSendSticker,
     handleSelectEmoji,

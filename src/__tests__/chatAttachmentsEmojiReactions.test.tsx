@@ -300,8 +300,11 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       'smileys',
       'gestures',
       'hearts',
+      'animals',
       'food',
+      'activities',
       'tech',
+      'flags',
     ]);
     expect(QUICK_REACTION_EMOJIS).toEqual(['👍', '❤️', '😂', '😮', '😢', '🔥']);
     expect(getRecentEmojis()).toEqual([]);
@@ -345,15 +348,19 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
     expect(resolved.ok).toBe(true);
     expect((resolved.body as { filePath: string }).filePath).toContain('s3.codeandcafe.com');
 
-    // Verify both host shells wire file.pickAndUpload and file.download
-    const androidShell = fs.readFileSync(
+    // Verify both host shells wire file.pickAndUpload and file.download (via shared useLynxHostBridge)
+    const sharedHostBridge = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'shell', 'useLynxHostBridge.ts'),
+      'utf8',
+    );
+    const androidShell = `${fs.readFileSync(
       path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'App.tsx'),
       'utf8',
-    );
-    const webPreviewShell = fs.readFileSync(
+    )}\n${sharedHostBridge}`;
+    const webPreviewShell = `${fs.readFileSync(
       path.join(PROJECT_ROOT, 'web-preview', 'src', 'App.tsx'),
       'utf8',
-    );
+    )}\n${sharedHostBridge}`;
     expect(androidShell).toContain("case 'file.pickAndUpload'");
     expect(androidShell).toContain("case 'file.download'");
     expect(androidShell).toContain("case 'media.openViewer'");

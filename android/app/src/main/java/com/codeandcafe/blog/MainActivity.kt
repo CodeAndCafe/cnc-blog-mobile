@@ -5,9 +5,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
-import android.view.View
 import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -15,9 +15,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import java.lang.ref.WeakReference
 
@@ -38,16 +35,10 @@ class MainActivity : AppCompatActivity() {
     private var isActivityResumed: Boolean = false
 
     @Volatile
-    private var currentSafeAreaTopDp: Int = 0
+    private var seededSafeAreaTopDp: Int = 0
 
     @Volatile
-    private var currentSafeAreaBottomDp: Int = 0
-
-    @Volatile
-    private var currentImeBottomDp: Int = 0
-
-    @Volatile
-    private var currentImeVisible: Boolean = false
+    private var seededSafeAreaBottomDp: Int = 0
 
     @Volatile
     private var hasRequestedNotificationOnce: Boolean = false
@@ -158,8 +149,12 @@ class MainActivity : AppCompatActivity() {
             vault = vault,
             bubbleManager = bubbleManager,
             isBubble = false,
-            getSafeAreaTop = { currentSafeAreaTopDp },
-            getSafeAreaBottom = { currentSafeAreaBottomDp },
+            getSafeAreaTop = {
+                if (::webViewHost.isInitialized) webViewHost.getSafeAreaTopDp() else seededSafeAreaTopDp
+            },
+            getSafeAreaBottom = {
+                if (::webViewHost.isInitialized) webViewHost.getSafeAreaBottomDp() else seededSafeAreaBottomDp
+            },
             getInitialConversationId = { initialConversationId },
             getIsForeground = { isActivityResumed },
             onCanGoBackChanged = { canGoBack ->
@@ -172,12 +167,6 @@ class MainActivity : AppCompatActivity() {
             onCloseBubble = { false },
             onPageFinishedExtra = {
                 initialConversationId = null
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    dispatchSafeAreaInsetsToWebView(currentSafeAreaTopDp, currentSafeAreaBottomDp)
-                }
-                if (currentImeVisible || currentImeBottomDp > 0) {
-                    dispatchImeInsetsToWebView(currentImeBottomDp, currentImeVisible)
-                }
             },
             getCallPermissions = { readCallPermissionsStatus() },
             onRequestCallPermissions = { requireCamera ->
@@ -227,19 +216,40 @@ class MainActivity : AppCompatActivity() {
             onPickAndUploadFile = { requestJson ->
                 filePickerController.startPickAndUploadFile(requestJson)
             },
+            onStageMediaPick = { requestJson ->
+                filePickerController.startStageMediaPick(requestJson)
+            },
+            onUploadStagedMedia = { requestJson ->
+                filePickerController.startUploadStagedMedia(requestJson)
+            },
+            onCancelUpload = { requestJson ->
+                filePickerController.cancelUpload(requestJson)
+            },
+            onDiscardStagedMedia = { requestJson ->
+                filePickerController.discardStagedMedia(requestJson)
+            },
             onShowFileChooser = { callback, mimeTypes ->
                 filePickerController.launchWebViewFileChooser(callback, mimeTypes)
             },
         )
 
         val rootContainer = webViewHost.installRootViews()
-        installEdgeToEdgeInsets(rootContainer)
+        webViewHost.installInsets(
+            enableEdgeToEdgeOnApi30Plus = true,
+            initialSafeAreaTopDp = seededSafeAreaTopDp,
+            initialSafeAreaBottomDp = seededSafeAreaBottomDp,
+            onFirstEdgeToEdgeInsets = {
+                if (!initialWebViewMounted) {
+                    mountInitialWebViewOnce()
+                }
+            },
+        )
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
         pendingInitialCallActionJson = initialCallActionJson
         if (MobileWebViewHost.shouldDeferInitialWebViewMount(
                 Build.VERSION.SDK_INT,
-                currentSafeAreaTopDp,
-                currentSafeAreaBottomDp,
+                seededSafeAreaTopDp,
+                seededSafeAreaBottomDp,
             )
         ) {
             val failsafeMount = Runnable {
@@ -271,6 +281,15 @@ class MainActivity : AppCompatActivity() {
         } else {
             SystemBarStyle.dark(Color.TRANSPARENT)
         }
+        val initialCanvasColor = WebViewThemeAndIntentsHelper.resolvePresetCanvasColor(
+            isLight,
+            vault.getThemePreset(),
+        )
+        try {
+            window.setBackgroundDrawable(ColorDrawable(initialCanvasColor))
+        } catch (_: Throwable) {
+            // Ignore window background errors on restricted OEM devices.
+        }
         try {
             enableEdgeToEdge(
                 statusBarStyle = barStyle,
@@ -286,12 +305,22 @@ class MainActivity : AppCompatActivity() {
             return
         }
         try {
-            val metricsInsets = windowManager.currentWindowMetrics.windowInsets
-            val compatInsets = WindowInsetsCompat.toWindowInsetsCompat(metricsInsets)
-            val systemBars = compatInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val displayCutout = compatInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
-            val topPx = maxOf(systemBars.top, displayCutout.top)
-            val bottomPx = maxOf(systemBars.bottom, displayCutout.bottom)
+            val metricsInsets = WindowInsetsCompat.toWindowInsetsCompat(
+                windowManager.currentWindowMetrics.windowInsets,
+            )
+            var systemBars = metricsInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            var displayCutout = metricsInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            var topPx = maxOf(systemBars.top, displayCutout.top)
+            var bottomPx = maxOf(systemBars.bottom, displayCutout.bottom)
+            if (topPx == 0 && bottomPx == 0) {
+                window.decorView.rootWindowInsets?.let { rawRoot ->
+                    val rootCompat = WindowInsetsCompat.toWindowInsetsCompat(rawRoot)
+                    systemBars = rootCompat.getInsets(WindowInsetsCompat.Type.systemBars())
+                    displayCutout = rootCompat.getInsets(WindowInsetsCompat.Type.displayCutout())
+                    topPx = maxOf(systemBars.top, displayCutout.top)
+                    bottomPx = maxOf(systemBars.bottom, displayCutout.bottom)
+                }
+            }
             val density = resources.displayMetrics.density
             val (topDp, bottomDp) = MobileWebViewHost.resolveSafeAreaInsetsDp(
                 topPx = topPx,
@@ -299,8 +328,8 @@ class MainActivity : AppCompatActivity() {
                 density = density,
                 imeVisible = false,
             )
-            currentSafeAreaTopDp = topDp
-            currentSafeAreaBottomDp = bottomDp
+            seededSafeAreaTopDp = topDp
+            seededSafeAreaBottomDp = bottomDp
         } catch (_: Throwable) {
             // Ignore when currentWindowMetrics is unavailable; OnApplyWindowInsetsListener will populate.
         }
@@ -321,133 +350,6 @@ class MainActivity : AppCompatActivity() {
         if (!queuedCallAction.isNullOrBlank()) {
             webViewHost.dispatchCallAction(queuedCallAction)
         }
-    }
-
-    private fun installEdgeToEdgeInsets(rootContainer: View) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            window.isStatusBarContrastEnforced = false
-            window.isNavigationBarContrastEnforced = false
-        } else {
-            WindowCompat.setDecorFitsSystemWindows(window, true)
-        }
-
-        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
-                val displayCutout = windowInsets.getInsets(WindowInsetsCompat.Type.displayCutout())
-                val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-                val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
-
-                val sideLeft = maxOf(systemBars.left, displayCutout.left)
-                val sideRight = maxOf(systemBars.right, displayCutout.right)
-                val topPx = maxOf(systemBars.top, displayCutout.top)
-                val navBarBottomPx = maxOf(systemBars.bottom, displayCutout.bottom)
-
-                // Keep top & navigation bar truly edge-to-edge so Liquid Glass chrome floats over
-                // the live canvas behind transparent system bars. Pad only side cutouts and active IME.
-                view.setPadding(sideLeft, 0, sideRight, if (imeVisible) imeInsets.bottom else 0)
-
-                val density = resources.displayMetrics.density
-                val (topDp, bottomDp) = MobileWebViewHost.resolveSafeAreaInsetsDp(
-                    topPx = topPx,
-                    bottomPx = navBarBottomPx,
-                    density = density,
-                    imeVisible = imeVisible,
-                )
-
-                val changed = topDp != currentSafeAreaTopDp || bottomDp != currentSafeAreaBottomDp
-                currentSafeAreaTopDp = topDp
-                currentSafeAreaBottomDp = bottomDp
-                if (!initialWebViewMounted) {
-                    mountInitialWebViewOnce()
-                } else if (changed) {
-                    dispatchSafeAreaInsetsToWebView(topDp, bottomDp)
-                }
-
-                val imeBottomDp = webViewHost.computeImeBottomDp(imeInsets.bottom, imeVisible)
-                val imeChanged = imeBottomDp != currentImeBottomDp || imeVisible != currentImeVisible
-                currentImeBottomDp = imeBottomDp
-                currentImeVisible = imeVisible
-                if (imeChanged) {
-                    dispatchImeInsetsToWebView(imeBottomDp, imeVisible)
-                    view.post {
-                        dispatchImeInsetsToWebView(currentImeBottomDp, currentImeVisible)
-                    }
-                }
-                webViewHost.onWindowInsetsUpdated(windowInsets)
-            } else {
-                val insets = windowInsets.getInsets(
-                    WindowInsetsCompat.Type.systemBars() or
-                        WindowInsetsCompat.Type.displayCutout() or
-                        WindowInsetsCompat.Type.ime(),
-                )
-                view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
-                currentSafeAreaTopDp = 0
-                currentSafeAreaBottomDp = 0
-
-                val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-                val imeVisible =
-                    windowInsets.isVisible(WindowInsetsCompat.Type.ime()) || imeInsets.bottom > 0
-                val imeBottomDp = webViewHost.computeImeBottomDp(imeInsets.bottom, imeVisible)
-                val imeChanged = imeBottomDp != currentImeBottomDp || imeVisible != currentImeVisible
-                currentImeBottomDp = imeBottomDp
-                currentImeVisible = imeVisible
-                if (imeChanged) {
-                    dispatchImeInsetsToWebView(imeBottomDp, imeVisible)
-                    view.post {
-                        dispatchImeInsetsToWebView(currentImeBottomDp, currentImeVisible)
-                    }
-                }
-                webViewHost.onWindowInsetsUpdated(windowInsets)
-            }
-            WindowInsetsCompat.CONSUMED
-        }
-
-        ViewCompat.setWindowInsetsAnimationCallback(
-            rootContainer,
-            object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
-                override fun onProgress(
-                    insets: WindowInsetsCompat,
-                    runningAnimations: MutableList<WindowInsetsAnimationCompat>,
-                ): WindowInsetsCompat {
-                    return insets
-                }
-
-                override fun onEnd(animation: WindowInsetsAnimationCompat) {
-                    super.onEnd(animation)
-                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
-                        val rootInsets = ViewCompat.getRootWindowInsets(rootContainer) ?: return
-                        val imeInsets = rootInsets.getInsets(WindowInsetsCompat.Type.ime())
-                        val imeVisible =
-                            rootInsets.isVisible(WindowInsetsCompat.Type.ime()) || imeInsets.bottom > 0
-                        val imeBottomDp = webViewHost.computeImeBottomDp(imeInsets.bottom, imeVisible)
-                        currentImeBottomDp = imeBottomDp
-                        currentImeVisible = imeVisible
-                        dispatchImeInsetsToWebView(imeBottomDp, imeVisible)
-                        webViewHost.onWindowInsetsUpdated(rootInsets)
-                    }
-                }
-            },
-        )
-        ViewCompat.requestApplyInsets(rootContainer)
-    }
-
-    private fun dispatchSafeAreaInsetsToWebView(topDp: Int, bottomDp: Int) {
-        val safeTop = topDp.coerceAtLeast(0)
-        val safeBottom = bottomDp.coerceAtLeast(0)
-        webViewHost.webView?.evaluateJavascript(
-            "window.__cncSafeAreaInsets && window.__cncSafeAreaInsets($safeTop, $safeBottom)",
-            null,
-        )
-    }
-
-    private fun dispatchImeInsetsToWebView(imeBottomDp: Int, imeVisible: Boolean) {
-        val safeImeBottom = imeBottomDp.coerceAtLeast(0)
-        val jsVisible = if (imeVisible) "true" else "false"
-        webViewHost.webView?.evaluateJavascript(
-            "window.__cncImeInsets && window.__cncImeInsets($safeImeBottom, $jsVisible)",
-            null,
-        )
     }
 
     override fun onNewIntent(intent: Intent) {

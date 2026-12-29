@@ -1,8 +1,15 @@
 import { defineConfig } from '@rsbuild/core';
 import { pluginReact } from '@rsbuild/plugin-react';
+import { pluginLynxShellOptimize } from './android-web-shell/rsbuildOptimize';
 
 export default defineConfig({
-  plugins: [pluginReact()],
+  plugins: [
+    pluginReact(),
+    pluginLynxShellOptimize({
+      assetPrefix: '/',
+      bundleHref: '/main.web.bundle',
+    }),
+  ],
   source: {
     entry: {
       index: './web-preview/src/main.tsx',

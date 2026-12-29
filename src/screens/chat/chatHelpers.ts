@@ -12,6 +12,7 @@ import { getStickerLocalizedLabel } from '../../lib/chatStickers';
 import type {
   IChatConversation,
   IChatMessage,
+  IChatParticipant,
   IChatReactionSummary,
   IChatReplyAttachmentPreview,
   IChatReplyPreview,
@@ -149,6 +150,28 @@ export function resolveConversationDisplay(
     initials: getAuthorInitials(peer?.fullName || title, peer?.username || 'U'),
     subtitle: peer?.username ? `@${peer.username}` : '',
   };
+}
+
+export function resolveGroupMemberDisplayNameFromMap(
+  isGroup: boolean,
+  membersById: ReadonlyMap<string, IChatParticipant>,
+  sender: IChatUserDirectory | null | undefined,
+): string {
+  if (!sender) {
+    return '';
+  }
+  if (isGroup && sender.id) {
+    const matched = membersById.get(sender.id);
+    const memberNick = typeof matched?.nickname === 'string' ? matched.nickname.trim() : '';
+    if (memberNick) {
+      return memberNick;
+    }
+  }
+  const senderNick = typeof sender.nickname === 'string' ? sender.nickname.trim() : '';
+  if (senderNick) {
+    return senderNick;
+  }
+  return sender.fullName || sender.username;
 }
 
 export function resolveGroupMemberDisplayName(

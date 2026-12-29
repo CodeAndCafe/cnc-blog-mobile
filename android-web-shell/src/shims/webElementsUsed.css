@@ -1,0 +1,9 @@
+/* Trimmed @lynx-js/web-elements stylesheet matching android-web-shell/src/shims/webElementsUsed.ts */
+@import url("../../../node_modules/@lynx-js/web-elements/src/compat/LinearContainer/linear-compat.css");
+@import url("../../../node_modules/@lynx-js/web-elements/src/elements/common-css/linear.css");
+@import url("../../../node_modules/@lynx-js/web-elements/src/elements/LynxWrapper/lynx-wrapper.css");
+@import url("../../../node_modules/@lynx-js/web-elements/src/elements/XText/x-text.css");
+@import url("../../../node_modules/@lynx-js/web-elements/src/elements/ScrollView/scroll-view.css");
+@import url("../../../node_modules/@lynx-js/web-elements/src/elements/XImage/x-image.css");
+@import url("../../../node_modules/@lynx-js/web-elements/src/elements/XInput/x-input.css");
+@import url("../../../node_modules/@lynx-js/web-elements/src/elements/XTextarea/x-textarea.css");

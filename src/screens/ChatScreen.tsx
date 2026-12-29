@@ -4,17 +4,23 @@ import {
   isChatImageAttachment,
   isChatVideoAttachment,
 } from '../api/client';
-import { useApp } from '../store/AppContext';
+import type { KeyboardMetricsDetail } from '../lib/keyboardMetrics';
+import { useAuth, useChatStore, useNavigation, useThemeLocale } from '../store/AppContext';
 import { useOptionalCall } from '../store/CallContext';
 import { useOptionalChatBubble } from '../store/ChatBubbleContext';
 import type {
   IChatAttachment,
   IChatConversation,
   IChatMessage,
+  IChatParticipant,
   IChatUserDirectory,
   ISharedPostPreview,
 } from '../types/models';
 import { ChatConversationList } from './chat/ChatConversationList';
+import {
+  INITIAL_VISIBLE_CHAT_MESSAGES,
+  PROGRESSIVE_CHAT_SLICE_STEP,
+} from './chat/ChatMessageList';
 import { ChatThreadView } from './chat/ChatThreadView';
 import {
   CHAT_BOTTOM_THRESHOLD_PX,
@@ -38,20 +44,20 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     return <view className="chat-screen" />;
   }
 
+  const { t, locale, theme } = useThemeLocale();
+  const auth = useAuth();
   const {
-    t,
-    locale,
-    theme,
-    auth,
     navigateAuth,
     openPost,
     openExternalUrl,
     registerBackHandler,
     safeAreaTop,
-    setChatThreadActive,
     isBubbleMode,
     chatNavigationNonce,
     clearChatRouteConversation,
+  } = useNavigation();
+  const {
+    setChatThreadActive,
     setActiveChatConversationId,
     chatConversations,
     chatConnected,
@@ -70,7 +76,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     uploadGroupAvatar,
     removeGroupAvatar,
     updateGroupMemberNickname,
-  } = useApp();
+  } = useChatStore();
   const chatBubble = useOptionalChatBubble();
   const callCtx = useOptionalCall();
 
@@ -91,12 +97,32 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const [messagesError, setMessagesError] = useState<string | null>(null);
   const [messagesReloadTick, setMessagesReloadTick] = useState<number>(0);
   const [moreMenuOpen, setMoreMenuOpen] = useState<boolean>(false);
+  const [localMessageSlice, setLocalMessageSlice] = useState<{
+    convId: string | null;
+    limit: number;
+  }>(() => ({
+    convId: initialConversationId ?? null,
+    limit: INITIAL_VISIBLE_CHAT_MESSAGES,
+  }));
 
   const selectedConversationIdRef = useRef<string | null>(selectedConversationId);
   selectedConversationIdRef.current = selectedConversationId;
+  const visibleMessageLimit =
+    localMessageSlice.convId === selectedConversationId
+      ? localMessageSlice.limit
+      : INITIAL_VISIBLE_CHAT_MESSAGES;
+  const visibleMessageLimitRef = useRef<number>(visibleMessageLimit);
+  visibleMessageLimitRef.current = visibleMessageLimit;
   const activeMessagesRef = useRef<IChatMessage[]>([]);
   const activeConversationRef = useRef<IChatConversation | null>(null);
   const clearSendErrorRef = useRef<() => void>(() => {
+    'background only';
+  });
+  const loadOlderMessagesRef = useRef<() => void>(() => {
+    'background only';
+  });
+  const loadAroundMessageRef = useRef<(id: string) => Promise<boolean>>(async () => false);
+  const forwardKeyboardMetricsRef = useRef<(metrics: KeyboardMetricsDetail) => void>(() => {
     'background only';
   });
 
@@ -130,11 +156,28 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     clearSendErrorRef.current();
   }, []);
 
+  const handleNearTopBridge = useCallback(() => {
+    'background only';
+    loadOlderMessagesRef.current();
+  }, []);
+
+  const handleLoadAroundBridge = useCallback((targetMessageId: string) => {
+    'background only';
+    return loadAroundMessageRef.current(targetMessageId);
+  }, []);
+
+  const handleForwardKeyboardMetrics = useCallback((metrics: KeyboardMetricsDetail) => {
+    'background only';
+    forwardKeyboardMetricsRef.current(metrics);
+  }, []);
+
   const gestures = useChatGestures({
     safeAreaTop,
+    selectedConversationIdRef,
     activeMessagesRef,
     activeConversationRef,
     onClearSendError: handleClearSendErrorBridge,
+    onLoadAroundMessage: handleLoadAroundBridge,
   });
 
   const scroll = useChatScrollAndKeyboard({
@@ -144,6 +187,8 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     latestMessageSenderId,
     currentUserId: auth.userId,
     onUserScrollStart: gestures.handleContainerScrollCancelGestures,
+    onNearTop: handleNearTopBridge,
+    onKeyboardMetricsUpdate: handleForwardKeyboardMetrics,
   });
 
   const handleDismissThreadOverlays = useCallback(() => {
@@ -155,10 +200,16 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
   const composer = useChatComposerAndPicker({
     isThreadOpen,
     selectedConversationId,
+    measuredKeyboardHeightDp: scroll.measuredKeyboardHeightDp,
+    liveImeHeightDp: scroll.liveImeHeightDp,
+    imeVisible: scroll.imeVisible,
+    threadViewportHeightPx:
+      scroll.maxThreadViewportHeightRef.current || scroll.threadViewportHeightPx,
     isAtBottomRef: scroll.isAtBottomRef,
     scheduleKeyboardPinToBottom: scroll.scheduleKeyboardPinToBottom,
     onDismissThreadOverlays: handleDismissThreadOverlays,
   });
+  forwardKeyboardMetricsRef.current = composer.handleKeyboardMetricsForFsm;
 
   const messaging = useChatMessagingActions({
     authToken: auth.token,
@@ -227,7 +278,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setMoreMenuOpen,
   });
 
-  useChatThreadLifecycle({
+  const lifecycle = useChatThreadLifecycle({
     t,
     authIsLoggedIn: auth.isLoggedIn,
     authToken: auth.token,
@@ -240,6 +291,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setSelectedConversationId,
     activeConversation,
     activeThreadMessagesEntry,
+    activeMessagesRef,
     messagesReloadTick,
     setMessagesLoading,
     setMessagesError,
@@ -262,15 +314,26 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setNicknameDraft: groupActions.setNicknameDraft,
     setNicknameError: groupActions.setNicknameError,
     emojiPickerOpen: composer.emojiPickerOpen,
+    isTraySearchActive: composer.isTraySearchActive,
+    exitTraySearch: composer.handleExitTraySearch,
     reactionPickerMessageId: composer.reactionPickerMessageId,
     closeEmojiPicker: composer.closeEmojiPicker,
     quickReactMessageId: gestures.quickReactMessageId,
     setQuickReactMessageId: gestures.setQuickReactMessageId,
+    replyingTo: gestures.replyingTo,
+    onCancelQuote: gestures.handleCancelQuote,
+    restoreConversationQuote: gestures.restoreConversationQuote,
+    hasStagedMedia: messaging.stagedMediaItems.length > 0,
+    onClearStagedMedia: messaging.handleClearStagedMedia,
     resetAllOnLogout: groupActions.resetAllOnLogout,
+    restoreConversationDraftText: composer.restoreConversationDraftText,
     resetComposerAndPicker: composer.resetComposerAndPicker,
     resetGestureState: gestures.resetGestureState,
     resetThreadInfoOnSwitch: groupActions.resetThreadInfoOnSwitch,
     resetScrollState: scroll.resetScrollState,
+    captureScrollAnchor: scroll.captureScrollAnchor,
+    restoreScrollAnchorAfterPrepend: scroll.restoreScrollAnchorAfterPrepend,
+    scrollMessagesToBottom: scroll.scrollMessagesToBottom,
     setSendError: messaging.setSendError,
     setAttachmentError: messaging.setAttachmentError,
     chatBubble,
@@ -283,6 +346,34 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
     setConversationMessages,
     markChatRead,
   });
+  const handleLoadOlderOrExpandLocal = useCallback(() => {
+    'background only';
+    const convId = selectedConversationIdRef.current;
+    if (!convId) {
+      return;
+    }
+    const totalLoaded = activeMessagesRef.current.length;
+    const currentLimit = visibleMessageLimitRef.current;
+    if (totalLoaded > currentLimit) {
+      const anchor = scroll.captureScrollAnchor();
+      const nextLimit = Math.min(totalLoaded, currentLimit + PROGRESSIVE_CHAT_SLICE_STEP);
+      visibleMessageLimitRef.current = nextLimit;
+      setLocalMessageSlice({ convId, limit: nextLimit });
+      scroll.restoreScrollAnchorAfterPrepend(anchor);
+      return;
+    }
+    setLocalMessageSlice((prev) => {
+      const base = prev.convId === convId ? prev.limit : INITIAL_VISIBLE_CHAT_MESSAGES;
+      return { convId, limit: Math.max(base, totalLoaded) + 50 };
+    });
+    void lifecycle.handleLoadOlderMessages();
+  }, [
+    lifecycle.handleLoadOlderMessages,
+    scroll.captureScrollAnchor,
+    scroll.restoreScrollAnchorAfterPrepend,
+  ]);
+  loadOlderMessagesRef.current = handleLoadOlderOrExpandLocal;
+  loadAroundMessageRef.current = lifecycle.handleLoadAroundMessage;
 
   const sharedPostsInThread = useMemo<ISharedPostPreview[]>(() => {
     const seen = new Set<string>();
@@ -359,6 +450,16 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       ),
     [sharedAttachmentsInThread],
   );
+
+  const membersById = useMemo(() => {
+    const map = new Map<string, IChatParticipant>();
+    for (const member of activeConversation?.members ?? []) {
+      if (member.id) {
+        map.set(member.id, member);
+      }
+    }
+    return map;
+  }, [activeConversation?.members]);
 
   const memberNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -442,8 +543,18 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
       return;
     }
     setListError(null);
-    void refreshChatConversations();
+    void refreshChatConversations({ force: true });
   }, [chatLoading, refreshChatConversations]);
+
+  const handleJumpToLatestStable = useCallback(() => {
+    'background only';
+    void lifecycle.handleJumpToLatest();
+  }, [lifecycle.handleJumpToLatest]);
+
+  const handleCancelUploadStable = useCallback(() => {
+    'background only';
+    void messaging.handleCancelUpload();
+  }, [messaging.handleCancelUpload]);
 
   const handleOpenSharedPost = useCallback(
     (sharedPost: ISharedPostPreview) => {
@@ -516,9 +627,15 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         selectedConversationId={selectedConversationId}
         activeConversation={activeConversation}
         activeMessages={activeMessages}
+        visibleMessageLimit={visibleMessageLimit}
         chatConnected={chatConnected}
         messagesLoading={messagesLoading}
         messagesError={messagesError}
+        hasMoreOlder={lifecycle.hasMoreOlder}
+        hasNewerMessages={lifecycle.hasNewerMessages}
+        loadingOlderMessages={lifecycle.loadingOlderMessages}
+        onLoadOlderMessages={handleLoadOlderOrExpandLocal}
+        onJumpToLatest={handleJumpToLatestStable}
         presenceByUserId={presenceByUserId}
         chatBubble={chatBubble}
         callCtx={callCtx}
@@ -526,6 +643,7 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         sharedMediaInThread={sharedMediaInThread}
         sharedFilesInThread={sharedFilesInThread}
         sharedPostsInThread={sharedPostsInThread}
+        membersById={membersById}
         memberNameMap={memberNameMap}
         failedImages={failedImages}
         onImageError={handleImageError}
@@ -534,9 +652,9 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         onOpenSharedPost={handleOpenSharedPost}
         moreMenuOpen={moreMenuOpen}
         setMoreMenuOpen={setMoreMenuOpen}
-        measuredKeyboardHeightDp={scroll.measuredKeyboardHeightDp}
-        threadViewportHeightPx={scroll.threadViewportHeightPx}
-        maxThreadViewportHeightRef={scroll.maxThreadViewportHeightRef}
+        composerFsm={composer.fsm}
+        isScrolledUp={scroll.isScrolledUp}
+        unreadWhileScrolledUp={scroll.unreadWhileScrolledUp}
         handleThreadLayoutChange={scroll.handleThreadLayoutChange}
         handleMessagesScroll={scroll.handleMessagesScroll}
         quickReactMessageId={gestures.quickReactMessageId}
@@ -559,6 +677,10 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         messageDraft={composer.messageDraft}
         emojiPickerOpen={composer.emojiPickerOpen}
         pickerTab={composer.pickerTab}
+        pickerSearchQuery={composer.pickerSearchQuery}
+        setPickerSearchQuery={composer.setPickerSearchQuery}
+        handleEnterTraySearch={composer.handleEnterTraySearch}
+        handleExitTraySearch={composer.handleExitTraySearch}
         emojiCategory={composer.emojiCategory}
         setEmojiCategory={composer.setEmojiCategory}
         recentEmojis={composer.recentEmojis}
@@ -575,21 +697,34 @@ export function ChatScreen({ initialConversationId }: ChatScreenProps) {
         composerSelectionVersion={composer.composerSelectionVersion}
         handleComposerSelectionChange={composer.handleComposerSelectionChange}
         handleComposerInputChange={composer.handleComposerInputChange}
+        handleCompositionChange={composer.handleCompositionChange}
         handleExpandComposerActions={composer.handleExpandComposerActions}
         handleComposerInputWrapTap={composer.handleComposerInputWrapTap}
         handleComposerFocus={composer.handleComposerFocus}
         handleComposerBlur={composer.handleComposerBlur}
+        handleBackspaceGrapheme={composer.handleBackspaceGrapheme}
+        handleClearRecentEmojis={composer.handleClearRecentEmojis}
+        handleClearRecentStickers={composer.handleClearRecentStickers}
         closeEmojiPicker={composer.closeEmojiPicker}
         handleToggleComposerEmojiPicker={composer.handleToggleComposerEmojiPicker}
         handleSelectPickerTab={composer.handleSelectPickerTab}
         handleOpenReactionEmojiPicker={composer.handleOpenReactionEmojiPicker}
         sendingMessage={messaging.sendingMessage}
+        sendingMessageIds={messaging.sendingMessageIds}
+        failedMessagesById={messaging.failedMessagesById}
         uploadingAttachment={messaging.uploadingAttachment}
+        activeUploadProgress={messaging.activeUploadProgress}
+        stagedMediaItems={messaging.stagedMediaItems}
+        handleRemoveStagedMediaItem={messaging.handleRemoveStagedMediaItem}
+        handleClearStagedMedia={messaging.handleClearStagedMedia}
+        handleCancelUpload={handleCancelUploadStable}
         sendError={messaging.sendError}
         setSendError={messaging.setSendError}
         attachmentError={messaging.attachmentError}
         setAttachmentError={messaging.setAttachmentError}
         handleSendMessage={messaging.handleSendMessage}
+        handleRetryFailedMessage={messaging.handleRetryFailedMessage}
+        handleDismissFailedMessage={messaging.handleDismissFailedMessage}
         handlePickAndUploadAttachment={messaging.handlePickAndUploadAttachment}
         handleDownloadAttachment={messaging.handleDownloadAttachment}
         handleOpenMediaViewer={messaging.handleOpenMediaViewer}

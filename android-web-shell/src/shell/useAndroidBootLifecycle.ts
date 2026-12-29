@@ -3,12 +3,13 @@ import type { LynxViewElement } from '@lynx-js/web-core/client';
 import {
   dismissBootSplashElement,
   extractLynxError,
-  getAndroidBridge,
   parseCssPxValue,
-  readLiveNativeSafeAreaInsets,
 } from './bootProps';
-import { readEffectiveKeyboardMetrics } from './keyboardMetrics';
-import type { NativeChatBubbleStatus, ShellState } from './shellTypes';
+import type {
+  KeyboardMetricsSnapshot,
+  NativeChatBubbleStatus,
+  ShellState,
+} from './shellTypes';
 
 export interface BootPendingQueues {
   pendingOpenConversationRef: MutableRefObject<string | null>;
@@ -68,7 +69,7 @@ export interface UseAndroidBootLifecycleOptions {
   checkReadyRef: MutableRefObject<(() => void) | null>;
   onSafeAreaUpdatedDuringBootRef: MutableRefObject<(() => void) | null>;
   safeAreaRef: MutableRefObject<{ safeAreaTop: number; safeAreaBottom: number }>;
-  keyboardMetricsRef: MutableRefObject<{ heightDp: number; visible: boolean; measured: boolean }>;
+  keyboardMetricsRef: MutableRefObject<KeyboardMetricsSnapshot>;
   imeInsetsRef: MutableRefObject<{ imeBottom: number; imeVisible: boolean }>;
   maxViewportHeightRef: MutableRefObject<number>;
   lastViewportHeightRef: MutableRefObject<number>;
@@ -114,28 +115,32 @@ export function useAndroidBootLifecycle({
     callReadyRef.current = false;
     setShellState('loading');
     setErrorMessage('');
+    const useNativeSplash = reloadKey === 0 && nativeSplash;
     const hasStaticBootSplash =
-      reloadKey === 0 && !nativeSplash && Boolean(document.getElementById('cnc-boot-splash'));
-    setOverlayMounted(!hasStaticBootSplash && !nativeSplash);
+      reloadKey === 0 && !useNativeSplash && Boolean(document.getElementById('cnc-boot-splash'));
+    setOverlayMounted(!hasStaticBootSplash && !useNativeSplash);
 
     let settled = false;
     let observer: MutationObserver | null = null;
     let pollTimer: number | null = null;
     let fallbackTimer: number | null = null;
+    let hardFailsafeTimer: number | null = null;
     let btsFallbackTimer: number | null = null;
     let overlayUnmountTimer: number | null = null;
     let readyRafId: number | null = null;
-    let readyRafId2: number | null = null;
     let lastDispatchedSafeAreaKey = `${safeAreaRef.current.safeAreaTop}:${safeAreaRef.current.safeAreaBottom}`;
+
+    const clearBootPoll = () => {
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
 
     const cancelScheduledReady = () => {
       if (readyRafId !== null) {
         window.cancelAnimationFrame(readyRafId);
         readyRafId = null;
-      }
-      if (readyRafId2 !== null) {
-        window.cancelAnimationFrame(readyRafId2);
-        readyRafId2 = null;
       }
     };
 
@@ -146,32 +151,12 @@ export function useAndroidBootLifecycle({
       checkReadyRef.current = null;
       onSafeAreaUpdatedDuringBootRef.current = null;
 
-      const liveSafe = readLiveNativeSafeAreaInsets();
-      if (
-        liveSafe &&
-        (liveSafe.safeAreaTop !== safeAreaRef.current.safeAreaTop ||
-          liveSafe.safeAreaBottom !== safeAreaRef.current.safeAreaBottom)
-      ) {
-        safeAreaRef.current = liveSafe;
-        setSafeAreaInsets(liveSafe);
-        lynxViewRef.current?.sendGlobalEvent('safeAreaInsetsChanged', [liveSafe]);
-      } else {
-        lynxViewRef.current?.sendGlobalEvent('safeAreaInsetsChanged', [safeAreaRef.current]);
-      }
+      lynxViewRef.current?.sendGlobalEvent('safeAreaInsetsChanged', [safeAreaRef.current]);
 
-      const latestKb = readEffectiveKeyboardMetrics(getAndroidBridge());
-      const initialKbHeight = latestKb.heightDp || keyboardMetricsRef.current.heightDp;
-      if (initialKbHeight > 0 || latestKb.visible) {
-        keyboardMetricsRef.current = {
-          heightDp: initialKbHeight,
-          visible: latestKb.visible,
-          measured: initialKbHeight > 0,
-        };
+      if (keyboardMetricsRef.current.heightDp > 0 || keyboardMetricsRef.current.visible) {
         lynxViewRef.current?.sendGlobalEvent('keyboardMetricsChanged', [
           {
-            heightDp: initialKbHeight,
-            visible: latestKb.visible,
-            measured: initialKbHeight > 0,
+            ...keyboardMetricsRef.current,
             viewportHeight: maxViewportHeightRef.current || lastViewportHeightRef.current,
             viewportWidth: lastViewportWidthRef.current,
           },
@@ -198,8 +183,9 @@ export function useAndroidBootLifecycle({
       }
 
       observer?.disconnect();
-      if (pollTimer !== null) window.clearInterval(pollTimer);
+      clearBootPoll();
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      if (hardFailsafeTimer !== null) window.clearTimeout(hardFailsafeTimer);
       if (btsFallbackTimer !== null) window.clearTimeout(btsFallbackTimer);
       cancelScheduledReady();
     };
@@ -219,6 +205,17 @@ export function useAndroidBootLifecycle({
       const rect = shell.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return false;
 
+      const hasPaintedChildren =
+        shell.childElementCount > 0 &&
+        ((shell.textContent?.trim().length ?? 0) > 0 ||
+          Array.from(
+            shell.querySelectorAll('.header-bar, .app-main > *, .bottom-tab-bar, .skeleton-block'),
+          ).some((child) => {
+            const cr = child.getBoundingClientRect();
+            return cr.width > 0 && cr.height > 0;
+          }));
+      if (!hasPaintedChildren) return false;
+
       if (!allowWithoutBts) {
         if (!btsReadyRef.current) {
           if (btsFallbackTimer === null) {
@@ -229,15 +226,6 @@ export function useAndroidBootLifecycle({
             }, 1400);
           }
           return false;
-        }
-        const liveSafe = readLiveNativeSafeAreaInsets();
-        if (
-          liveSafe &&
-          (liveSafe.safeAreaTop !== safeAreaRef.current.safeAreaTop ||
-            liveSafe.safeAreaBottom !== safeAreaRef.current.safeAreaBottom)
-        ) {
-          safeAreaRef.current = liveSafe;
-          setSafeAreaInsets(liveSafe);
         }
         const expectedTop = Math.round(safeAreaRef.current.safeAreaTop);
         const expectedBottom = Math.round(safeAreaRef.current.safeAreaBottom);
@@ -260,16 +248,13 @@ export function useAndroidBootLifecycle({
     };
 
     const scheduleMarkReady = () => {
-      if (settled || readyRafId !== null || readyRafId2 !== null) return;
+      if (settled || readyRafId !== null) return;
+      clearBootPoll();
       if (typeof window.requestAnimationFrame === 'function') {
         readyRafId = window.requestAnimationFrame(() => {
           readyRafId = null;
           if (settled || !hasRenderedContent()) return;
-          readyRafId2 = window.requestAnimationFrame(() => {
-            readyRafId2 = null;
-            if (settled || !hasRenderedContent()) return;
-            markReady();
-          });
+          markReady();
         });
       } else {
         markReady();
@@ -283,11 +268,10 @@ export function useAndroidBootLifecycle({
       setErrorMessage(msg);
       setShellState('error');
       setOverlayMounted(false);
-      dismissBootSplashElement(true);
-      notifyNativeHostReady();
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      if (hardFailsafeTimer !== null) window.clearTimeout(hardFailsafeTimer);
       if (btsFallbackTimer !== null) window.clearTimeout(btsFallbackTimer);
       if (overlayUnmountTimer !== null) window.clearTimeout(overlayUnmountTimer);
       cancelScheduledReady();
@@ -314,7 +298,12 @@ export function useAndroidBootLifecycle({
       }
     };
 
-    checkReadyRef.current = () => attachShadowObserver();
+    checkReadyRef.current = () => {
+      if (btsReadyRef.current) {
+        clearBootPoll();
+      }
+      attachShadowObserver();
+    };
     onSafeAreaUpdatedDuringBootRef.current = () => {
       if (settled) return;
       cancelScheduledReady();
@@ -328,8 +317,20 @@ export function useAndroidBootLifecycle({
 
     pollTimer = window.setInterval(() => attachShadowObserver(), 50);
     fallbackTimer = window.setTimeout(() => {
-      if (!settled && el.shadowRoot) markReady();
+      if (!settled && hasRenderedContent(true)) {
+        markReady();
+      }
     }, 2600);
+    hardFailsafeTimer = window.setTimeout(() => {
+      if (!settled && el.shadowRoot) {
+        const shell =
+          el.shadowRoot.querySelector('.app-shell') ??
+          el.shadowRoot.querySelector('[part="page"] > *');
+        if (shell) {
+          markReady();
+        }
+      }
+    }, 10000);
 
     return () => {
       checkReadyRef.current = null;
@@ -338,6 +339,7 @@ export function useAndroidBootLifecycle({
       observer?.disconnect();
       if (pollTimer !== null) window.clearInterval(pollTimer);
       if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+      if (hardFailsafeTimer !== null) window.clearTimeout(hardFailsafeTimer);
       if (btsFallbackTimer !== null) window.clearTimeout(btsFallbackTimer);
       if (overlayUnmountTimer !== null) window.clearTimeout(overlayUnmountTimer);
       cancelScheduledReady();

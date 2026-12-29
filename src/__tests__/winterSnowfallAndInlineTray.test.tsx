@@ -317,7 +317,12 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
 
     expect(observedEnabled).toBe(true);
     expect(document.documentElement.dataset.snowfall).toBe('on');
-    expect(firstRender.getByText('Winter Snowfall')).toBeTruthy();
+
+    // Open AppearanceLanguageSheet from LoginScreen utility card
+    fireEvent.tap(firstRender.container.querySelector('.account-palette-row')!);
+    await waitFor(() => {
+      expect(firstRender.getByText('Winter Snowfall')).toBeTruthy();
+    });
 
     const snowfallRow = firstRender.container.querySelector('.account-snowfall-row')!;
     expect(snowfallRow).not.toBeNull();
@@ -353,7 +358,10 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
       </AppProvider>,
     );
     expect(observedEnabled).toBe(false);
-    expect(secondRender.getByText('Tuyết rơi mùa đông')).toBeTruthy();
+    fireEvent.tap(secondRender.container.querySelector('.account-palette-row')!);
+    await waitFor(() => {
+      expect(secondRender.getByText('Tuyết rơi mùa đông')).toBeTruthy();
+    });
 
     // Toggle back ON -> persists true
     fireEvent.tap(secondRender.container.querySelector('.account-snowfall-row')!);
@@ -370,7 +378,10 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
         <LoginScreen />
       </AppProvider>,
     );
-    expect(jaView.getByText('冬の降雪エフェクト')).toBeTruthy();
+    fireEvent.tap(jaView.container.querySelector('.account-palette-row')!);
+    await waitFor(() => {
+      expect(jaView.getByText('冬の降雪エフェクト')).toBeTruthy();
+    });
     jaView.unmount();
 
     const iconView = render(
@@ -609,14 +620,22 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
       path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'winter', 'WinterSnowfallOverlay.css'),
       'utf8',
     );
-    const androidShellApp = fs.readFileSync(
+    const sharedHostBridge = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'shell', 'useLynxHostBridge.ts'),
+      'utf8',
+    );
+    const shellTypesTs = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'shell', 'shellTypes.ts'),
+      'utf8',
+    );
+    const androidShellApp = `${fs.readFileSync(
       path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'App.tsx'),
       'utf8',
-    );
-    const webPreviewApp = fs.readFileSync(
+    )}\n${sharedHostBridge}\n${shellTypesTs}`;
+    const webPreviewApp = `${fs.readFileSync(
       path.join(PROJECT_ROOT, 'web-preview', 'src', 'App.tsx'),
       'utf8',
-    );
+    )}\n${sharedHostBridge}\n${shellTypesTs}`;
     const keyboardMetricsTs = fs.readFileSync(
       path.join(PROJECT_ROOT, 'src', 'lib', 'keyboardMetrics.ts'),
       'utf8',
@@ -648,7 +667,8 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
     );
 
     expect(snowfallCss).toContain('position: fixed;');
-    expect(snowfallCss).toContain('z-index: 12;');
+    expect(snowfallCss).toContain('z-index: 2;');
+    expect(snowfallCss).toContain('.winter-snowfall-canvas--behind');
     expect(snowfallCss).toContain('pointer-events: none;');
     expect(snowfallTsx).toContain('MAX_DPR = 1.5');
     expect(snowfallTsx).toContain('MIN_FLAKES = 26');
@@ -987,6 +1007,8 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
     expect(observedInSeason).toBe(false);
     expect(observedPref).toBe(true);
     expect(document.documentElement.dataset.snowfall).toBe('off');
+    fireEvent.tap(offSeasonView.container.querySelector('.account-palette-row')!);
+    expect(offSeasonView.container.querySelector('.account-sheet-overlay')).not.toBeNull();
     expect(offSeasonView.container.querySelector('.account-snowfall-row')).toBeNull();
     expect(offSeasonView.container.querySelector('.brand-logo-snow-cap')).toBeNull();
     expect(offSeasonView.container.querySelector('.brand-logo-wordmark-snow')).toBeNull();
@@ -1005,6 +1027,7 @@ describe('Mobile Winter Snowfall & Inline Keyboard-Matched Emoji/Sticker Tray', 
     expect(observedInSeason).toBe(true);
     expect(observedPref).toBe(true);
     expect(document.documentElement.dataset.snowfall).toBe('on');
+    fireEvent.tap(nextSeasonView.container.querySelector('.account-palette-row')!);
     expect(nextSeasonView.container.querySelector('.account-snowfall-row')).not.toBeNull();
     expect(nextSeasonView.container.querySelector('.brand-logo-snow-cap--header')).not.toBeNull();
     expect(nextSeasonView.container.querySelector('.brand-logo-wordmark-snow--header')).not.toBeNull();

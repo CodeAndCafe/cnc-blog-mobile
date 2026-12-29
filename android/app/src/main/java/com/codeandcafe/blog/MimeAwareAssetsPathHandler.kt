@@ -30,7 +30,7 @@ class MimeAwareAssetsPathHandler(
             val (mimeType, encoding) = resolveMimeAndEncoding(cleanPath)
             val headers = mapOf(
                 "X-Content-Type-Options" to "nosniff",
-                "Cache-Control" to "no-cache",
+                "Cache-Control" to resolveCacheControl(cleanPath),
             )
             WebResourceResponse(mimeType, encoding, 200, "OK", headers, stream)
         } catch (_: IOException) {
@@ -39,6 +39,21 @@ class MimeAwareAssetsPathHandler(
     }
 
     companion object {
+        const val CACHE_CONTROL_IMMUTABLE = "public, max-age=31536000, immutable"
+        const val CACHE_CONTROL_NO_CACHE = "no-cache"
+
+        internal fun resolveCacheControl(cleanPath: String): String {
+            // Content-hashed Rsbuild chunks live under `static/` (js, css, wasm, media, fonts).
+            // Serving them as immutable enables Chromium V8 bytecode + compiled WASM caching
+            // across cold starts and eliminates duplicate worker fetches. Top-level unhashed
+            // entry files (`index.html`, `main.web.bundle`) stay `no-cache`.
+            return if (cleanPath.startsWith("static/")) {
+                CACHE_CONTROL_IMMUTABLE
+            } else {
+                CACHE_CONTROL_NO_CACHE
+            }
+        }
+
         internal fun sanitizeRelativePath(rawPath: String): String? {
             if (rawPath.contains('\u0000') || rawPath.contains('\\')) {
                 return null

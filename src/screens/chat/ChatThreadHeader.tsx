@@ -1,3 +1,5 @@
+import { memo } from '@lynx-js/react';
+
 import { NavIcon } from '../../components/NavIcons';
 import type { CallContextValue } from '../../store/CallContext';
 import type { ChatBubbleContextValue } from '../../store/ChatBubbleContext';
@@ -36,7 +38,7 @@ export interface ChatThreadHeaderProps {
   callErrorMessage: string | null;
 }
 
-export function ChatThreadHeaderContent({
+export const ChatThreadHeaderContent = memo(function ChatThreadHeaderContent({
   t,
   primaryIconColor,
   selectedPillIconColor,
@@ -332,7 +334,7 @@ export function ChatThreadHeaderContent({
       )}
     </>
   );
-}
+});
 
 export interface ChatMoreMenuPopoverProps {
   t: TranslateFn;

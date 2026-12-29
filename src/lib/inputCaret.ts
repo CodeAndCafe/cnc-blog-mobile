@@ -11,6 +11,12 @@ export interface CaretSelection {
   end: number;
 }
 
+export interface GraphemeSegment {
+  segment: string;
+  index: number;
+  end: number;
+}
+
 export interface SetInputCaretModePayload {
   selector?: string;
   inputMode: CaretInputMode;
@@ -31,6 +37,7 @@ export interface SyncInputCaretPayload {
   inputMode?: CaretInputMode;
   keepFocus?: boolean;
   scrollToCaret?: boolean;
+  forceSync?: boolean;
 }
 
 interface SelectorQueryRuntimeLike {
@@ -48,11 +55,151 @@ interface SelectorQueryRuntimeLike {
   };
 }
 
+interface GraphemeSegmenterLike {
+  segment: (input: string) => Iterable<{ segment: string; index: number }>;
+}
+
+let cachedSegmenter: GraphemeSegmenterLike | null | undefined;
+
+function getGraphemeSegmenter(): GraphemeSegmenterLike | null {
+  if (cachedSegmenter !== undefined) {
+    return cachedSegmenter;
+  }
+  try {
+    const IntlObj = (globalThis as unknown as {
+      Intl?: {
+        Segmenter?: new (
+          locales?: string | string[],
+          options?: { granularity: 'grapheme' },
+        ) => GraphemeSegmenterLike;
+      };
+    }).Intl;
+    if (typeof IntlObj?.Segmenter === 'function') {
+      cachedSegmenter = new IntlObj.Segmenter(undefined, { granularity: 'grapheme' });
+      return cachedSegmenter;
+    }
+  } catch {
+    // Fall back to surrogate/ZWJ cluster scanner below.
+  }
+  cachedSegmenter = null;
+  return null;
+}
+
+function isCombiningOrModifierCodePoint(cp: number): boolean {
+  return (
+    (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x1ab0 && cp <= 0x1aff) ||
+    (cp >= 0x1dc0 && cp <= 0x1dff) ||
+    (cp >= 0x20d0 && cp <= 0x20ff) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0xfe20 && cp <= 0xfe2f) ||
+    (cp >= 0x1f3fb && cp <= 0x1f3ff) ||
+    (cp >= 0xe0020 && cp <= 0xe007f)
+  );
+}
+
+function isRegionalIndicatorCodePoint(cp: number): boolean {
+  return cp >= 0x1f1e6 && cp <= 0x1f1ff;
+}
+
+function fallbackSegmentGraphemes(text: string): GraphemeSegment[] {
+  const segments: GraphemeSegment[] = [];
+  let i = 0;
+  const len = text.length;
+  while (i < len) {
+    const start = i;
+    const firstCp = text.codePointAt(i) ?? 0;
+    const firstStep = firstCp > 0xffff ? 2 : 1;
+    i += firstStep;
+
+    // Pair regional indicator flag sequences (e.g. VN flag)
+    if (isRegionalIndicatorCodePoint(firstCp) && i < len) {
+      const nextCp = text.codePointAt(i) ?? 0;
+      if (isRegionalIndicatorCodePoint(nextCp)) {
+        i += nextCp > 0xffff ? 2 : 1;
+      }
+    }
+
+    // Consume combining marks, variation selectors, skin-tone modifiers, and ZWJ chains
+    while (i < len) {
+      const cp = text.codePointAt(i) ?? 0;
+      const step = cp > 0xffff ? 2 : 1;
+      if (cp === 0x200d) {
+        i += step;
+        if (i < len) {
+          const joined = text.codePointAt(i) ?? 0;
+          i += joined > 0xffff ? 2 : 1;
+        }
+        continue;
+      }
+      if (isCombiningOrModifierCodePoint(cp)) {
+        i += step;
+        continue;
+      }
+      break;
+    }
+
+    segments.push({
+      segment: text.slice(start, i),
+      index: start,
+      end: i,
+    });
+  }
+  return segments;
+}
+
+export function segmentGraphemes(text: string): GraphemeSegment[] {
+  if (!text) {
+    return [];
+  }
+  const segmenter = getGraphemeSegmenter();
+  if (segmenter) {
+    const result: GraphemeSegment[] = [];
+    for (const part of segmenter.segment(text)) {
+      result.push({
+        segment: part.segment,
+        index: part.index,
+        end: part.index + part.segment.length,
+      });
+    }
+    return result;
+  }
+  return fallbackSegmentGraphemes(text);
+}
+
+export function snapCaretToGraphemeBoundary(
+  text: string,
+  index: number,
+  direction: 'nearest' | 'backward' | 'forward' = 'nearest',
+): number {
+  const safeLen = text.length;
+  const clamped = Math.max(0, Math.min(safeLen, Number.isFinite(index) ? Math.round(index) : safeLen));
+  if (clamped === 0 || clamped === safeLen) {
+    return clamped;
+  }
+  const segments = segmentGraphemes(text);
+  for (let i = 0; i < segments.length; i += 1) {
+    const seg = segments[i];
+    if (clamped === seg.index || clamped === seg.end) {
+      return clamped;
+    }
+    if (clamped > seg.index && clamped < seg.end) {
+      if (direction === 'backward') {
+        return seg.index;
+      }
+      if (direction === 'forward') {
+        return seg.end;
+      }
+      return clamped - seg.index <= seg.end - clamped ? seg.index : seg.end;
+    }
+  }
+  return clamped;
+}
+
 export function clampCaretSelection(
   selection: CaretSelection | null | undefined,
   textLength: number,
 ): CaretSelection {
-  'background only';
   const safeLen = Math.max(0, textLength);
   if (!selection) {
     return { start: safeLen, end: safeLen };
@@ -64,16 +211,65 @@ export function clampCaretSelection(
   return { start, end };
 }
 
+export function clampGraphemeSelection(
+  text: string,
+  selection: CaretSelection | null | undefined,
+): CaretSelection {
+  const basic = clampCaretSelection(selection, text.length);
+  if (!text) {
+    return { start: 0, end: 0 };
+  }
+  if (basic.start === basic.end) {
+    const snapped = snapCaretToGraphemeBoundary(text, basic.start, 'nearest');
+    return { start: snapped, end: snapped };
+  }
+  const start = snapCaretToGraphemeBoundary(text, basic.start, 'backward');
+  const end = snapCaretToGraphemeBoundary(text, basic.end, 'forward');
+  return { start, end: Math.max(start, end) };
+}
+
 export function insertTextAtCaret(
   currentValue: string,
   insertText: string,
   selection?: CaretSelection | null,
 ): { nextValue: string; nextCaret: number } {
-  'background only';
-  const { start, end } = clampCaretSelection(selection, currentValue.length);
+  const { start, end } = clampGraphemeSelection(currentValue, selection);
   const nextValue = `${currentValue.slice(0, start)}${insertText}${currentValue.slice(end)}`;
   const nextCaret = start + insertText.length;
   return { nextValue, nextCaret };
+}
+
+export function deleteGraphemeBeforeCaret(
+  currentValue: string,
+  selection?: CaretSelection | null,
+): { nextValue: string; nextCaret: number; deleted: boolean } {
+  if (!currentValue) {
+    return { nextValue: '', nextCaret: 0, deleted: false };
+  }
+  const { start, end } = clampGraphemeSelection(currentValue, selection);
+  if (end > start) {
+    return {
+      nextValue: `${currentValue.slice(0, start)}${currentValue.slice(end)}`,
+      nextCaret: start,
+      deleted: true,
+    };
+  }
+  if (start <= 0) {
+    return { nextValue: currentValue, nextCaret: 0, deleted: false };
+  }
+  const segments = segmentGraphemes(currentValue);
+  let targetStart = 0;
+  for (let i = segments.length - 1; i >= 0; i -= 1) {
+    if (segments[i].end <= start) {
+      targetStart = segments[i].index;
+      break;
+    }
+  }
+  return {
+    nextValue: `${currentValue.slice(0, targetStart)}${currentValue.slice(start)}`,
+    nextCaret: targetStart,
+    deleted: true,
+  };
 }
 
 export function syncLynxInputSelection(
@@ -108,9 +304,10 @@ export function syncLynxInputValueAndSelection(
   elementId: string,
   nextValue: string,
   selection?: CaretSelection | null,
+  options?: { forceSync?: boolean },
 ): void {
   'background only';
-  const clamped = selection ? clampCaretSelection(selection, nextValue.length) : null;
+  const clamped = selection ? clampGraphemeSelection(nextValue, selection) : null;
   try {
     const runtime = getLynxRuntime() as SelectorQueryRuntimeLike | undefined;
     if (typeof runtime?.createSelectorQuery === 'function') {
@@ -129,6 +326,19 @@ export function syncLynxInputValueAndSelection(
 
   if (clamped) {
     syncLynxInputSelection(elementId, clamped.start, clamped.end);
+  }
+
+  if (options?.forceSync) {
+    const caret = clamped ?? { start: nextValue.length, end: nextValue.length };
+    syncInputCaret({
+      selector: `#${elementId}`,
+      value: nextValue,
+      selectionStart: caret.start,
+      selectionEnd: caret.end,
+      keepFocus: false,
+      scrollToCaret: false,
+      forceSync: true,
+    });
   }
 }
 
@@ -244,6 +454,7 @@ export function syncInputCaret(payload: SyncInputCaretPayload): void {
     ...(payload.inputMode ? { inputMode: payload.inputMode } : {}),
     keepFocus: payload.keepFocus ?? true,
     scrollToCaret: payload.scrollToCaret ?? true,
+    ...(payload.forceSync ? { forceSync: true, force: true } : {}),
   };
 
   try {
@@ -256,4 +467,16 @@ export function syncInputCaret(payload: SyncInputCaretPayload): void {
   }
 
   dispatchHostWindowEvent(SYNC_INPUT_CARET_EVENT, normalized);
+}
+
+export function deleteBackwardGraphemeHost(selector = DEFAULT_CHAT_INPUT_SELECTOR): void {
+  'background only';
+  try {
+    const nm = getNativeModulesRuntime();
+    if (nm?.bridge && typeof nm.bridge.call === 'function') {
+      nm.bridge.call('input.deleteBackwardGrapheme', { selector }, () => {});
+    }
+  } catch {
+    // Ignore when bridge method is unavailable.
+  }
 }

@@ -28,7 +28,7 @@ body,
 }
 
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-boot-theme='dark']) {
     --boot-bg: #f2f2f7;
     --boot-fg: #1c1c1e;
   }
@@ -138,11 +138,11 @@ body,
 }
 
 .shell-overlay--dark .shell-wordmark {
-  color: #f5f5f7;
+  color: var(--boot-fg, #f5f5f7);
 }
 
 .shell-overlay--light .shell-wordmark {
-  color: #1c1c1e;
+  color: var(--boot-fg, #1c1c1e);
 }
 
 .shell-wordmark-amp {
@@ -199,11 +199,11 @@ body,
 }
 
 .shell-overlay--dark .shell-error-title {
-  color: #f5f5f7;
+  color: var(--boot-fg, #f5f5f7);
 }
 
 .shell-overlay--light .shell-error-title {
-  color: #1c1c1e;
+  color: var(--boot-fg, #1c1c1e);
 }
 
 .shell-error-message {

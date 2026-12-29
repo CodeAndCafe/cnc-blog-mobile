@@ -21,6 +21,11 @@ import {
   parseSnowfallEnabled,
 } from './themeSurface';
 import { isWinterSnowSeason, msUntilNextLocalMidnight } from '../winter/winterSeason';
+import {
+  isAccountSurfacePresent,
+  isChatSurfacePresent,
+  isSnowfallSuppressedSurfacePresent,
+} from '../winter/snowfallSurface';
 
 export function useWinterSeasonSync(
   snowfallEnabledRef: MutableRefObject<boolean>,
@@ -58,7 +63,14 @@ export function useWinterSeasonSync(
 export function createHostKeyboardAndViewportController(params: {
   el: LynxViewElement;
   lynxViewRef: MutableRefObject<LynxViewElement | null>;
-  keyboardMetricsRef: MutableRefObject<{ heightDp: number; visible: boolean; measured: boolean }>;
+  keyboardMetricsRef: MutableRefObject<{
+    heightDp: number;
+    liveHeightDp: number;
+    visible: boolean;
+    animating: boolean;
+    progress: number;
+    measured: boolean;
+  }>;
   imeInsetsRef: MutableRefObject<{ imeBottom: number; imeVisible: boolean }>;
   maxViewportHeightRef: MutableRefObject<number>;
   lastViewportHeightRef: MutableRefObject<number>;
@@ -66,7 +78,14 @@ export function createHostKeyboardAndViewportController(params: {
   preferElementWidth: boolean;
   getBridge?: () => ExtendedAndroidBridge | undefined;
   isEditableFocused: (el: LynxViewElement | null) => boolean;
-  emitImeInsets: (imeBottomRaw: number, imeVisibleRaw: boolean, syncGlobalProps: boolean) => void;
+  emitImeInsets: (
+    imeBottomRaw: number,
+    imeVisibleRaw: boolean,
+    syncGlobalProps: boolean,
+    liveHeightRaw?: number,
+    animatingRaw?: boolean,
+    progressRaw?: number,
+  ) => void;
 }) {
   const {
     el,
@@ -99,15 +118,39 @@ export function createHostKeyboardAndViewportController(params: {
     visible: boolean,
     measured: boolean,
     persist: boolean,
+    liveHeightDpRaw?: number,
+    animating = false,
+    progress?: number,
   ) => {
     const normalized = normalizeMeasuredKeyboardDp(heightDpRaw);
     const nextHeight = normalized > 0 ? normalized : keyboardMetricsRef.current.heightDp;
+    const nextLiveHeight =
+      typeof liveHeightDpRaw === 'number' && Number.isFinite(liveHeightDpRaw) && liveHeightDpRaw >= 0
+        ? Math.round(liveHeightDpRaw)
+        : visible
+          ? nextHeight
+          : 0;
+    const nextProgress =
+      typeof progress === 'number' && Number.isFinite(progress)
+        ? Math.max(0, Math.min(1, progress))
+        : visible
+          ? 1
+          : 0;
     if (persist && normalized > 0) {
       persistStoredKeyboardHeightDp(normalized);
-      syncKeyboardCssAndGlobal(normalized);
+      syncKeyboardCssAndGlobal(normalized, nextLiveHeight);
+    } else {
+      syncKeyboardCssAndGlobal(nextHeight, nextLiveHeight);
     }
     const nextMeasured = measured || nextHeight > 0;
-    keyboardMetricsRef.current = { heightDp: nextHeight, visible, measured: nextMeasured };
+    keyboardMetricsRef.current = {
+      heightDp: nextHeight,
+      liveHeightDp: nextLiveHeight,
+      visible,
+      animating,
+      progress: nextProgress,
+      measured: nextMeasured,
+    };
     if (lynxViewRef.current) {
       lynxViewRef.current.globalProps = {
         ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
@@ -117,7 +160,10 @@ export function createHostKeyboardAndViewportController(params: {
       lynxViewRef.current.sendGlobalEvent('keyboardMetricsChanged', [
         {
           heightDp: nextHeight,
+          liveHeightDp: nextLiveHeight,
           visible,
+          animating,
+          progress: nextProgress,
           measured: nextMeasured,
           viewportHeight: measureHostViewportHeight(el),
           viewportWidth: measureHostViewportWidth(el, preferElementWidth),
@@ -128,13 +174,42 @@ export function createHostKeyboardAndViewportController(params: {
 
   const handleNativeKeyboardMetrics = (evt: Event) => {
     const detail = (
-      evt as CustomEvent<{ heightDp?: unknown; visible?: unknown; measured?: unknown }>
+      evt as CustomEvent<{
+        heightDp?: unknown;
+        liveHeightDp?: unknown;
+        visible?: unknown;
+        animating?: unknown;
+        progress?: unknown;
+        measured?: unknown;
+      }>
     ).detail;
     if (!detail || typeof detail !== 'object') return;
     const nextHeight = normalizeMeasuredKeyboardDp(detail.heightDp);
+    const nextVisible = Boolean(detail.visible);
+    const nextLive =
+      typeof detail.liveHeightDp === 'number' && Number.isFinite(detail.liveHeightDp)
+        ? Math.max(0, Math.round(detail.liveHeightDp))
+        : nextVisible
+          ? nextHeight || keyboardMetricsRef.current.heightDp
+          : 0;
+    const nextAnimating = Boolean(detail.animating);
+    const nextProgress =
+      typeof detail.progress === 'number' && Number.isFinite(detail.progress)
+        ? Math.max(0, Math.min(1, detail.progress))
+        : nextVisible
+          ? 1
+          : 0;
     const nextMeasured =
       typeof detail.measured === 'boolean' ? detail.measured : nextHeight > 0;
-    publishKeyboardMetrics(nextHeight, Boolean(detail.visible), nextMeasured, nextHeight > 0);
+    publishKeyboardMetrics(
+      nextHeight,
+      nextVisible,
+      nextMeasured,
+      nextHeight > 0 && !nextAnimating,
+      nextLive,
+      nextAnimating,
+      nextProgress,
+    );
   };
 
   const handleHostViewportResize = () => {
@@ -160,6 +235,9 @@ export function createHostKeyboardAndViewportController(params: {
         false,
         keyboardMetricsRef.current.measured,
         false,
+        0,
+        false,
+        0,
       );
       if (nextHeight !== lastViewportHeightRef.current) {
         emitImeInsets(imeInsetsRef.current.imeBottom, imeInsetsRef.current.imeVisible, false);
@@ -174,30 +252,39 @@ export function createHostKeyboardAndViewportController(params: {
     if (measureTargetHeight > maxViewportHeightRef.current) {
       maxViewportHeightRef.current = measureTargetHeight;
     }
-    const bridge = getBridge?.();
-    const hasNativeKeyboardMetric =
-      typeof bridge?.getKeyboardHeightDp === 'function' &&
-      normalizeMeasuredKeyboardDp(bridge.getKeyboardHeightDp()) > 0;
-    const winHeight =
-      typeof window.innerHeight === 'number' &&
-      Number.isFinite(window.innerHeight) &&
-      window.innerHeight > 0
-        ? Math.round(window.innerHeight)
-        : 0;
-    const canMeasureFallback =
-      (winHeight > 0 ? winHeight - vvHeight : 0) >= MIN_MEASURED_KEYBOARD_DP ||
-      isEditableFocused(lynxViewRef.current);
     const delta = maxViewportHeightRef.current - measureTargetHeight;
+    const needsFallbackEval =
+      delta >= MIN_MEASURED_KEYBOARD_DP || (keyboardMetricsRef.current.visible && delta < 80);
 
-    if (!hasNativeKeyboardMetric && delta >= MIN_MEASURED_KEYBOARD_DP && canMeasureFallback) {
-      publishKeyboardMetrics(delta, true, true, true);
-    } else if (!hasNativeKeyboardMetric && keyboardMetricsRef.current.visible && delta < 80) {
-      publishKeyboardMetrics(
-        keyboardMetricsRef.current.heightDp,
-        false,
-        keyboardMetricsRef.current.measured,
-        false,
-      );
+    if (needsFallbackEval) {
+      const bridge = getBridge?.();
+      const hasNativeKeyboardMetric =
+        keyboardMetricsRef.current.measured ||
+        (typeof bridge?.getKeyboardHeightDp === 'function' &&
+          normalizeMeasuredKeyboardDp(bridge.getKeyboardHeightDp()) > 0);
+      const winHeight =
+        typeof window.innerHeight === 'number' &&
+        Number.isFinite(window.innerHeight) &&
+        window.innerHeight > 0
+          ? Math.round(window.innerHeight)
+          : 0;
+      const canMeasureFallback =
+        (winHeight > 0 ? winHeight - vvHeight : 0) >= MIN_MEASURED_KEYBOARD_DP ||
+        isEditableFocused(lynxViewRef.current);
+
+      if (!hasNativeKeyboardMetric && delta >= MIN_MEASURED_KEYBOARD_DP && canMeasureFallback) {
+        publishKeyboardMetrics(delta, true, true, true, delta, false, 1);
+      } else if (!hasNativeKeyboardMetric && keyboardMetricsRef.current.visible && delta < 80) {
+        publishKeyboardMetrics(
+          keyboardMetricsRef.current.heightDp,
+          false,
+          keyboardMetricsRef.current.measured,
+          false,
+          0,
+          false,
+          0,
+        );
+      }
     }
     if (nextHeight !== lastViewportHeightRef.current) {
       emitImeInsets(imeInsetsRef.current.imeBottom, imeInsetsRef.current.imeVisible, false);
@@ -208,6 +295,30 @@ export function createHostKeyboardAndViewportController(params: {
     handleNativeKeyboardMetrics,
     handleHostViewportResize,
   };
+}
+
+export function detectShadowChatSurfaceActive(lynxView: LynxViewElement | null): boolean {
+  try {
+    return isChatSurfacePresent(lynxView?.shadowRoot);
+  } catch {
+    return false;
+  }
+}
+
+export function detectShadowAccountSurfaceActive(lynxView: LynxViewElement | null): boolean {
+  try {
+    return isAccountSurfacePresent(lynxView?.shadowRoot);
+  } catch {
+    return false;
+  }
+}
+
+export function detectShadowSnowfallSuppressedSurface(lynxView: LynxViewElement | null): boolean {
+  try {
+    return isSnowfallSuppressedSurfacePresent(lynxView?.shadowRoot);
+  } catch {
+    return false;
+  }
 }
 
 export function attachSnowfallAndMediaListeners(params: {

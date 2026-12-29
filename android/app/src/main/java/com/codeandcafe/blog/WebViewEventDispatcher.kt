@@ -23,10 +23,19 @@ internal class WebViewEventDispatcher(
     private var lastDispatchedKeyboardHeightDp: Int = -1
 
     @Volatile
+    private var lastDispatchedKeyboardLiveHeightDp: Int = -1
+
+    @Volatile
     private var lastDispatchedKeyboardVisible: Boolean? = null
 
     @Volatile
     private var lastDispatchedKeyboardMeasured: Boolean? = null
+
+    @Volatile
+    private var lastDispatchedKeyboardAnimating: Boolean? = null
+
+    @Volatile
+    private var lastDispatchedKeyboardProgress: Float = -1f
 
     @Volatile
     private var pendingConversationId: String? = null
@@ -54,6 +63,7 @@ internal class WebViewEventDispatcher(
 
     private val pendingFileUploadResultsLock = Any()
     private val pendingFileUploadResultsJson = mutableListOf<String>()
+    private val pendingStagedMediaResultsJson = mutableListOf<String>()
 
     fun onWebViewReset() {
         pageFinished = false
@@ -62,8 +72,11 @@ internal class WebViewEventDispatcher(
 
     fun resetKeyboardDispatchCache() {
         lastDispatchedKeyboardHeightDp = -1
+        lastDispatchedKeyboardLiveHeightDp = -1
         lastDispatchedKeyboardVisible = null
         lastDispatchedKeyboardMeasured = null
+        lastDispatchedKeyboardAnimating = null
+        lastDispatchedKeyboardProgress = -1f
     }
 
     fun onPageFinished(
@@ -117,6 +130,18 @@ internal class WebViewEventDispatcher(
         }
         for (uploadJson in queuedUploads) {
             evaluateFileUploadResult(uploadJson)
+        }
+        val queuedStaged = synchronized(pendingFileUploadResultsLock) {
+            if (pendingStagedMediaResultsJson.isEmpty()) {
+                emptyList()
+            } else {
+                val copy = ArrayList(pendingStagedMediaResultsJson)
+                pendingStagedMediaResultsJson.clear()
+                copy
+            }
+        }
+        for (stagedJson in queuedStaged) {
+            evaluateStagedMediaResult(stagedJson)
         }
     }
 
@@ -252,13 +277,59 @@ internal class WebViewEventDispatcher(
         }
     }
 
-    fun dispatchBubbleImeInsets(imeBottomDp: Int, imeVisible: Boolean) {
-        val safeImeBottom = imeBottomDp.coerceAtLeast(0)
-        val jsVisible = if (imeVisible) "true" else "false"
+    fun dispatchStagedMediaResult(payloadJson: String) {
+        val cleanJson = payloadJson.trim()
+        if (cleanJson.isEmpty()) return
+        activity.runOnUiThread {
+            if (activity.isDestroyed) return@runOnUiThread
+            if (!pageFinished || getWebView() == null) {
+                synchronized(pendingFileUploadResultsLock) {
+                    pendingStagedMediaResultsJson.add(cleanJson)
+                }
+            } else {
+                evaluateStagedMediaResult(cleanJson)
+            }
+        }
+    }
+
+    fun dispatchUploadProgress(payloadJson: String) {
+        val cleanJson = payloadJson.trim()
+        if (cleanJson.isEmpty()) return
+        activity.runOnUiThread {
+            if (activity.isDestroyed || !pageFinished || getWebView() == null) return@runOnUiThread
+            evaluateUploadProgress(cleanJson)
+        }
+    }
+
+    fun dispatchSafeAreaInsets(topDp: Int, bottomDp: Int) {
+        val safeTop = topDp.coerceAtLeast(0)
+        val safeBottom = bottomDp.coerceAtLeast(0)
         getWebView()?.evaluateJavascript(
-            "window.__cncImeInsets && window.__cncImeInsets($safeImeBottom, $jsVisible)",
+            "window.__cncSafeAreaInsets && window.__cncSafeAreaInsets($safeTop, $safeBottom)",
             null,
         )
+    }
+
+    fun dispatchImeInsets(
+        imeBottomDp: Int,
+        imeVisible: Boolean,
+        liveHeightDp: Int = imeBottomDp,
+        animating: Boolean = false,
+        progress: Float = if (imeVisible) 1f else 0f,
+    ) {
+        val safeImeBottom = imeBottomDp.coerceAtLeast(0)
+        val safeLiveHeight = liveHeightDp.coerceAtLeast(0)
+        val jsVisible = if (imeVisible) "true" else "false"
+        val jsAnimating = if (animating) "true" else "false"
+        val clampedProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+        getWebView()?.evaluateJavascript(
+            "window.__cncImeInsets && window.__cncImeInsets($safeImeBottom, $jsVisible, $safeLiveHeight, $jsAnimating, $clampedProgress)",
+            null,
+        )
+    }
+
+    fun dispatchBubbleImeInsets(imeBottomDp: Int, imeVisible: Boolean) {
+        dispatchImeInsets(imeBottomDp = imeBottomDp, imeVisible = imeVisible)
     }
 
     fun dispatchKeyboardMetrics(
@@ -266,29 +337,46 @@ internal class WebViewEventDispatcher(
         visible: Boolean,
         measured: Boolean,
         force: Boolean,
+        liveHeightDp: Int = if (visible) effectiveHeightDp else 0,
+        animating: Boolean = false,
+        progress: Float = if (visible) 1f else 0f,
     ) {
         val safeDp = effectiveHeightDp.coerceAtLeast(0)
-        if (!force &&
+        val safeLiveDp = liveHeightDp.coerceAtLeast(0)
+        val clampedProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
+        val unchanged = !force &&
             safeDp == lastDispatchedKeyboardHeightDp &&
+            safeLiveDp == lastDispatchedKeyboardLiveHeightDp &&
             visible == lastDispatchedKeyboardVisible &&
-            measured == lastDispatchedKeyboardMeasured
-        ) {
+            measured == lastDispatchedKeyboardMeasured &&
+            animating == lastDispatchedKeyboardAnimating &&
+            clampedProgress == lastDispatchedKeyboardProgress
+        if (unchanged) {
             return
         }
         val runEval = {
             if (!activity.isDestroyed && pageFinished && getWebView() != null) {
-                if (force ||
-                    safeDp != lastDispatchedKeyboardHeightDp ||
-                    visible != lastDispatchedKeyboardVisible ||
-                    measured != lastDispatchedKeyboardMeasured
-                ) {
+                val stillUnchanged = !force &&
+                    safeDp == lastDispatchedKeyboardHeightDp &&
+                    safeLiveDp == lastDispatchedKeyboardLiveHeightDp &&
+                    visible == lastDispatchedKeyboardVisible &&
+                    measured == lastDispatchedKeyboardMeasured &&
+                    animating == lastDispatchedKeyboardAnimating &&
+                    clampedProgress == lastDispatchedKeyboardProgress
+                if (!stillUnchanged) {
                     lastDispatchedKeyboardHeightDp = safeDp
+                    lastDispatchedKeyboardLiveHeightDp = safeLiveDp
                     lastDispatchedKeyboardVisible = visible
                     lastDispatchedKeyboardMeasured = measured
-                    val js = MobileWebViewHost.buildKeyboardMetricsJs(
+                    lastDispatchedKeyboardAnimating = animating
+                    lastDispatchedKeyboardProgress = clampedProgress
+                    val js = WebViewKeyboardMetricsHelper.buildKeyboardMetricsJs(
                         effectiveHeightDp = safeDp,
+                        liveHeightDp = safeLiveDp,
                         visible = visible,
                         measured = measured,
+                        animating = animating,
+                        progress = clampedProgress,
                     )
                     getWebView()?.evaluateJavascript(js, null)
                 }
@@ -353,6 +441,22 @@ internal class WebViewEventDispatcher(
         val quotedJson = JSONObject.quote(payloadJson)
         getWebView()?.evaluateJavascript(
             "window.__cncFileUploadResult && window.__cncFileUploadResult($quotedJson)",
+            null,
+        )
+    }
+
+    private fun evaluateStagedMediaResult(payloadJson: String) {
+        val quotedJson = JSONObject.quote(payloadJson)
+        getWebView()?.evaluateJavascript(
+            "window.__cncStagedMediaResult && window.__cncStagedMediaResult($quotedJson)",
+            null,
+        )
+    }
+
+    private fun evaluateUploadProgress(payloadJson: String) {
+        val quotedJson = JSONObject.quote(payloadJson)
+        getWebView()?.evaluateJavascript(
+            "window.__cncUploadProgress && window.__cncUploadProgress($quotedJson)",
             null,
         )
     }

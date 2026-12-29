@@ -329,8 +329,10 @@ describe('1. Android 11+ Native Bubbles Static Contracts, Zero Overlay Guardrail
       'blog',
       'SecurePrefsVault.kt',
     );
-    const androidShell = readProjectFile('android-web-shell', 'src', 'App.tsx');
-    const webPreview = readProjectFile('web-preview', 'src', 'App.tsx');
+    const sharedHostBridge = readProjectFile('android-web-shell', 'src', 'shell', 'useLynxHostBridge.ts');
+    const shellTypes = readProjectFile('android-web-shell', 'src', 'shell', 'shellTypes.ts');
+    const androidShell = `${readProjectFile('android-web-shell', 'src', 'App.tsx')}\n${sharedHostBridge}\n${shellTypes}`;
+    const webPreview = `${readProjectFile('web-preview', 'src', 'App.tsx')}\n${sharedHostBridge}\n${shellTypes}`;
 
     expect(modelsTs).toContain("'chatBubblePrefs'");
     expect(vaultKt).toContain('KEY_CHAT_BUBBLE_PREFS = "chatBubblePrefs"');
@@ -509,8 +511,20 @@ describe('1. Android 11+ Native Bubbles Static Contracts, Zero Overlay Guardrail
       'bridge',
       'AndroidBridge.kt',
     );
-    const androidShell = readProjectFile('android-web-shell', 'src', 'App.tsx');
-    const webPreview = readProjectFile('web-preview', 'src', 'App.tsx');
+    const insetsControllerKt = readProjectFile(
+      'android',
+      'app',
+      'src',
+      'main',
+      'java',
+      'com',
+      'codeandcafe',
+      'blog',
+      'WebViewInsetsController.kt',
+    );
+    const sharedHostBridge = readProjectFile('android-web-shell', 'src', 'shell', 'useLynxHostBridge.ts');
+    const androidShell = `${readProjectFile('android-web-shell', 'src', 'App.tsx')}\n${sharedHostBridge}`;
+    const webPreview = `${readProjectFile('web-preview', 'src', 'App.tsx')}\n${sharedHostBridge}`;
 
     // Manifest permissions & components (ZERO SYSTEM_ALERT_WINDOW)
     expect(manifest).not.toContain('SYSTEM_ALERT_WINDOW');
@@ -565,8 +579,8 @@ describe('1. Android 11+ Native Bubbles Static Contracts, Zero Overlay Guardrail
       expect(managerKt).toContain(`\\"${statusField}\\"`);
     }
 
-    // MainActivity keeps WindowInsetsAnimationCompat & bidirectional bubble/chat close hooks
-    expect(mainActivityKt).toContain('WindowInsetsAnimationCompat');
+    // Shared WebViewInsetsController + MainActivity keep WindowInsetsAnimationCompat & bidirectional bubble/chat close hooks
+    expect(`${mainActivityKt}\n${insetsControllerKt}`).toContain('WindowInsetsAnimationCompat');
     expect(mainActivityKt).toContain('notifyBubbleOpened');
     expect(bubbleActivityKt).toContain('finishAllActive');
     expect(bubbleActivityKt).toContain('MainActivity.notifyBubbleOpened');
@@ -811,7 +825,7 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
       serviceRunning: true,
     };
 
-    const { container, getByText } = render(<App />);
+    const { container, getAllByText, getByText } = render(<App />);
 
     await waitFor(() => {
       expect(getByText(MOCK_POST.title)).toBeTruthy();
@@ -1160,7 +1174,7 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
       systemBubbleEnabled: true,
     };
 
-    const { container, getByText } = render(<App />);
+    const { container, getAllByText, getByText } = render(<App />);
 
     await waitFor(() => {
       expect(getByText('Tin nhắn')).toBeTruthy();
@@ -1416,7 +1430,7 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
       serviceRunning: false,
     };
 
-    const { container, getByText } = render(<App />);
+    const { container, getAllByText, getByText } = render(<App />);
 
     await waitFor(() => {
       expect(getByText('Tài khoản')).toBeTruthy();
@@ -1426,8 +1440,14 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
     await waitFor(() => {
       expect(container.querySelector('.profile-bubble-card')).not.toBeNull();
       expect(getByText('Bong bóng chat Android')).toBeTruthy();
-      expect(getByText('Bật bong bóng tin nhắn khi ở ngoài app')).toBeTruthy();
       expect(getByText('Cần thiết lập')).toBeTruthy();
+    });
+
+    // Open ChatBubblesSheet via summary row
+    fireEvent.tap(container.querySelector('.profile-bubble-summary-row')!);
+
+    await waitFor(() => {
+      expect(getByText('Bật bong bóng tin nhắn khi ở ngoài app')).toBeTruthy();
       expect(getByText('Bước 1: Quyền thông báo')).toBeTruthy();
       expect(getByText('Cần cấp')).toBeTruthy();
       expect(getByText('Cấp quyền thông báo')).toBeTruthy();
@@ -1508,7 +1528,15 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
     });
 
     await waitFor(() => {
-      expect(getByText('Sẵn sàng')).toBeTruthy();
+      expect(getAllByText('Sẵn sàng').length).toBeGreaterThanOrEqual(2);
+      expect(
+        container.querySelector('.profile-bubble-summary-row .profile-bubble-status-text')
+          ?.textContent,
+      ).toBe('Sẵn sàng');
+      expect(
+        container.querySelector('.profile-bubble-sheet-content .profile-bubble-status-text')
+          ?.textContent,
+      ).toBe('Sẵn sàng');
       expect(getByText('Đã cấp')).toBeTruthy();
       expect(getByText('Đã bật')).toBeTruthy();
       expect(getByText('Đang cho phép các cuộc trò chuyện đã chọn')).toBeTruthy();
@@ -1531,10 +1559,10 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
     });
 
     await waitFor(() => {
-      const bubbleStatusText = container.querySelector(
-        '.profile-bubble-card .profile-bubble-status-row .profile-bubble-status-text',
+      const sheetStatusText = container.querySelector(
+        '.profile-bubble-sheet-content .profile-bubble-status-row .profile-bubble-status-text',
       );
-      expect(bubbleStatusText?.textContent).toBe('Đang hoạt động');
+      expect(sheetStatusText?.textContent).toBe('Đang hoạt động');
       expect(getByText('Đang cho phép tất cả cuộc trò chuyện')).toBeTruthy();
     });
   });
@@ -1560,7 +1588,7 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
       serviceRunning: false,
     };
 
-    const { container, getByText } = render(<App />);
+    const { container, getAllByText, getByText } = render(<App />);
 
     await waitFor(() => {
       expect(getByText('Tài khoản')).toBeTruthy();
@@ -1666,15 +1694,26 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
     });
     fireEvent.tap(getByText('Tài khoản'));
 
-    // Mounted already ready -> compact collapsed view with 0 permission step rows
+    // Mounted already ready -> compact summary row on root with 0 inline toggle/perm rows
     await waitFor(() => {
       expect(container.querySelector('.profile-bubble-card')).not.toBeNull();
+      expect(container.querySelectorAll('.profile-bubble-toggle-row').length).toBe(0);
+      expect(container.querySelectorAll('.profile-bubble-perm-row').length).toBe(0);
+      expect(
+        container.querySelector('.profile-bubble-card .profile-bubble-status-text')?.textContent,
+      ).toContain('Đang hoạt động');
+    });
+
+    // Open ChatBubblesSheet -> ready device keeps setup collapsed (0 perm rows)
+    fireEvent.tap(container.querySelector('.profile-bubble-summary-row')!);
+    await waitFor(() => {
       expect(container.querySelectorAll('.profile-bubble-toggle-row').length).toBe(1);
       expect(container.querySelectorAll('.profile-bubble-perm-row').length).toBe(0);
       expect(getByText('Quyền & Cài đặt Android')).toBeTruthy();
       expect(getByText('Đang cho phép tất cả cuộc trò chuyện')).toBeTruthy();
       expect(
-        container.querySelector('.profile-bubble-card .profile-bubble-status-text')?.textContent,
+        container.querySelector('.profile-bubble-sheet-content .profile-bubble-status-text')
+          ?.textContent,
       ).toBe('Đang hoạt động');
     });
     expect(queryByText('Bước 1: Quyền thông báo')).toBeNull();
@@ -1802,7 +1841,7 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
       systemBubbleEnabled: true,
     };
 
-    const { container, getByText } = render(<App />);
+    const { container, getAllByText, getByText } = render(<App />);
 
     await waitFor(() => {
       expect(getByText('Tin nhắn')).toBeTruthy();
@@ -1822,8 +1861,10 @@ describe('2. Android 11+ Native Bubbles Runtime Flows, Branching & UI Verificati
     });
 
     // Toggle star for selected auto-pop mode
+    await waitFor(() => {
+      expect(container.querySelectorAll('.bubble-manager-star-btn').length).toBe(4);
+    });
     const starBtns = container.querySelectorAll('.bubble-manager-star-btn');
-    expect(starBtns.length).toBe(4);
     fireEvent.tap(starBtns[0]!);
     await waitFor(() => {
       const writes = bridgeCalls.filter(

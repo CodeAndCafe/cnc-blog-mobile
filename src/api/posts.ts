@@ -32,6 +32,7 @@ import {
   writeCachedPostDetail,
   writeCachedPostList,
   type CachedLookupResult,
+  type PostCacheRefInput,
 } from './postCache';
 import {
   API_ENDPOINTS,
@@ -290,11 +291,27 @@ export function hydratePostDetailCache(
   return hydratePostDetailFromStorage(getApiBaseUrl(), slugOrTitle, effectiveToken);
 }
 
-export function invalidatePostCache(idOrSlug?: string): void {
+export interface PostMutationCacheOptions {
+  previousRefs?: readonly (string | null | undefined)[];
+}
+
+export function invalidatePostCache(idOrSlug?: PostCacheRefInput): void {
   invalidatePostListCache();
-  if (idOrSlug) {
+  if (idOrSlug !== undefined) {
     invalidatePostDetailCache(idOrSlug);
   }
+}
+
+export function primePostDetailCache(
+  post: IPostItem,
+  token?: string | null,
+): void {
+  const canonicalRef = (post.slug || post.id || post._id || '').trim();
+  if (!canonicalRef) {
+    return;
+  }
+  const effectiveToken = token !== undefined ? token : getAuthToken();
+  writeCachedPostDetail(getApiBaseUrl(), canonicalRef, effectiveToken, post);
 }
 
 export function clearPostCache(clearPersistent = true): void {
@@ -427,6 +444,7 @@ export async function updatePost(
   idOrSlug: string,
   payload: IUpdatePostPayload,
   token?: string,
+  options?: PostMutationCacheOptions,
 ): Promise<IUpdatePostResponse> {
   'background only';
   const raw = await apiRequest<RawCreatePostResponse>(
@@ -439,7 +457,13 @@ export async function updatePost(
   );
   const post = normalizePost(raw?.post ?? {});
   invalidatePostListCache();
-  invalidatePostDetailCache(idOrSlug);
+  invalidatePostDetailCache([
+    idOrSlug,
+    ...(options?.previousRefs ?? []),
+    post.id,
+    post._id,
+    post.slug,
+  ]);
   if (post.slug || post.id) {
     const effectiveToken = token !== undefined ? token : getAuthToken();
     writeCachedPostDetail(getApiBaseUrl(), post.slug || post.id, effectiveToken, post);
@@ -460,6 +484,7 @@ interface RawDeletePostResponse {
 export async function deletePost(
   idOrSlug: string,
   token?: string | null,
+  options?: PostMutationCacheOptions,
 ): Promise<IDeletePostResponse> {
   'background only';
   const raw = await apiRequest<RawDeletePostResponse>(
@@ -470,13 +495,12 @@ export async function deletePost(
     },
   );
   invalidatePostListCache();
-  invalidatePostDetailCache(idOrSlug);
-  if (typeof raw?.slug === 'string' && raw.slug) {
-    invalidatePostDetailCache(raw.slug);
-  }
-  if (typeof raw?.postId === 'string' && raw.postId) {
-    invalidatePostDetailCache(raw.postId);
-  }
+  invalidatePostDetailCache([
+    idOrSlug,
+    ...(options?.previousRefs ?? []),
+    raw?.slug,
+    raw?.postId,
+  ]);
   return {
     message: raw?.message ?? 'Post deleted successfully',
     ...(typeof raw?.deleted === 'boolean' ? { deleted: raw.deleted } : {}),

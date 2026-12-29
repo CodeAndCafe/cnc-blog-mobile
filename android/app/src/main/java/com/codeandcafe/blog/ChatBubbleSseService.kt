@@ -100,6 +100,10 @@ class ChatBubbleSseService : Service() {
             ACTION_MAIN_APP_FOREGROUND -> {
                 isMainAppForeground.set(true)
                 callNotificationManager.cancelIncomingCall(null)
+                // Pause the duplicate native /api/chat/stream SSE socket while the main WebView
+                // is foregrounded (WebView already owns the active chat + call SSE streams).
+                // Keep the lightweight service process alive so backgrounding reconnects cleanly.
+                stopSseLoop()
                 if (!isEligibleToRun()) {
                     stopAllAndFinish()
                     return START_NOT_STICKY
@@ -127,7 +131,15 @@ class ChatBubbleSseService : Service() {
                     return START_NOT_STICKY
                 }
                 ensureForegroundStarted()
-                ensureSseLoopRunning()
+                if (shouldMaintainNativeSseSocket(
+                        hasAuthSession = true,
+                        isMainAppForeground = isMainAppForeground.get(),
+                    )
+                ) {
+                    ensureSseLoopRunning()
+                } else {
+                    stopSseLoop()
+                }
                 return START_STICKY
             }
 
@@ -140,7 +152,15 @@ class ChatBubbleSseService : Service() {
                     return START_NOT_STICKY
                 }
                 ensureForegroundStarted()
-                ensureSseLoopRunning()
+                if (shouldMaintainNativeSseSocket(
+                        hasAuthSession = true,
+                        isMainAppForeground = isMainAppForeground.get(),
+                    )
+                ) {
+                    ensureSseLoopRunning()
+                } else {
+                    stopSseLoop()
+                }
                 return START_STICKY
             }
         }
@@ -275,7 +295,11 @@ class ChatBubbleSseService : Service() {
         while (sseActive.get()) {
             val token = vault.getToken()?.trim().orEmpty()
             val myUserId = vault.getUserId()?.trim().orEmpty()
-            if (token.isEmpty() || myUserId.isEmpty()) {
+            if (!shouldMaintainNativeSseSocket(
+                    hasAuthSession = token.isNotEmpty() && myUserId.isNotEmpty(),
+                    isMainAppForeground = isMainAppForeground.get(),
+                )
+            ) {
                 sseActive.set(false)
                 return
             }
@@ -637,6 +661,13 @@ class ChatBubbleSseService : Service() {
 
         internal fun shouldRunBackgroundSseService(hasAuthSession: Boolean): Boolean {
             return hasAuthSession
+        }
+
+        internal fun shouldMaintainNativeSseSocket(
+            hasAuthSession: Boolean,
+            isMainAppForeground: Boolean,
+        ): Boolean {
+            return hasAuthSession && !isMainAppForeground
         }
 
         internal fun shouldPostBackgroundBubble(

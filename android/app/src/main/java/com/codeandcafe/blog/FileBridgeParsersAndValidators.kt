@@ -244,6 +244,129 @@ internal object FileBridgeParsersAndValidators {
         )
     }
 
+    fun parseStageMediaPickRequest(
+        requestJson: String?,
+    ): StagedMediaRegistry.StageMediaPickRequest? {
+        if (requestJson.isNullOrBlank()) return null
+        val root = MiniJson.parseObject(requestJson) ?: return null
+
+        val requestId = root.optTrimmedString("requestId")
+        if (requestId.isEmpty() || requestId.length > MAX_REQUEST_ID_LENGTH) return null
+
+        val accept = root.optTrimmedString("accept").ifEmpty { NativeFileBridgeHelper.DEFAULT_ACCEPT }
+        val rawMaxFiles = (root["maxFiles"] as? Number)?.toInt()
+        val maxFiles = if (rawMaxFiles != null && rawMaxFiles > 0) {
+            rawMaxFiles.coerceIn(1, NativeFileBridgeHelper.MAX_MULTI_UPLOAD_FILES)
+        } else {
+            NativeFileBridgeHelper.MAX_MULTI_UPLOAD_FILES
+        }
+        val rawMaxSize = (root["maxSizeBytes"] as? Number)?.toLong()
+        val maxSizeBytes = if (rawMaxSize != null && rawMaxSize > 0L) {
+            rawMaxSize.coerceIn(1L, NativeFileBridgeHelper.HARD_MAX_UPLOAD_BYTES)
+        } else {
+            NativeFileBridgeHelper.DEFAULT_MAX_UPLOAD_BYTES
+        }
+        return StagedMediaRegistry.StageMediaPickRequest(
+            requestId = requestId,
+            accept = accept,
+            maxFiles = maxFiles,
+            maxSizeBytes = maxSizeBytes,
+        )
+    }
+
+    fun parseUploadStagedMediaRequest(
+        requestJson: String?,
+    ): StagedMediaRegistry.UploadStagedMediaRequest? {
+        if (requestJson.isNullOrBlank()) return null
+        val root = MiniJson.parseObject(requestJson) ?: return null
+
+        val requestId = root.optTrimmedString("requestId")
+        if (requestId.isEmpty() || requestId.length > MAX_REQUEST_ID_LENGTH) return null
+
+        val uploadUrl = root.optTrimmedString("uploadUrl")
+        if (uploadUrl.isEmpty() || uploadUrl.length > MAX_URL_LENGTH) return null
+
+        val rawStageIds = root["stageIds"] as? List<*> ?: return null
+        val stageIds = ArrayList<String>(rawStageIds.size)
+        val seen = HashSet<String>()
+        for (rawId in rawStageIds) {
+            if (stageIds.size >= NativeFileBridgeHelper.MAX_MULTI_UPLOAD_FILES) break
+            val cleanId = (rawId as? String)?.trim().orEmpty()
+            if (cleanId.isNotEmpty() && cleanId.length <= MAX_REQUEST_ID_LENGTH && seen.add(cleanId)) {
+                stageIds.add(cleanId)
+            }
+        }
+        if (stageIds.isEmpty()) return null
+
+        val token = sanitizeHeaderValue(root.optTrimmedString("token")).takeIf { it.isNotEmpty() }
+        val rawFieldName = root.optTrimmedString("fieldName")
+        val fieldName = if (rawFieldName.isNotEmpty() && FIELD_NAME_REGEX.matches(rawFieldName)) {
+            rawFieldName
+        } else {
+            NativeFileBridgeHelper.DEFAULT_FIELD_NAME
+        }
+        val rawMaxSize = (root["maxSizeBytes"] as? Number)?.toLong()
+        val maxSizeBytes = if (rawMaxSize != null && rawMaxSize > 0L) {
+            rawMaxSize.coerceIn(1L, NativeFileBridgeHelper.HARD_MAX_UPLOAD_BYTES)
+        } else {
+            NativeFileBridgeHelper.DEFAULT_MAX_UPLOAD_BYTES
+        }
+
+        val extraFields = LinkedHashMap<String, String>()
+        val extraObj = root.optObject("extraFields")
+        if (extraObj != null) {
+            for ((rawKey, rawVal) in extraObj) {
+                if (extraFields.size >= MAX_EXTRA_FIELDS) break
+                val key = (rawKey as? String)?.trim().orEmpty()
+                if (key.isEmpty() || key.length > MAX_EXTRA_FIELD_NAME_LENGTH) continue
+                if (!FIELD_NAME_REGEX.matches(key)) continue
+                if (rawVal == null) continue
+                val strVal = when (rawVal) {
+                    is String -> rawVal
+                    is Number, is Boolean -> rawVal.toString()
+                    else -> continue
+                }
+                extraFields[key] = strVal.take(MAX_EXTRA_FIELD_VALUE_LENGTH)
+            }
+        }
+
+        return StagedMediaRegistry.UploadStagedMediaRequest(
+            requestId = requestId,
+            stageIds = stageIds,
+            uploadUrl = uploadUrl,
+            token = token,
+            fieldName = fieldName,
+            maxSizeBytes = maxSizeBytes,
+            extraFields = extraFields,
+        )
+    }
+
+    fun parseCancelUploadRequestId(requestJson: String?): String? {
+        if (requestJson.isNullOrBlank()) return null
+        val trimmed = requestJson.trim()
+        if (!trimmed.startsWith("{")) {
+            return trimmed.takeIf { it.length <= MAX_REQUEST_ID_LENGTH }
+        }
+        val root = MiniJson.parseObject(trimmed) ?: return null
+        val id = root.optTrimmedString("requestId")
+            .ifEmpty { root.optTrimmedString("uploadId") }
+        return id.takeIf { it.isNotEmpty() && it.length <= MAX_REQUEST_ID_LENGTH }
+    }
+
+    fun parseDiscardStagedMediaIds(requestJson: String?): List<String> {
+        if (requestJson.isNullOrBlank()) return emptyList()
+        val root = MiniJson.parseObject(requestJson) ?: return emptyList()
+        val rawStageIds = root["stageIds"] as? List<*> ?: return emptyList()
+        val out = ArrayList<String>(rawStageIds.size)
+        for (raw in rawStageIds) {
+            val id = (raw as? String)?.trim().orEmpty()
+            if (id.isNotEmpty() && id.length <= MAX_REQUEST_ID_LENGTH) {
+                out.add(id)
+            }
+        }
+        return out
+    }
+
     fun parseDownloadRequest(requestJson: String?): NativeFileBridgeHelper.FileDownloadRequest? {
         if (requestJson.isNullOrBlank()) return null
         val root = MiniJson.parseObject(requestJson) ?: return null

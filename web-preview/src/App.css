@@ -11,8 +11,8 @@ body,
   padding: 0;
   width: 100%;
   height: 100%;
-  background-color: #07080c;
-  color: #f5f5f7;
+  background-color: var(--boot-bg, #07080c);
+  color: var(--boot-fg, #f5f5f7);
   font-family:
     -apple-system,
     BlinkMacSystemFont,
@@ -24,24 +24,31 @@ body,
     sans-serif;
 }
 
+@media (prefers-color-scheme: light) {
+  :root:not([data-boot-theme='dark']) {
+    --boot-bg: #f2f2f7;
+    --boot-fg: #1c1c1e;
+  }
+}
+
 .preview-root {
   display: flex;
   flex-direction: column;
   width: 100%;
   height: 100vh;
   overflow: hidden;
-  background-color: #07080c;
-  color: #f5f5f7;
+  background-color: var(--boot-bg, #07080c);
+  color: var(--boot-fg, #f5f5f7);
 }
 
 .preview-root--light {
-  background-color: #f2f2f7;
-  color: #1c1c1e;
+  background-color: var(--boot-bg, #f2f2f7);
+  color: var(--boot-fg, #1c1c1e);
 }
 
 .preview-root--dark {
-  background-color: #07080c;
-  color: #f5f5f7;
+  background-color: var(--boot-bg, #07080c);
+  color: var(--boot-fg, #f5f5f7);
 }
 
 .preview-header {
@@ -353,15 +360,151 @@ body,
   min-height: 0;
   width: 100%;
   overflow: hidden;
-  background-color: #07080c;
+  background-color: var(--boot-bg, #07080c);
 }
 
 .preview-root--light .lynx-viewport {
-  background-color: #f2f2f7;
+  background-color: var(--boot-bg, #f2f2f7);
 }
 
 .phone-bezel .lynx-viewport {
   border-radius: 28px;
+}
+
+.preview-viewport-curtain {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 24px;
+  text-align: center;
+  background-color: var(--boot-bg, #07080c);
+  color: var(--boot-fg, #f5f5f7);
+  transition: opacity 0.18s ease-out;
+}
+
+.preview-viewport-curtain--hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.preview-curtain-badge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 78px;
+  height: 78px;
+  border: none;
+  border-radius: 24px;
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(18px) saturate(180%);
+}
+
+.preview-viewport-curtain--dark .preview-curtain-badge {
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(28, 29, 36, 0.34) 52%,
+    rgba(20, 21, 26, 0.44) 100%
+  );
+  box-shadow:
+    inset 0 1px 0.75px rgba(255, 255, 255, 0.38),
+    inset 0 6px 14px rgba(255, 255, 255, 0.06),
+    inset 0 -1.5px 3px rgba(0, 0, 0, 0.46),
+    0 14px 36px -4px rgba(0, 0, 0, 0.5),
+    0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.preview-viewport-curtain--light .preview-curtain-badge {
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(255, 255, 255, 0.28) 52%,
+    rgba(255, 255, 255, 0.4) 100%
+  );
+  box-shadow:
+    inset 0 1.25px 0.75px rgba(255, 255, 255, 0.95),
+    inset 0 6px 14px rgba(255, 255, 255, 0.26),
+    inset 0 -1.25px 2.5px rgba(0, 0, 0, 0.07),
+    0 10px 28px -4px rgba(0, 0, 0, 0.1),
+    0 2px 6px rgba(0, 0, 0, 0.04);
+}
+
+.preview-curtain-wordmark {
+  margin: 0;
+  max-width: 100%;
+  padding: 0 8px;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--boot-fg, #f5f5f7);
+}
+
+.preview-curtain-amp {
+  color: #d9823b;
+}
+
+.preview-viewport-curtain--light .preview-curtain-amp {
+  color: #a85218;
+}
+
+.preview-curtain-tagline {
+  margin: -8px 0 0;
+  max-width: 100%;
+  padding: 0 8px;
+  font-size: 13px;
+  color: #a1a1a6;
+}
+
+.preview-viewport-curtain--light .preview-curtain-tagline {
+  color: #636366;
+}
+
+.preview-curtain-spinner {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  animation: preview-curtain-spin 0.85s linear infinite;
+}
+
+.preview-viewport-curtain--dark .preview-curtain-spinner {
+  border: 2.5px solid rgba(245, 245, 247, 0.14);
+  border-top-color: #f5f5f7;
+}
+
+.preview-viewport-curtain--light .preview-curtain-spinner {
+  border: 2.5px solid rgba(28, 28, 30, 0.12);
+  border-top-color: #1c1c1e;
+}
+
+.preview-curtain-error-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--boot-fg, #f5f5f7);
+}
+
+.preview-curtain-error-message {
+  margin: 0;
+  max-width: 300px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: #a1a1a6;
+  word-break: break-word;
+}
+
+.preview-viewport-curtain--light .preview-curtain-error-message {
+  color: #636366;
+}
+
+@keyframes preview-curtain-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (prefers-reduced-transparency: reduce) {
@@ -384,7 +527,9 @@ body,
   .preview-btn,
   .preview-btn:active,
   .preview-header,
-  .preview-status-dot {
+  .preview-status-dot,
+  .preview-viewport-curtain,
+  .preview-curtain-spinner {
     transition: none;
     animation: none;
     transform: none;

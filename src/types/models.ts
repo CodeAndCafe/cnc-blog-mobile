@@ -782,6 +782,7 @@ export type ScreenRoute =
       slugOrTitle: string;
       initialPost?: IPostItem;
       highlightCommentId?: string;
+      routeKey?: string;
     }
   | {
       name: 'edit-post';

@@ -1,5 +1,14 @@
 import { useCallback, useEffect, type MutableRefObject } from 'react';
-import { LocalVideoTrack, Room, Track, type VideoCaptureOptions } from 'livekit-client';
+import {
+  CoreRoom,
+  LocalVideoTrack,
+  Track,
+  type ExtensionApis,
+  type VideoCaptureOptions,
+  type video,
+} from 'livekit-client/core';
+
+type CallRoom = CoreRoom & ExtensionApis<typeof video>;
 import {
   requestNativeCallPermissions,
   type AndroidCallBridgeLike,
@@ -53,7 +62,7 @@ export function useCallDurationTimer(
 }
 
 export interface UseCallMediaControlsOptions {
-  roomRef: MutableRefObject<Room | null>;
+  roomRef: MutableRefObject<CallRoom | null>;
   sessionRef: MutableRefObject<CallJoinSessionPayload | null>;
   userTerminatedRef: MutableRefObject<boolean>;
   getAndroidBridgeRef: MutableRefObject<(() => AndroidCallBridgeLike | undefined) | undefined>;
@@ -74,7 +83,7 @@ export interface UseCallMediaControlsOptions {
   bumpRenderTick: () => void;
   releaseNativeHardware: () => void;
   enableCamera: (
-    room: Room,
+    room: CallRoom,
     facingMode: 'user' | 'environment',
   ) => Promise<{ ok: boolean; permissionDenied: boolean }>;
   getFallbackChain: (facingMode: 'user' | 'environment') => VideoCaptureOptions[];

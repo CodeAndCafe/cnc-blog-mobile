@@ -14,6 +14,7 @@ import {
   isInputElementFocused,
 } from '../../android-web-shell/src/input/inputCaretBridge';
 import { setApiBaseUrl, setAuthToken } from '../api/client';
+import { resetChatDraftStoreForTest } from '../lib/chatDraftStore';
 import { resetChatStickerStateForTest } from '../lib/chatStickers';
 import { resetRecentEmojisForTest } from '../lib/emojiCatalog';
 import {
@@ -193,6 +194,7 @@ describe('Mobile Chat Composer Emoji Caret Tracking & Live Focus Preservation', 
     setAuthToken('jwt-caret-chat');
     resetRecentEmojisForTest();
     resetChatStickerStateForTest();
+    resetChatDraftStoreForTest();
     class StubEventSource {
       addEventListener() {}
       removeEventListener() {}
@@ -219,6 +221,7 @@ describe('Mobile Chat Composer Emoji Caret Tracking & Live Focus Preservation', 
     setAuthToken(null);
     resetRecentEmojisForTest();
     resetChatStickerStateForTest();
+    resetChatDraftStoreForTest();
     vi.restoreAllMocks();
   });
 

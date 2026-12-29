@@ -8,6 +8,7 @@ import { PRESENCE_HEARTBEAT_INTERVAL_MS, type SystemThemeWindowLike } from './ty
 export interface UseAppPresenceAndResumeParams {
   token: string | null;
   tokenRef: { current: string | null };
+  startupReady: boolean;
   presenceSessionIdRef: { current: string };
   isForegroundRef: { current: boolean };
   hasSentActivePresenceRef: { current: boolean };
@@ -21,6 +22,7 @@ export interface UseAppPresenceAndResumeParams {
 export function useAppPresenceAndResume({
   token,
   tokenRef,
+  startupReady,
   presenceSessionIdRef,
   isForegroundRef,
   hasSentActivePresenceRef,
@@ -33,6 +35,9 @@ export function useAppPresenceAndResume({
   useEffect(() => {
     if (!token) {
       hasSentActivePresenceRef.current = false;
+      return;
+    }
+    if (!startupReady) {
       return;
     }
 
@@ -143,7 +148,14 @@ export function useAppPresenceAndResume({
         } catch {}
       }
     };
-  }, [hasSentActivePresenceRef, isForegroundRef, presenceSessionIdRef, token, tokenRef]);
+  }, [
+    hasSentActivePresenceRef,
+    isForegroundRef,
+    presenceSessionIdRef,
+    startupReady,
+    token,
+    tokenRef,
+  ]);
 
   useEffect(() => {
     const handleAppResumed = () => {

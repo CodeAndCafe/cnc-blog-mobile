@@ -84,17 +84,28 @@ internal object MultipartUploadStreamer {
         sources: List<NativeFileBridgeHelper.MultipartFileSource>,
         maxPerFileBytes: Long,
         maxTotalBytes: Long = NativeFileBridgeHelper.MAX_TOTAL_UPLOAD_BYTES,
+        isCancelled: () -> Boolean = { false },
+        onProgress: ((loadedBytes: Long, totalBytes: Long, fileIndex: Int, fileCount: Int) -> Unit)? = null,
     ): NativeFileBridgeHelper.MultipartWriteSummary {
         if (sources.isEmpty()) {
             throw NativeFileBridgeHelper.EmptyFileException("upload.bin", "application/octet-stream")
         }
+        if (isCancelled()) {
+            throw NativeFileBridgeHelper.UploadCancelledException()
+        }
         writeMultipartExtraFields(out, boundary, extraFields)
 
+        val expectedTotalBytes = sources.sumOf { (it.reportedSize ?: 0L).coerceAtLeast(0L) }
         val buffer = ByteArray(NativeFileBridgeHelper.UPLOAD_CHUNK_SIZE_BYTES)
         var totalBytesAll = 0L
         val first = sources[0]
 
-        for (source in sources) {
+        onProgress?.invoke(0L, expectedTotalBytes, 0, sources.size)
+
+        for ((fileIndex, source) in sources.withIndex()) {
+            if (isCancelled()) {
+                throw NativeFileBridgeHelper.UploadCancelledException()
+            }
             val stream = try {
                 source.openStream()
             } catch (_: Throwable) {
@@ -107,6 +118,9 @@ internal object MultipartUploadStreamer {
 
             stream.use { input ->
                 val firstRead = input.read(buffer)
+                if (isCancelled()) {
+                    throw NativeFileBridgeHelper.UploadCancelledException()
+                }
                 if (firstRead <= 0) {
                     throw NativeFileBridgeHelper.EmptyFileException(source.fileName, source.mimeType)
                 }
@@ -135,11 +149,23 @@ internal object MultipartUploadStreamer {
                     mimeType = source.mimeType,
                 )
                 out.write(buffer, 0, firstRead)
+                onProgress?.invoke(
+                    totalBytesAll,
+                    maxOf(expectedTotalBytes, totalBytesAll),
+                    fileIndex,
+                    sources.size,
+                )
 
                 while (true) {
+                    if (isCancelled()) {
+                        throw NativeFileBridgeHelper.UploadCancelledException()
+                    }
                     val bytesRead = input.read(buffer)
                     if (bytesRead == -1) break
                     if (bytesRead == 0) continue
+                    if (isCancelled()) {
+                        throw NativeFileBridgeHelper.UploadCancelledException()
+                    }
                     fileBytes += bytesRead.toLong()
                     if (fileBytes > maxPerFileBytes) {
                         throw NativeFileBridgeHelper.FileTooLargeException(
@@ -157,13 +183,23 @@ internal object MultipartUploadStreamer {
                         )
                     }
                     out.write(buffer, 0, bytesRead)
+                    onProgress?.invoke(
+                        totalBytesAll,
+                        maxOf(expectedTotalBytes, totalBytesAll),
+                        fileIndex,
+                        sources.size,
+                    )
                 }
                 out.write("\r\n".toByteArray(StandardCharsets.UTF_8))
             }
         }
 
+        if (isCancelled()) {
+            throw NativeFileBridgeHelper.UploadCancelledException()
+        }
         out.write("--$boundary--\r\n".toByteArray(StandardCharsets.UTF_8))
         out.flush()
+        onProgress?.invoke(totalBytesAll, maxOf(expectedTotalBytes, totalBytesAll), sources.size - 1, sources.size)
         return NativeFileBridgeHelper.MultipartWriteSummary(
             totalBytes = totalBytesAll,
             fileCount = sources.size,
@@ -172,11 +208,91 @@ internal object MultipartUploadStreamer {
         )
     }
 
+    fun stageDocuments(
+        context: Context,
+        uris: List<Uri>,
+        request: StagedMediaRegistry.StageMediaPickRequest,
+    ): StagedMediaRegistry.StageMediaPickResult {
+        val cappedUris = FileBridgeMediaPickerHelper.capAndDeduplicatePicked(
+            uris,
+            request.maxFiles.coerceIn(1, NativeFileBridgeHelper.MAX_MULTI_UPLOAD_FILES),
+        )
+        if (cappedUris.isEmpty()) {
+            return StagedMediaRegistry.StageMediaPickResult.cancelled(request.requestId)
+        }
+        val resolver = context.contentResolver
+        val items = ArrayList<StagedMediaRegistry.StagedMediaItem>(cappedUris.size)
+        var knownTotalBytes = 0L
+
+        for (uri in cappedUris) {
+            val metadata = queryDocumentMetadata(context, uri)
+            val rawMime = try {
+                resolver.getType(uri)?.trim()?.takeIf { it.isNotEmpty() }
+            } catch (_: Throwable) {
+                null
+            }
+            val safeFileName = FileBridgeParsersAndValidators.sanitizeFileName(
+                metadata.displayName,
+                fallback = FileBridgeParsersAndValidators.defaultFileNameForMime(rawMime),
+            )
+            val effectiveMime =
+                FileBridgeParsersAndValidators.resolveUploadMimeType(rawMime, safeFileName)
+            val sizeBytes = metadata.sizeBytes ?: 0L
+            if (metadata.sizeBytes != null) {
+                if (metadata.sizeBytes == 0L) {
+                    return StagedMediaRegistry.StageMediaPickResult.failure(
+                        request.requestId,
+                        "empty_file",
+                    )
+                }
+                if (metadata.sizeBytes > request.maxSizeBytes) {
+                    return StagedMediaRegistry.StageMediaPickResult.failure(
+                        request.requestId,
+                        "file_too_large",
+                    )
+                }
+                knownTotalBytes += metadata.sizeBytes
+                if (knownTotalBytes > NativeFileBridgeHelper.MAX_TOTAL_UPLOAD_BYTES) {
+                    return StagedMediaRegistry.StageMediaPickResult.failure(
+                        request.requestId,
+                        "total_too_large",
+                    )
+                }
+            }
+            val kind = StagedMediaRegistry.classifyMediaKind(effectiveMime, safeFileName)
+            val preview = StagedMediaRegistry.extractLocalPreviewMetadata(context, uri, kind)
+            val stageId = "stg-${generateUuidV7()}"
+            val entry = StagedMediaRegistry.registerStaged(
+                StagedMediaRegistry.StagedMediaItem(
+                    stageId = stageId,
+                    uri = uri,
+                    fileName = safeFileName,
+                    mimeType = effectiveMime,
+                    sizeBytes = sizeBytes,
+                    kind = kind,
+                    previewUrl = preview.previewUrl,
+                    width = preview.width,
+                    height = preview.height,
+                    durationMs = preview.durationMs,
+                ),
+            )
+            items.add(entry)
+        }
+        return StagedMediaRegistry.StageMediaPickResult(
+            requestId = request.requestId,
+            cancelled = false,
+            ok = true,
+            items = items,
+        )
+    }
+
     fun uploadDocumentsStreaming(
         context: Context,
         uris: List<Uri>,
         request: NativeFileBridgeHelper.FilePickAndUploadRequest,
         fallbackApiToken: String? = null,
+        stageIds: List<String>? = null,
+        onProgress: ((StagedMediaRegistry.UploadProgressPayload) -> Unit)? = null,
     ): NativeFileBridgeHelper.FilePickAndUploadResult {
         if (!FileBridgeParsersAndValidators.isTrustedUploadUrl(request.uploadUrl)) {
             return NativeFileBridgeHelper.FilePickAndUploadResult.failure(
@@ -234,7 +350,14 @@ internal object MultipartUploadStreamer {
         val firstSource = sources[0]
         var connection: HttpURLConnection? = null
         var summary: NativeFileBridgeHelper.MultipartWriteSummary? = null
+        var lastPercent = -1
+        var lastEmitMs = 0L
+
+        StagedMediaRegistry.registerActiveUpload(request.requestId)
         return try {
+            if (StagedMediaRegistry.isUploadCancelled(request.requestId)) {
+                return NativeFileBridgeHelper.FilePickAndUploadResult.cancelled(request.requestId)
+            }
             val boundary = "----CncBlogBoundary${generateUuidV7().toString().replace("-", "")}"
             val effectiveToken = FileBridgeParsersAndValidators.sanitizeHeaderValue(request.token.orEmpty())
                 .ifEmpty {
@@ -260,6 +383,8 @@ internal object MultipartUploadStreamer {
             }
 
             val activeConn = connection!!
+            StagedMediaRegistry.attachConnection(request.requestId, activeConn)
+
             BufferedOutputStream(
                 activeConn.outputStream,
                 NativeFileBridgeHelper.UPLOAD_CHUNK_SIZE_BYTES,
@@ -272,7 +397,42 @@ internal object MultipartUploadStreamer {
                     sources = sources,
                     maxPerFileBytes = request.maxSizeBytes,
                     maxTotalBytes = NativeFileBridgeHelper.MAX_TOTAL_UPLOAD_BYTES,
+                    isCancelled = { StagedMediaRegistry.isUploadCancelled(request.requestId) },
+                    onProgress = { loadedBytes, totalBytes, fileIndex, fileCount ->
+                        if (onProgress != null) {
+                            val nowMs = System.currentTimeMillis()
+                            val pct = StagedMediaRegistry.computeUploadProgressPercent(
+                                loadedBytes,
+                                totalBytes,
+                            )
+                            if (StagedMediaRegistry.shouldEmitProgressUpdate(
+                                    lastPercent = lastPercent,
+                                    nextPercent = pct,
+                                    lastEmitMs = lastEmitMs,
+                                    nowMs = nowMs,
+                                )
+                            ) {
+                                lastPercent = pct
+                                lastEmitMs = nowMs
+                                onProgress(
+                                    StagedMediaRegistry.UploadProgressPayload(
+                                        requestId = request.requestId,
+                                        loadedBytes = loadedBytes,
+                                        totalBytes = totalBytes,
+                                        percent = pct,
+                                        stageId = stageIds?.getOrNull(fileIndex),
+                                        fileIndex = fileIndex,
+                                        fileCount = fileCount,
+                                    ),
+                                )
+                            }
+                        }
+                    },
                 )
+            }
+
+            if (StagedMediaRegistry.isUploadCancelled(request.requestId)) {
+                return NativeFileBridgeHelper.FilePickAndUploadResult.cancelled(request.requestId)
             }
 
             val statusCode = activeConn.responseCode
@@ -303,6 +463,8 @@ internal object MultipartUploadStreamer {
                 sizeBytes = summary?.totalBytes,
                 rawBodyJson = responseBody.takeIf { it.isNotBlank() },
             )
+        } catch (_: NativeFileBridgeHelper.UploadCancelledException) {
+            NativeFileBridgeHelper.FilePickAndUploadResult.cancelled(request.requestId)
         } catch (empty: NativeFileBridgeHelper.EmptyFileException) {
             NativeFileBridgeHelper.FilePickAndUploadResult.failure(
                 requestId = request.requestId,
@@ -344,14 +506,19 @@ internal object MultipartUploadStreamer {
                 sizeBytes = summary?.totalBytes ?: firstSource.reportedSize,
             )
         } catch (_: Throwable) {
-            NativeFileBridgeHelper.FilePickAndUploadResult.failure(
-                requestId = request.requestId,
-                error = "network_error",
-                fileName = firstSource.fileName,
-                mimeType = firstSource.mimeType,
-                sizeBytes = summary?.totalBytes ?: firstSource.reportedSize,
-            )
+            if (StagedMediaRegistry.isUploadCancelled(request.requestId)) {
+                NativeFileBridgeHelper.FilePickAndUploadResult.cancelled(request.requestId)
+            } else {
+                NativeFileBridgeHelper.FilePickAndUploadResult.failure(
+                    requestId = request.requestId,
+                    error = "network_error",
+                    fileName = firstSource.fileName,
+                    mimeType = firstSource.mimeType,
+                    sizeBytes = summary?.totalBytes ?: firstSource.reportedSize,
+                )
+            }
         } finally {
+            StagedMediaRegistry.completeUpload(request.requestId)
             try {
                 connection?.disconnect()
             } catch (_: Throwable) {

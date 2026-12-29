@@ -1,7 +1,5 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -10,16 +8,13 @@ import {
 
 import { getMyCv, getProfile } from '../api/auth';
 import {
-  API_ENDPOINTS,
-  DEFAULT_PRODUCTION_API_URL,
   clearOnUnauthorized,
-  getApiBaseUrl,
   setApiBaseUrl,
   setAuthToken,
   setOnUnauthorized,
 } from '../api/runtime';
 import { getNextLocale, translate } from '../i18n';
-import { isWinterSnowSeason, msUntilNextLocalMidnight } from '../lib/winterSeason';
+import { isWinterSnowSeason } from '../lib/winterSeason';
 import {
   DEFAULT_THEME_PRESET,
   getPresetPaletteColors,
@@ -40,12 +35,7 @@ import {
   callNativeBridge,
   createMainThreadAppContext,
   detectInitialSystemTheme,
-  extractSafeAreaInsetsFromPayload,
-  extractThemeModeFromPayload,
-  getGlobalEventEmitter,
-  getNativeBridge,
   isAuthFlowRoute,
-  isValidHttpsUrl,
   persistStorageKey,
   readGlobalProps,
   readPersistedLocale,
@@ -56,27 +46,108 @@ import {
   rootRouteForTab,
   syncSnowfallDomAndStorage,
 } from './app/bootHelpers';
-import type {
-  AppContextValue,
-  AppProviderProps,
-  AuthState,
-  BackHandler,
-  SystemThemeWindowLike,
+import {
+  AppContext,
+  AppOverlayStateContext,
+  AuthContext,
+  CallBridgeCallbacksContext,
+  ChatStoreContext,
+  ChatUnreadContext,
+  MarkStartupReadyContext,
+  NavigationContext,
+  NotificationsContext,
+  StartupReadyContext,
+  ThemeLocaleContext,
+  useApp,
+  useAppOverlayState,
+  useAuth,
+  useCallBridgeCallbacks,
+  useChatStore,
+  useChatUnreadCount,
+  useMarkStartupServicesReady,
+  useNavigation,
+  useNotifications,
+  useOptionalApp,
+  useOptionalAuth,
+  useOptionalChatStore,
+  useOptionalNavigation,
+  useOptionalNotifications,
+  useOptionalThemeLocale,
+  useStartupServicesReady,
+  useThemeLocale,
+} from './app/contexts';
+import {
+  launchRauthySso,
+  openExternalHttpsUrl,
+  performClipboardCopy,
+  performNativeShare,
+} from './app/nativeBridgeActions';
+import {
+  COLD_STARTUP_DEFER_MS,
+  type AppContextValue,
+  type AppOverlayStateValue,
+  type AppProviderProps,
+  type AuthState,
+  type BackHandler,
+  type CallBridgeCallbacksValue,
+  type ChatStoreContextValue,
+  type NavigationContextValue,
+  type NotificationsContextValue,
+  type RefreshChatConversationsOptions,
+  type ThemeLocaleContextValue,
 } from './app/types';
 import { useAppChatState } from './app/useAppChatState';
 import { useAppNavigation } from './app/useAppNavigation';
 import { useAppNotifications } from './app/useAppNotifications';
+import { useHostEnvironmentSync } from './app/useHostEnvironmentSync';
 
-export type { AppContextValue, AppProviderProps, AuthState, BackHandler };
+export type {
+  AppContextValue,
+  AppOverlayStateValue,
+  AppProviderProps,
+  AuthState,
+  BackHandler,
+  CallBridgeCallbacksValue,
+  ChatStoreContextValue,
+  NavigationContextValue,
+  NotificationsContextValue,
+  RefreshChatConversationsOptions,
+  ThemeLocaleContextValue,
+};
 
-const AppContext = createContext<AppContextValue | null>(null);
+export {
+  useApp,
+  useAppOverlayState,
+  useAuth,
+  useCallBridgeCallbacks,
+  useChatStore,
+  useChatUnreadCount,
+  useMarkStartupServicesReady,
+  useNavigation,
+  useNotifications,
+  useOptionalApp,
+  useOptionalAuth,
+  useOptionalChatStore,
+  useOptionalNavigation,
+  useOptionalNotifications,
+  useOptionalThemeLocale,
+  useStartupServicesReady,
+  useThemeLocale,
+};
 
 export function AppProvider(props: AppProviderProps) {
   if (__MAIN_THREAD__) {
+    const mtsCtx = createMainThreadAppContext(props);
     return (
-      <AppContext.Provider value={createMainThreadAppContext(props)}>
-        {props.children}
-      </AppContext.Provider>
+      <ThemeLocaleContext.Provider value={mtsCtx}>
+        <AuthContext.Provider value={mtsCtx.auth}>
+          <NavigationContext.Provider value={mtsCtx}>
+            <NotificationsContext.Provider value={mtsCtx}>
+              <AppContext.Provider value={mtsCtx}>{props.children}</AppContext.Provider>
+            </NotificationsContext.Provider>
+          </NavigationContext.Provider>
+        </AuthContext.Provider>
+      </ThemeLocaleContext.Provider>
     );
   }
 
@@ -89,6 +160,7 @@ export function AppProvider(props: AppProviderProps) {
     initialSnowfallEnabled,
     initialLocale,
     initialRoute,
+    deferColdStartup = false,
   } = props;
 
   const [bootProps] = useState<LynxGlobalProps>(() => {
@@ -117,6 +189,34 @@ export function AppProvider(props: AppProviderProps) {
     return { name: 'home' };
   });
 
+  // On cold logged-in boot onto HomeScreen (via App), give GET /api/posts exclusive network
+  // priority until the primary feed settles (or ceiling elapses) before launching secondary
+  // background requests & SSE streams.
+  const [startupServicesReady, setStartupServicesReady] = useState<boolean>(
+    () =>
+      !(
+        deferColdStartup &&
+        Boolean(bootProps.token) &&
+        !isBubbleMode &&
+        resolvedInitialRoute.name === 'home'
+      ),
+  );
+  const markStartupServicesReady = useCallback(() => {
+    setStartupServicesReady((prev) => (prev ? prev : true));
+  }, []);
+
+  useEffect(() => {
+    if (startupServicesReady) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      setStartupServicesReady(true);
+    }, COLD_STARTUP_DEFER_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [startupServicesReady]);
+
   const [themePreference, setThemePreferenceState] = useState<ThemePreference>(
     () =>
       initialTheme ??
@@ -126,6 +226,9 @@ export function AppProvider(props: AppProviderProps) {
       readPersistedThemePreference() ??
       'system',
   );
+  const themePreferenceRef = useRef<ThemePreference>(themePreference);
+  themePreferenceRef.current = themePreference;
+
   const [systemTheme, setSystemTheme] = useState<ThemeMode>(() =>
     detectInitialSystemTheme(bootProps.systemTheme),
   );
@@ -199,6 +302,8 @@ export function AppProvider(props: AppProviderProps) {
     token,
     tokenRef,
     isBubbleMode,
+    startupReady: startupServicesReady,
+    onForceStartupReady: markStartupServicesReady,
     setForwardModalPost,
     setForwardModalHint,
   });
@@ -222,6 +327,7 @@ export function AppProvider(props: AppProviderProps) {
       setUserId(nextUserId);
       setUser(nextUser);
       setSessionExpired(false);
+      setStartupServicesReady(true);
       persistStorageKey('token', nextToken);
       if (nextUserId) {
         persistStorageKey('userId', nextUserId);
@@ -240,10 +346,11 @@ export function AppProvider(props: AppProviderProps) {
     [],
   );
 
+  const resetNotificationsState = notif.resetNotificationsState;
   const clearSession = useCallback(() => {
     const previousToken = tokenRef.current;
     chatResetRef.current?.(previousToken);
-    notif.resetNotificationsState();
+    resetNotificationsState();
     setAuthToken(null);
     tokenRef.current = null;
     isLoggedInRef.current = false;
@@ -261,7 +368,7 @@ export function AppProvider(props: AppProviderProps) {
     });
     removeStorageKey('token');
     removeStorageKey('userId');
-  }, [notif]);
+  }, [resetNotificationsState]);
 
   const refreshProfileInternal = useCallback(
     async (overrideToken?: string): Promise<IUserProfile | null> => {
@@ -269,7 +376,10 @@ export function AppProvider(props: AppProviderProps) {
       if (!activeToken) {
         return null;
       }
-      const profile = await getProfile(activeToken);
+      const [profile, cvRes] = await Promise.all([
+        getProfile(activeToken),
+        getMyCv(activeToken).catch(() => null),
+      ]);
       const existing = userRef.current;
       let enriched: IUserProfile = {
         ...profile,
@@ -277,8 +387,7 @@ export function AppProvider(props: AppProviderProps) {
         avatarImageUrl:
           profile.avatarImageUrl?.trim() || existing?.avatarImageUrl?.trim() || undefined,
       };
-      try {
-        const cvRes = await getMyCv(activeToken);
+      if (cvRes) {
         const cvUser = cvRes.user;
         const cvFullName =
           typeof cvRes.cv?.fullName === 'string' ? cvRes.cv.fullName.trim() : '';
@@ -301,7 +410,7 @@ export function AppProvider(props: AppProviderProps) {
           ...(preferredFullName ? { fullName: preferredFullName } : {}),
           ...(preferredAvatar ? { avatarImageUrl: preferredAvatar } : {}),
         };
-      } catch {}
+      }
 
       if (tokenRef.current !== activeToken) {
         return null;
@@ -349,6 +458,8 @@ export function AppProvider(props: AppProviderProps) {
     userRef,
     localeRef,
     isBubbleMode,
+    startupReady: startupServicesReady,
+    onForceStartupReady: markStartupServicesReady,
     t,
     setNotificationsOpen: notif.setNotificationsOpen,
     navigateAuth: nav.navigateAuth,
@@ -368,184 +479,39 @@ export function AppProvider(props: AppProviderProps) {
     : nav.backHandlerCount > 0 || canGoBack || nav.activeTab !== 'home';
 
   useEffect(() => {
+    if (!startupServicesReady && route.name !== 'home') {
+      setStartupServicesReady(true);
+    }
+  }, [route.name, startupServicesReady]);
+
+  useEffect(() => {
     if (route.name !== 'chat') {
       chat.setChatThreadActiveState(false);
       chat.activeChatConversationIdRef.current = null;
       chat.setActiveChatConversationIdState(null);
     }
-  }, [route.name, chat.activeChatConversationIdRef, chat.setActiveChatConversationIdState, chat.setChatThreadActiveState]);
+  }, [
+    route.name,
+    chat.activeChatConversationIdRef,
+    chat.setActiveChatConversationIdState,
+    chat.setChatThreadActiveState,
+  ]);
 
-  useEffect(() => {
-    const cleanups: Array<() => void> = [];
-    const applySystemTheme = (next: ThemeMode) => {
-      systemThemeRef.current = next;
-      setSystemTheme(next);
-    };
-    try {
-      const win =
-        typeof window !== 'undefined' ? (window as unknown as SystemThemeWindowLike) : undefined;
-      if (win && typeof win.matchMedia === 'function') {
-        const mediaQuery = win.matchMedia('(prefers-color-scheme: dark)');
-        const onMediaChange = (evt: { matches: boolean }) => {
-          applySystemTheme(evt.matches ? 'dark' : 'light');
-        };
-        if (typeof mediaQuery.addEventListener === 'function') {
-          mediaQuery.addEventListener('change', onMediaChange);
-          cleanups.push(() => mediaQuery.removeEventListener?.('change', onMediaChange));
-        } else if (typeof mediaQuery.addListener === 'function') {
-          mediaQuery.addListener(onMediaChange);
-          cleanups.push(() => mediaQuery.removeListener?.(onMediaChange));
-        }
-      }
-      if (win) {
-        const previousHook = win.__cncSystemThemeChanged;
-        const wrappedHook = (next: ThemeMode) => {
-          const parsed = extractThemeModeFromPayload(next);
-          if (parsed) applySystemTheme(parsed);
-          if (typeof previousHook === 'function') previousHook(next);
-        };
-        win.__cncSystemThemeChanged = wrappedHook;
-        cleanups.push(() => {
-          if (win.__cncSystemThemeChanged === wrappedHook) {
-            if (previousHook) win.__cncSystemThemeChanged = previousHook;
-            else delete win.__cncSystemThemeChanged;
-          }
-        });
-      }
-    } catch {}
-    const emitter = getGlobalEventEmitter();
-    if (emitter && typeof emitter.addListener === 'function') {
-      const onSystemThemeEvent = (...args: unknown[]) => {
-        const parsed = extractThemeModeFromPayload(args[0]);
-        if (parsed) applySystemTheme(parsed);
-      };
-      emitter.addListener('systemThemeChanged', onSystemThemeEvent);
-      cleanups.push(() => {
-        try {
-          emitter.removeListener?.('systemThemeChanged', onSystemThemeEvent);
-        } catch {}
-      });
-    }
-    return () => {
-      for (const cleanup of cleanups) {
-        try {
-          cleanup();
-        } catch {}
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    const cleanups: Array<() => void> = [];
-    const applySafeArea = (nextTop?: number, nextBottom?: number) => {
-      if (typeof nextTop === 'number' && Number.isFinite(nextTop) && nextTop >= 0) {
-        setSafeAreaTop((prev) => (prev === nextTop ? prev : nextTop));
-      }
-      if (typeof nextBottom === 'number' && Number.isFinite(nextBottom) && nextBottom >= 0) {
-        setSafeAreaBottom((prev) => (prev === nextBottom ? prev : nextBottom));
-      }
-    };
-    const latestProps = readGlobalProps();
-    applySafeArea(latestProps.safeAreaTop, latestProps.safeAreaBottom);
-    try {
-      const win =
-        typeof window !== 'undefined' ? (window as unknown as SystemThemeWindowLike) : undefined;
-      if (win) {
-        const previousHook = win.__cncSafeAreaInsets;
-        const wrappedHook = (top: number, bottom: number) => {
-          applySafeArea(top, bottom);
-          if (typeof previousHook === 'function') previousHook(top, bottom);
-        };
-        win.__cncSafeAreaInsets = wrappedHook;
-        cleanups.push(() => {
-          if (win.__cncSafeAreaInsets === wrappedHook) {
-            if (previousHook) win.__cncSafeAreaInsets = previousHook;
-            else delete win.__cncSafeAreaInsets;
-          }
-        });
-      }
-    } catch {}
-    const emitter = getGlobalEventEmitter();
-    if (emitter && typeof emitter.addListener === 'function') {
-      const onSafeAreaEvent = (...args: unknown[]) => {
-        const patch = extractSafeAreaInsetsFromPayload(args[0]);
-        applySafeArea(patch.safeAreaTop, patch.safeAreaBottom);
-      };
-      emitter.addListener('safeAreaInsetsChanged', onSafeAreaEvent);
-      cleanups.push(() => {
-        try {
-          emitter.removeListener?.('safeAreaInsetsChanged', onSafeAreaEvent);
-        } catch {}
-      });
-    }
-    return () => {
-      for (const cleanup of cleanups) {
-        try {
-          cleanup();
-        } catch {}
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    const palette = getPresetPaletteColors(themePreset, theme);
-    callNativeBridge('theme.set', {
-      theme,
-      themePreference,
-      themePreset,
-      canvasBg: palette.canvasBg,
-    });
-  }, [theme, themePreference, themePreset]);
-
-  useEffect(() => {
-    if (initialWinterSeason !== undefined) {
-      return;
-    }
-    let timerId: ReturnType<typeof setTimeout> | null = null;
-    const syncSeason = () => {
-      const next = isWinterSnowSeason();
-      isWinterSeasonRef.current = next;
-      setIsWinterSeason((prev) => (prev === next ? prev : next));
-    };
-    const scheduleMidnightSync = () => {
-      if (timerId !== null) clearTimeout(timerId);
-      timerId = setTimeout(() => {
-        syncSeason();
-        scheduleMidnightSync();
-      }, msUntilNextLocalMidnight());
-    };
-    const handleVisibilityChange = () => {
-      if (typeof document !== 'undefined' && !document.hidden) {
-        syncSeason();
-        scheduleMidnightSync();
-      }
-    };
-    syncSeason();
-    scheduleMidnightSync();
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', handleVisibilityChange);
-    }
-    return () => {
-      if (timerId !== null) clearTimeout(timerId);
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('visibilitychange', handleVisibilityChange);
-      }
-    };
-  }, [initialWinterSeason]);
-
-  useEffect(() => {
-    callNativeBridge('snowfall.set', { enabled: snowfallEnabled });
-    try {
-      if (typeof document !== 'undefined' && document.documentElement) {
-        document.documentElement.dataset.snowfall =
-          isWinterSeason && snowfallEnabled ? 'on' : 'off';
-      }
-    } catch {}
-  }, [isWinterSeason, snowfallEnabled]);
-
-  useEffect(() => {
-    callNativeBridge('nav.canGoBack', { canGoBack: canHandleBack });
-  }, [canHandleBack]);
+  useHostEnvironmentSync({
+    theme,
+    themePreference,
+    themePreset,
+    isWinterSeason,
+    snowfallEnabled,
+    canHandleBack,
+    initialWinterSeason,
+    systemThemeRef,
+    isWinterSeasonRef,
+    setSystemTheme,
+    setSafeAreaTop,
+    setSafeAreaBottom,
+    setIsWinterSeason,
+  });
 
   useEffect(() => {
     const handleUnauthorized = () => {
@@ -561,12 +527,13 @@ export function AppProvider(props: AppProviderProps) {
   }, [clearSession, nav.navigateReplace]);
 
   useEffect(() => {
-    if (!bootProps.token) return;
+    if (!bootProps.token || !startupServicesReady) return;
     void refreshProfileInternal(bootProps.token).catch(() => {});
-  }, [bootProps.token, refreshProfileInternal]);
+  }, [bootProps.token, startupServicesReady, refreshProfileInternal]);
 
   const setThemePreference = useCallback((pref: ThemePreference) => {
     setThemePreferenceState(pref);
+    themePreferenceRef.current = pref;
     persistStorageKey('theme', pref);
     const resolved: ThemeMode = pref === 'system' ? systemThemeRef.current : pref;
     themeRef.current = resolved;
@@ -579,22 +546,19 @@ export function AppProvider(props: AppProviderProps) {
     });
   }, []);
 
-  const setThemePreset = useCallback(
-    (nextPreset: ThemePresetId) => {
-      const normalized = normalizeThemePreset(nextPreset);
-      setThemePresetState(normalized);
-      themePresetRef.current = normalized;
-      persistStorageKey('themePreset', normalized);
-      const palette = getPresetPaletteColors(normalized, themeRef.current);
-      callNativeBridge('theme.set', {
-        theme: themeRef.current,
-        themePreference,
-        themePreset: normalized,
-        canvasBg: palette.canvasBg,
-      });
-    },
-    [themePreference],
-  );
+  const setThemePreset = useCallback((nextPreset: ThemePresetId) => {
+    const normalized = normalizeThemePreset(nextPreset);
+    setThemePresetState(normalized);
+    themePresetRef.current = normalized;
+    persistStorageKey('themePreset', normalized);
+    const palette = getPresetPaletteColors(normalized, themeRef.current);
+    callNativeBridge('theme.set', {
+      theme: themeRef.current,
+      themePreference: themePreferenceRef.current,
+      themePreset: normalized,
+      canvasBg: palette.canvasBg,
+    });
+  }, []);
 
   const setTheme = useCallback((mode: ThemeMode) => setThemePreference(mode), [setThemePreference]);
   const toggleTheme = useCallback(
@@ -633,188 +597,57 @@ export function AppProvider(props: AppProviderProps) {
   const refreshProfile = useCallback(() => refreshProfileInternal(), [refreshProfileInternal]);
   const bumpPostsVersion = useCallback(() => setPostsVersion((prev) => prev + 1), []);
 
-  const openRauthySso = useCallback(async (): Promise<RauthySsoLaunchResult> => {
-    const url = `${getApiBaseUrl() || DEFAULT_PRODUCTION_API_URL}${API_ENDPOINTS.AUTH_RAUTHY}`;
-    const bridge = getNativeBridge();
-    if (bridge && typeof bridge.call === 'function') {
-      if (bootProps.ssoSupported === false) {
-        return { launched: false, fallbackUrl: url };
-      }
-      try {
-        return await new Promise<RauthySsoLaunchResult>((resolve) => {
-          let settled = false;
-          const finish = (result: RauthySsoLaunchResult) => {
-            if (!settled) {
-              settled = true;
-              resolve(result);
-            }
-          };
-          const timer = setTimeout(() => finish({ launched: true }), 400);
-          bridge.call?.('auth.openSso', { url }, (res: unknown) => {
-            clearTimeout(timer);
-            if (res === false) {
-              finish({ launched: false, fallbackUrl: url });
-              return;
-            }
-            if (res && typeof res === 'object' && 'launched' in res) {
-              const launched = Boolean((res as { launched?: unknown }).launched);
-              finish(launched ? { launched: true } : { launched: false, fallbackUrl: url });
-              return;
-            }
-            finish({ launched: true });
-          });
-        });
-      } catch {
-        return { launched: false, fallbackUrl: url };
-      }
-    }
-    try {
-      if (
-        typeof window !== 'undefined' &&
-        window.location &&
-        typeof window.location.assign === 'function' &&
-        typeof window.location.origin === 'string' &&
-        window.location.origin.startsWith('http')
-      ) {
-        window.location.assign(url);
-        return { launched: true };
-      }
-    } catch {}
-    return { launched: false, fallbackUrl: url };
-  }, [bootProps.ssoSupported]);
-
-  const openExternalUrl = useCallback((url: string): boolean => {
-    const safeUrl = isValidHttpsUrl(url);
-    if (!safeUrl) return false;
-    if (callNativeBridge('browser.openUrl', { url: safeUrl })) return true;
-    try {
-      const win =
-        typeof window !== 'undefined' ? (window as unknown as SystemThemeWindowLike) : undefined;
-      if (win && typeof win.open === 'function') {
-        win.open(safeUrl, '_blank', 'noopener,noreferrer');
-        return true;
-      }
-    } catch {}
-    return false;
-  }, []);
-
+  const openRauthySso = useCallback(
+    (): Promise<RauthySsoLaunchResult> => launchRauthySso(bootProps.ssoSupported),
+    [bootProps.ssoSupported],
+  );
+  const openExternalUrl = useCallback((url: string): boolean => openExternalHttpsUrl(url), []);
   const shareNative = useCallback(
-    async (payload: { title: string; text?: string; url: string }): Promise<boolean> => {
-      const title = payload.title?.trim() || '';
-      const text = payload.text?.trim() || title;
-      const safeUrl = payload.url ? (isValidHttpsUrl(payload.url) ?? '') : '';
-      if (!title && !text && !safeUrl) return false;
-      const bridge = getNativeBridge();
-      if (bridge && typeof bridge.call === 'function') {
-        try {
-          const bridgeShared = await new Promise<boolean>((resolve) => {
-            let settled = false;
-            const finish = (ok: boolean) => {
-              if (!settled) {
-                settled = true;
-                resolve(ok);
-              }
-            };
-            const timer = setTimeout(() => finish(true), 350);
-            bridge.call?.('share.native', { title, text, url: safeUrl }, (res: unknown) => {
-              clearTimeout(timer);
-              if (res === false) {
-                finish(false);
-                return;
-              }
-              if (res && typeof res === 'object' && 'shared' in res) {
-                finish(Boolean((res as { shared?: unknown }).shared));
-                return;
-              }
-              finish(true);
-            });
-          });
-          if (bridgeShared) return true;
-        } catch {}
-      }
-      try {
-        const navObj =
-          typeof navigator !== 'undefined'
-            ? (navigator as unknown as {
-                share?: (data: { title?: string; text?: string; url?: string }) => Promise<void>;
-              })
-            : undefined;
-        if (navObj && typeof navObj.share === 'function') {
-          await navObj.share({
-            title: title || undefined,
-            text: text || undefined,
-            url: safeUrl || undefined,
-          });
-          return true;
-        }
-      } catch (err: unknown) {
-        if (err instanceof Error && err.name === 'AbortError') return true;
-      }
-      return false;
-    },
+    (payload: { title: string; text?: string; url: string }): Promise<boolean> =>
+      performNativeShare(payload),
+    [],
+  );
+  const copyTextToClipboard = useCallback(
+    (rawText: string): Promise<boolean> => performClipboardCopy(rawText),
     [],
   );
 
-  const copyTextToClipboard = useCallback(async (rawText: string): Promise<boolean> => {
-    const cleanText = rawText.trim();
-    if (!cleanText) return false;
-    const bridge = getNativeBridge();
-    if (bridge && typeof bridge.call === 'function') {
-      try {
-        const bridgeCopied = await new Promise<boolean>((resolve) => {
-          let settled = false;
-          const finish = (ok: boolean) => {
-            if (!settled) {
-              settled = true;
-              resolve(ok);
-            }
-          };
-          const timer = setTimeout(() => finish(true), 350);
-          bridge.call?.('clipboard.write', { text: cleanText }, (res: unknown) => {
-            clearTimeout(timer);
-            if (res === false) {
-              finish(false);
-              return;
-            }
-            if (res && typeof res === 'object' && 'copied' in res) {
-              finish(Boolean((res as { copied?: unknown }).copied));
-              return;
-            }
-            finish(true);
-          });
-        });
-        if (bridgeCopied) return true;
-      } catch {}
-    }
-    try {
-      const navObj =
-        typeof navigator !== 'undefined'
-          ? (navigator as unknown as {
-              clipboard?: { writeText?: (value: string) => Promise<void> };
-            })
-          : undefined;
-      if (navObj?.clipboard && typeof navObj.clipboard.writeText === 'function') {
-        await navObj.clipboard.writeText(cleanText);
-        return true;
-      }
-    } catch {}
-    try {
-      if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
-        const textarea = document.createElement('textarea');
-        textarea.value = cleanText;
-        textarea.setAttribute('readonly', 'true');
-        textarea.style.position = 'fixed';
-        textarea.style.opacity = '0';
-        document.body.appendChild(textarea);
-        textarea.select();
-        const ok =
-          typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
-        document.body.removeChild(textarea);
-        return ok;
-      }
-    } catch {}
-    return false;
-  }, []);
+  const themeLocaleValue = useMemo<ThemeLocaleContextValue>(
+    () => ({
+      theme,
+      themePreference,
+      themePreset,
+      setThemePreference,
+      setThemePreset,
+      setTheme,
+      toggleTheme,
+      isWinterSeason,
+      snowfallEnabled,
+      setSnowfallEnabled,
+      toggleSnowfall,
+      locale,
+      setLocale,
+      cycleLocale,
+      t,
+    }),
+    [
+      theme,
+      themePreference,
+      themePreset,
+      setThemePreference,
+      setThemePreset,
+      setTheme,
+      toggleTheme,
+      isWinterSeason,
+      snowfallEnabled,
+      setSnowfallEnabled,
+      toggleSnowfall,
+      locale,
+      setLocale,
+      cycleLocale,
+      t,
+    ],
+  );
 
   const auth = useMemo<AuthState>(
     () => ({
@@ -843,24 +676,8 @@ export function AppProvider(props: AppProviderProps) {
     ],
   );
 
-  const value = useMemo<AppContextValue>(
+  const navigationValue = useMemo<NavigationContextValue>(
     () => ({
-      theme,
-      themePreference,
-      themePreset,
-      setThemePreference,
-      setThemePreset,
-      setTheme,
-      toggleTheme,
-      isWinterSeason,
-      snowfallEnabled,
-      setSnowfallEnabled,
-      toggleSnowfall,
-      locale,
-      setLocale,
-      cycleLocale,
-      t,
-      auth,
       activeTab: nav.activeTab,
       route,
       canGoBack,
@@ -873,6 +690,7 @@ export function AppProvider(props: AppProviderProps) {
       openPost: nav.openPost,
       openEditPost: nav.openEditPost,
       finishEditPost: nav.finishEditPost,
+      syncPostRouteSlug: nav.syncPostRouteSlug,
       finishDeletePost: nav.finishDeletePost,
       openChat: nav.openChat,
       clearChatRouteConversation: nav.clearChatRouteConversation,
@@ -880,13 +698,34 @@ export function AppProvider(props: AppProviderProps) {
       navigateAuth: nav.navigateAuth,
       goBack: nav.goBack,
       isChatThreadActive,
-      setChatThreadActive: chat.setChatThreadActive,
       isBubbleMode,
-      activeChatConversationId: chat.activeChatConversationId,
-      setActiveChatConversationId: chat.setActiveChatConversationId,
       chatNavigationNonce,
       postsVersion,
       bumpPostsVersion,
+      openExternalUrl,
+      shareNative,
+      copyTextToClipboard,
+    }),
+    [
+      nav,
+      route,
+      canGoBack,
+      canHandleBack,
+      safeAreaTop,
+      safeAreaBottom,
+      isChatThreadActive,
+      isBubbleMode,
+      chatNavigationNonce,
+      postsVersion,
+      bumpPostsVersion,
+      openExternalUrl,
+      shareNative,
+      copyTextToClipboard,
+    ],
+  );
+
+  const notificationsValue = useMemo<NotificationsContextValue>(
+    () => ({
       notifications: notif.notifications,
       unreadNotifications: notif.unreadNotifications,
       notificationsLoading: notif.notificationsLoading,
@@ -901,6 +740,20 @@ export function AppProvider(props: AppProviderProps) {
       refreshNotifications: notif.refreshNotifications,
       markNotificationAsRead: notif.markNotificationAsRead,
       markAllNotificationsAsRead: notif.markAllNotificationsAsRead,
+    }),
+    [notif],
+  );
+
+  const callBridgeCallbacksValue = useMemo<CallBridgeCallbacksValue>(
+    () => ({
+      subscribeCallEvents: chat.subscribeCallEvents,
+      subscribeCallResync: chat.subscribeCallResync,
+    }),
+    [chat.subscribeCallEvents, chat.subscribeCallResync],
+  );
+
+  const chatStoreValue = useMemo<ChatStoreContextValue>(
+    () => ({
       chatConversations: chat.chatConversations,
       totalUnreadChat: chat.totalUnreadChat,
       chatConnected: chat.chatConnected,
@@ -908,6 +761,9 @@ export function AppProvider(props: AppProviderProps) {
       chatListError: chat.chatListError,
       chatMessagesByConversation: chat.chatMessagesByConversation,
       presenceByUserId: chat.presenceByUserId,
+      setChatThreadActive: chat.setChatThreadActive,
+      activeChatConversationId: chat.activeChatConversationId,
+      setActiveChatConversationId: chat.setActiveChatConversationId,
       refreshChatConversations: chat.refreshChatConversations,
       upsertChatConversation: chat.upsertChatConversation,
       appendChatMessage: chat.appendChatMessage,
@@ -922,68 +778,63 @@ export function AppProvider(props: AppProviderProps) {
       externalSharePost,
       openExternalShare: chat.openExternalShare,
       closeExternalShare: chat.closeExternalShare,
-      shareNative,
-      copyTextToClipboard,
       dmPostAuthor: chat.dmPostAuthor,
       markChatRead: chat.markChatRead,
       subscribeCallEvents: chat.subscribeCallEvents,
       subscribeCallResync: chat.subscribeCallResync,
-      openExternalUrl,
       openDirectChatByUsername: chat.openDirectChatByUsername,
       uploadGroupAvatar: chat.uploadGroupAvatar,
       removeGroupAvatar: chat.removeGroupAvatar,
       updateGroupMemberNickname: chat.updateGroupMemberNickname,
     }),
-    [
-      theme,
-      themePreference,
-      themePreset,
-      setThemePreference,
-      setThemePreset,
-      setTheme,
-      toggleTheme,
-      isWinterSeason,
-      snowfallEnabled,
-      setSnowfallEnabled,
-      toggleSnowfall,
-      locale,
-      setLocale,
-      cycleLocale,
-      t,
-      auth,
-      nav,
-      route,
-      canGoBack,
-      canHandleBack,
-      safeAreaTop,
-      safeAreaBottom,
-      isChatThreadActive,
-      chat,
-      isBubbleMode,
-      chatNavigationNonce,
-      postsVersion,
-      bumpPostsVersion,
-      notif,
-      forwardModalPost,
-      forwardModalHint,
-      externalSharePost,
-      shareNative,
-      copyTextToClipboard,
-      openExternalUrl,
-    ],
+    [chat, forwardModalPost, forwardModalHint, externalSharePost],
   );
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
-}
+  const hasNotificationToast = Boolean(notif.latestNotificationToast);
+  const hasForwardModalPost = Boolean(forwardModalPost);
+  const hasExternalSharePost = Boolean(externalSharePost);
+  const overlayStateValue = useMemo<AppOverlayStateValue>(
+    () => ({
+      notificationsOpen: notif.notificationsOpen,
+      hasNotificationToast,
+      hasForwardModalPost,
+      hasExternalSharePost,
+    }),
+    [notif.notificationsOpen, hasNotificationToast, hasForwardModalPost, hasExternalSharePost],
+  );
 
-export function useOptionalApp(): AppContextValue | null {
-  return useContext(AppContext);
-}
+  const value = useMemo<AppContextValue>(
+    () => ({
+      ...themeLocaleValue,
+      auth,
+      ...navigationValue,
+      ...notificationsValue,
+      ...chatStoreValue,
+    }),
+    [themeLocaleValue, auth, navigationValue, notificationsValue, chatStoreValue],
+  );
 
-export function useApp(): AppContextValue {
-  const ctx = useContext(AppContext);
-  if (!ctx) {
-    throw new Error('useApp must be used within an AppProvider');
-  }
-  return ctx;
+  return (
+    <StartupReadyContext.Provider value={startupServicesReady}>
+      <MarkStartupReadyContext.Provider value={markStartupServicesReady}>
+        <ThemeLocaleContext.Provider value={themeLocaleValue}>
+          <AuthContext.Provider value={auth}>
+            <NavigationContext.Provider value={navigationValue}>
+              <NotificationsContext.Provider value={notificationsValue}>
+                <ChatUnreadContext.Provider value={chat.totalUnreadChat}>
+                  <CallBridgeCallbacksContext.Provider value={callBridgeCallbacksValue}>
+                    <ChatStoreContext.Provider value={chatStoreValue}>
+                      <AppOverlayStateContext.Provider value={overlayStateValue}>
+                        <AppContext.Provider value={value}>{children}</AppContext.Provider>
+                      </AppOverlayStateContext.Provider>
+                    </ChatStoreContext.Provider>
+                  </CallBridgeCallbacksContext.Provider>
+                </ChatUnreadContext.Provider>
+              </NotificationsContext.Provider>
+            </NavigationContext.Provider>
+          </AuthContext.Provider>
+        </ThemeLocaleContext.Provider>
+      </MarkStartupReadyContext.Provider>
+    </StartupReadyContext.Provider>
+  );
 }

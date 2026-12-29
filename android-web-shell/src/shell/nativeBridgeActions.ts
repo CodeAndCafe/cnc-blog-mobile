@@ -34,6 +34,7 @@ export function applyThemeBridgeAction(params: {
   themePreferenceRef: MutableRefObject<ThemePreference>;
   themePresetRef: MutableRefObject<ThemePresetId>;
   systemThemeRef: MutableRefObject<ThemeMode>;
+  activeThemeRef?: MutableRefObject<ThemeMode>;
   setActivePreset: (preset: ThemePresetId) => void;
   setActiveTheme: (theme: ThemeMode) => void;
 }) {
@@ -43,39 +44,52 @@ export function applyThemeBridgeAction(params: {
     themePreferenceRef,
     themePresetRef,
     systemThemeRef,
+    activeThemeRef,
     setActivePreset,
     setActiveTheme,
   } = params;
 
   const rawPref = data?.themePreference;
   if (rawPref === 'system' || rawPref === 'light' || rawPref === 'dark') {
+    const prefChanged = themePreferenceRef.current !== rawPref;
     themePreferenceRef.current = rawPref;
-    if (bridge && typeof bridge.setThemePreference === 'function') {
-      bridge.setThemePreference(rawPref);
-    } else {
-      fallbackStorageSet('theme', rawPref);
+    if (prefChanged) {
+      if (bridge && typeof bridge.setThemePreference === 'function') {
+        bridge.setThemePreference(rawPref);
+      } else {
+        fallbackStorageSet('theme', rawPref);
+      }
     }
   }
   if (typeof data?.themePreset === 'string') {
     const nextPreset = normalizeThemePreset(data.themePreset);
+    const presetChanged = themePresetRef.current !== nextPreset;
     themePresetRef.current = nextPreset;
     setActivePreset(nextPreset);
-    if (bridge && typeof bridge.setThemePreset === 'function') {
-      bridge.setThemePreset(nextPreset);
-    } else {
-      fallbackStorageSet('themePreset', nextPreset);
+    if (presetChanged) {
+      if (bridge && typeof bridge.setThemePreset === 'function') {
+        bridge.setThemePreset(nextPreset);
+      } else {
+        fallbackStorageSet('themePreset', nextPreset);
+      }
     }
   }
   const nextTheme: ThemeMode =
     data?.theme === 'light' || data?.theme === 'dark'
       ? data.theme
       : resolveTheme(themePreferenceRef.current, systemThemeRef.current);
+  const themeChanged = !activeThemeRef || activeThemeRef.current !== nextTheme;
+  if (activeThemeRef) {
+    activeThemeRef.current = nextTheme;
+  }
   setActiveTheme(nextTheme);
   applyDocumentTheme(nextTheme, themePresetRef.current);
-  if (bridge && typeof bridge.setTheme === 'function') {
-    bridge.setTheme(nextTheme);
-  } else if (rawPref === undefined && typeof data?.theme === 'string') {
-    fallbackStorageSet('theme', normalizeThemePreference(data.theme));
+  if (themeChanged) {
+    if (bridge && typeof bridge.setTheme === 'function') {
+      bridge.setTheme(nextTheme);
+    } else if (rawPref === undefined && typeof data?.theme === 'string') {
+      fallbackStorageSet('theme', normalizeThemePreference(data.theme));
+    }
   }
   return { ok: true };
 }
@@ -87,7 +101,12 @@ export function syncAppReadySafeArea(params: {
   setSafeAreaInsets: (insets: { safeAreaTop: number; safeAreaBottom: number }) => void;
 }): boolean {
   const { lynxView, data, safeAreaRef, setSafeAreaInsets } = params;
-  const liveSafeArea = readLiveNativeSafeAreaInsets();
+  // Only poll native insets on app.ready if safe area is still unpopulated (0/0);
+  // live updates otherwise arrive via window.__cncSafeAreaInsets and getInitialPropsJson().
+  const liveSafeArea =
+    safeAreaRef.current.safeAreaTop === 0 && safeAreaRef.current.safeAreaBottom === 0
+      ? readLiveNativeSafeAreaInsets()
+      : null;
   if (
     liveSafeArea &&
     (liveSafeArea.safeAreaTop !== safeAreaRef.current.safeAreaTop ||
@@ -223,6 +242,9 @@ export function computeImeInsetsPayload(params: {
   syncGlobalProps: boolean;
   imeInsetsRef: MutableRefObject<{ imeBottom: number; imeVisible: boolean }>;
   lastViewportHeightRef: MutableRefObject<number>;
+  liveHeightRaw?: number;
+  animatingRaw?: boolean;
+  progressRaw?: number;
 }) {
   const imeBottom =
     typeof params.imeBottomRaw === 'number' &&
@@ -231,6 +253,21 @@ export function computeImeInsetsPayload(params: {
       ? params.imeBottomRaw
       : 0;
   const imeVisible = Boolean(params.imeVisibleRaw) || imeBottom > 0;
+  const liveHeightDp =
+    typeof params.liveHeightRaw === 'number' &&
+    Number.isFinite(params.liveHeightRaw) &&
+    params.liveHeightRaw >= 0
+      ? Math.round(params.liveHeightRaw)
+      : imeVisible
+        ? Math.round(imeBottom)
+        : 0;
+  const animating = Boolean(params.animatingRaw);
+  const progress =
+    typeof params.progressRaw === 'number' && Number.isFinite(params.progressRaw)
+      ? Math.max(0, Math.min(1, params.progressRaw))
+      : imeVisible
+        ? 1
+        : 0;
   const viewportHeight = measureHostViewportHeight(params.el);
   const previousViewportHeight = params.lastViewportHeightRef.current;
   if (viewportHeight > 0) params.lastViewportHeightRef.current = viewportHeight;
@@ -249,7 +286,16 @@ export function computeImeInsetsPayload(params: {
       imeVisible,
     };
   }
-  return { imeBottom, imeVisible, viewportHeight, previousViewportHeight, shrunk };
+  return {
+    imeBottom,
+    imeVisible,
+    liveHeightDp,
+    animating,
+    progress,
+    viewportHeight,
+    previousViewportHeight,
+    shrunk,
+  };
 }
 
 export function registerSecondaryNativeCallbacks(params: {
@@ -391,6 +437,8 @@ export function clearNativeShellWindowCallbacks(): void {
   delete window.__cncAndroidBack;
   delete window.__cncCallPermissionsResult;
   delete window.__cncFileUploadResult;
+  delete window.__cncStagedMediaResult;
+  delete window.__cncUploadProgress;
   delete window.__cncCallAction;
   delete window.__cncAppResumed;
   delete window.__cncAppForegroundChanged;

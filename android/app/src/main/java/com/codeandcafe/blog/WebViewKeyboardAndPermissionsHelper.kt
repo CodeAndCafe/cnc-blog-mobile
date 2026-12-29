@@ -45,15 +45,104 @@ internal object WebViewKeyboardMetricsHelper {
         return ceil(imeBottomPx / safeDensity).toInt().coerceAtLeast(0)
     }
 
+    internal data class KeyboardSlotMetrics(
+        val liveImeHeightDp: Int,
+        val effectiveTrayHeightDp: Int,
+        val slotHeightDp: Int,
+        val extraTrayHeightDp: Int,
+        val doubleCrushDp: Int,
+    )
+
+    /**
+     * Resolves how many bottom pixels must be subtracted from `imeBottomPx` to obtain the
+     * keyboard height available for the inline tray slot:
+     * - Edge-to-edge (API 30+ MainActivity): WebView sits behind the navigation bar and CSS
+     *   adds `--safe-bottom` (`navBottomPx / density`) when the tray is open, so subtract
+     *   `navBottomPx` to keep `trayHeight + safeBottom == imeBottom` within <= 2px.
+     * - System-fitted (API < 30 MainActivity & BubbleChatActivity): `--safe-bottom` is 0 and
+     *   DecorView often already consumes the navigation bar before `rootContainer` sees insets
+     *   (while AndroidX `WindowInsetsCompat.Impl20` still reports `stableInsetBottom` in
+     *   `navigationBars()`). Subtract ONLY `closedBottomInsetPx` (the actual bottom padding
+     *   applied to `rootContainer` while the IME was hidden) so API < 30 never loses ~48dp.
+     */
+    fun resolveSubtractedBottomPx(
+        isEdgeToEdge: Boolean,
+        navBottomPx: Int,
+        closedBottomInsetPx: Int,
+    ): Int {
+        return if (isEdgeToEdge) {
+            navBottomPx.coerceAtLeast(0)
+        } else {
+            closedBottomInsetPx.coerceAtLeast(0)
+        }
+    }
+
+    fun computeRootPaddingBottomPx(
+        isEdgeToEdge: Boolean,
+        imeBottomPx: Int,
+        imeVisible: Boolean,
+        closedBottomInsetPx: Int,
+        isImeAnimating: Boolean,
+    ): Int {
+        val safeIme = if (isImeAnimating || imeVisible) imeBottomPx.coerceAtLeast(0) else 0
+        return if (isEdgeToEdge) {
+            safeIme
+        } else {
+            maxOf(closedBottomInsetPx.coerceAtLeast(0), safeIme)
+        }
+    }
+
+    fun computeAnimatedKeyboardHeightDp(
+        imeBottomPx: Int,
+        subtractedBottomPx: Int,
+        density: Float,
+    ): Int {
+        val safeDensity = if (density.isFinite() && density > 0f) density else 1f
+        val keyboardPx = maxOf(0, imeBottomPx.coerceAtLeast(0) - subtractedBottomPx.coerceAtLeast(0))
+        return (keyboardPx / safeDensity).roundToInt().coerceAtLeast(0)
+    }
+
+    /**
+     * Slot reservation invariant: `slot = max(liveImeHeight, trayOpen ? trayHeight : 0)`.
+     * Holds total bottom reservation constant with 0px double-crush across both per-frame
+     * `WindowInsetsAnimationCompat.onProgress` frames (API 30+) and single-step OEM / API < 30
+     * keyboard transitions that skip intermediate progress frames.
+     */
+    fun computeKeyboardSlotState(
+        liveImeHeightDp: Int,
+        trayHeightDp: Int,
+        trayOpen: Boolean,
+    ): KeyboardSlotMetrics {
+        val safeLive = liveImeHeightDp.coerceAtLeast(0)
+        val safeTray = if (trayOpen) trayHeightDp.coerceAtLeast(0) else 0
+        val slot = maxOf(safeLive, safeTray)
+        val extraTray = maxOf(0, slot - safeLive)
+        val doubleCrush = maxOf(0, (safeLive + extraTray) - slot)
+        return KeyboardSlotMetrics(
+            liveImeHeightDp = safeLive,
+            effectiveTrayHeightDp = safeTray,
+            slotHeightDp = slot,
+            extraTrayHeightDp = extraTray,
+            doubleCrushDp = doubleCrush,
+        )
+    }
+
     fun computeKeyboardMetrics(
         imeBottomPx: Int,
         navBottomPx: Int,
         density: Float,
         imeTypeVisible: Boolean,
         persistedHeightDp: Int,
+        isEdgeToEdge: Boolean = true,
+        closedBottomInsetPx: Int = 0,
     ): MobileWebViewHost.Companion.KeyboardMetricsSnapshot {
         val safeDensity = if (density.isFinite() && density > 0f) density else 1f
-        val keyboardPx = maxOf(0, imeBottomPx - navBottomPx)
+        val subtractedBottomPx = resolveSubtractedBottomPx(
+            isEdgeToEdge = isEdgeToEdge,
+            navBottomPx = navBottomPx,
+            closedBottomInsetPx = closedBottomInsetPx,
+        )
+        val keyboardPx = maxOf(0, imeBottomPx - subtractedBottomPx)
         val liveHeightDp = (keyboardPx / safeDensity).roundToInt().coerceAtLeast(0)
         val visible = imeTypeVisible && liveHeightDp >= MobileWebViewHost.MIN_VISIBLE_KEYBOARD_HEIGHT_DP
 
@@ -107,6 +196,44 @@ internal object WebViewKeyboardMetricsHelper {
             "}" +
             "window.__CNC_KEYBOARD_HEIGHT_DP__=$safeDp;" +
             "window.dispatchEvent(new CustomEvent('cnc-keyboard-metrics',{detail:{heightDp:$safeDp,visible:$jsVisible,measured:$jsMeasured}}));" +
+            "}catch(_e){}" +
+            "})()"
+    }
+
+    fun buildKeyboardMetricsJs(
+        effectiveHeightDp: Int,
+        liveHeightDp: Int,
+        visible: Boolean,
+        measured: Boolean,
+        animating: Boolean,
+        progress: Float,
+    ): String {
+        val safeDp = effectiveHeightDp.coerceAtLeast(0)
+        val safeLiveDp = liveHeightDp.coerceAtLeast(0)
+        val jsVisible = if (visible) "true" else "false"
+        val jsMeasured = if (measured) "true" else "false"
+        val jsAnimating = if (animating) "true" else "false"
+        val clampedProgress = if (progress.isFinite()) {
+            (progress.coerceIn(0f, 1f) * 1000f).roundToInt() / 1000f
+        } else {
+            if (visible) 1f else 0f
+        }
+        val cssPropStatement = if (safeDp > 0) {
+            "document.documentElement.style.setProperty('--cnc-keyboard-height','${safeDp}px');"
+        } else {
+            "document.documentElement.style.removeProperty('--cnc-keyboard-height');"
+        }
+        val liveCssStatement =
+            "document.documentElement.style.setProperty('--cnc-ime-live-height','${safeLiveDp}px');"
+        return "(function(){" +
+            "try{" +
+            "if(document&&document.documentElement&&document.documentElement.style){" +
+            cssPropStatement +
+            liveCssStatement +
+            "}" +
+            "window.__CNC_KEYBOARD_HEIGHT_DP__=$safeDp;" +
+            "window.__CNC_IME_LIVE_HEIGHT_DP__=$safeLiveDp;" +
+            "window.dispatchEvent(new CustomEvent('cnc-keyboard-metrics',{detail:{heightDp:$safeDp,liveHeightDp:$safeLiveDp,visible:$jsVisible,measured:$jsMeasured,animating:$jsAnimating,progress:$clampedProgress}}));" +
             "}catch(_e){}" +
             "})()"
     }

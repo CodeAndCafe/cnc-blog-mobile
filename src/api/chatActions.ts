@@ -257,21 +257,82 @@ export async function addGroupMembers(
   };
 }
 
+export interface GetChatMessagesOptions {
+  before?: string;
+  after?: string;
+  around?: string;
+}
+
+export interface ChatMessagesPageResponse extends IChatMessagesResponse {
+  hasMore: boolean;
+  nextBeforeId: string | null;
+  hasNewer: boolean;
+  nextAfterId: string | null;
+}
+
 export async function getChatMessages(
   conversationId: string,
   limit = 50,
   token?: string,
-): Promise<IChatMessagesResponse> {
+  options?: GetChatMessagesOptions,
+): Promise<ChatMessagesPageResponse> {
   'background only';
-  const raw = await apiRequest<Partial<IChatMessagesResponse>>(
-    `${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(conversationId)}/messages?limit=${encodeURIComponent(String(limit))}`,
+  const params: string[] = [`limit=${encodeURIComponent(String(limit))}`];
+  const before = typeof options?.before === 'string' ? options.before.trim() : '';
+  const after = typeof options?.after === 'string' ? options.after.trim() : '';
+  const around = typeof options?.around === 'string' ? options.around.trim() : '';
+  if (around) {
+    params.push(`around=${encodeURIComponent(around)}`);
+  } else if (before) {
+    params.push(`before=${encodeURIComponent(before)}`);
+  } else if (after) {
+    params.push(`after=${encodeURIComponent(after)}`);
+  }
+
+  const raw = await apiRequest<
+    Partial<IChatMessagesResponse> & {
+      hasMore?: unknown;
+      has_more?: unknown;
+      nextBeforeId?: unknown;
+      next_before_id?: unknown;
+      hasNewer?: unknown;
+      has_newer?: unknown;
+      nextAfterId?: unknown;
+      next_after_id?: unknown;
+    }
+  >(
+    `${API_ENDPOINTS.CHAT}/conversations/${encodeURIComponent(conversationId)}/messages?${params.join('&')}`,
     { method: 'GET', token, cache: 'no-store' },
   );
+  const messages = Array.isArray(raw?.messages)
+    ? raw.messages.map((m) => normalizeChatMessage(m))
+    : [];
+  const rawHasMore = raw?.hasMore ?? raw?.has_more;
+  const hasMore = Boolean(rawHasMore);
+  const rawNextBefore = raw?.nextBeforeId ?? raw?.next_before_id;
+  const nextBeforeId =
+    typeof rawNextBefore === 'string' && rawNextBefore.trim().length > 0
+      ? rawNextBefore.trim()
+      : hasMore && messages.length > 0
+        ? messages[0].id
+        : null;
+  const rawHasNewer = raw?.hasNewer ?? raw?.has_newer;
+  const hasNewer = Boolean(rawHasNewer);
+  const rawNextAfter = raw?.nextAfterId ?? raw?.next_after_id;
+  const nextAfterId =
+    typeof rawNextAfter === 'string' && rawNextAfter.trim().length > 0
+      ? rawNextAfter.trim()
+      : hasNewer && messages.length > 0
+        ? messages[messages.length - 1].id
+        : null;
+
   return {
     conversation: normalizeChatConversation(raw?.conversation),
-    messages: Array.isArray(raw?.messages)
-      ? raw.messages.map((m) => normalizeChatMessage(m))
-      : [],
+    messages,
+    hasMore,
+    nextBeforeId,
+    hasNewer,
+    nextAfterId,
   };
 }
 
@@ -509,6 +570,20 @@ export function pickAndUploadFile(
     error: 'bridge_unavailable',
   });
 }
+
+export {
+  cancelFileUpload,
+  createFileUploadRequestId,
+  discardStagedMedia,
+  parseUploadProgressPayload,
+  stageMediaPick,
+  uploadStagedMedia,
+  type StageMediaPickRequest,
+  type StageMediaPickResult,
+  type StagedMediaItem,
+  type UploadProgressEvent,
+  type UploadStagedMediaRequest,
+} from './chatMediaBridge';
 
 export function downloadFile(req: FileDownloadRequest): Promise<FileDownloadResult> {
   'background only';

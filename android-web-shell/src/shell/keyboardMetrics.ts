@@ -44,18 +44,34 @@ export function persistStoredKeyboardHeightDp(heightDp: number): number {
 export function readEffectiveKeyboardMetrics(
   bridge?: ExtendedAndroidBridge,
   rawInitial?: Record<string, unknown>,
+  skipBridgeWhenRawPresent = false,
 ): KeyboardMetricsSnapshot {
+  const hasRawKeyboardMetrics =
+    skipBridgeWhenRawPresent &&
+    rawInitial !== undefined &&
+    typeof rawInitial.keyboardHeightDp === 'number' &&
+    typeof rawInitial.keyboardVisible === 'boolean';
+
   let fromBridge = 0;
+  let liveFromBridge = 0;
   let visible = false;
-  try {
-    if (bridge && typeof bridge.getKeyboardHeightDp === 'function') {
-      fromBridge = normalizeMeasuredKeyboardDp(bridge.getKeyboardHeightDp());
+  if (!hasRawKeyboardMetrics) {
+    try {
+      if (bridge && typeof bridge.getKeyboardHeightDp === 'function') {
+        fromBridge = normalizeMeasuredKeyboardDp(bridge.getKeyboardHeightDp());
+      }
+      if (bridge && typeof bridge.getLiveKeyboardHeightDp === 'function') {
+        const rawLive = bridge.getLiveKeyboardHeightDp();
+        if (typeof rawLive === 'number' && Number.isFinite(rawLive) && rawLive > 0) {
+          liveFromBridge = Math.min(MAX_MEASURED_KEYBOARD_DP, Math.round(rawLive));
+        }
+      }
+      if (bridge && typeof bridge.isKeyboardVisible === 'function') {
+        visible = Boolean(bridge.isKeyboardVisible());
+      }
+    } catch {
+      // Ignore bridge read errors.
     }
-    if (bridge && typeof bridge.isKeyboardVisible === 'function') {
-      visible = Boolean(bridge.isKeyboardVisible());
-    }
-  } catch {
-    // Ignore bridge read errors.
   }
 
   const fromGlobal = normalizeMeasuredKeyboardDp(window.__CNC_KEYBOARD_HEIGHT_DP__);
@@ -71,14 +87,46 @@ export function readEffectiveKeyboardMetrics(
   const fromStorage = readStoredKeyboardHeightDp();
   const heightDp = fromBridge || fromGlobal || fromCss || fromProps || fromStorage;
   const propsVisible = Boolean(rawInitial?.keyboardVisible);
+  const effectiveVisible = visible || propsVisible;
+  const liveFromGlobal =
+    typeof window.__CNC_IME_LIVE_HEIGHT_DP__ === 'number' &&
+    Number.isFinite(window.__CNC_IME_LIVE_HEIGHT_DP__) &&
+    window.__CNC_IME_LIVE_HEIGHT_DP__ > 0
+      ? Math.min(MAX_MEASURED_KEYBOARD_DP, Math.round(window.__CNC_IME_LIVE_HEIGHT_DP__))
+      : 0;
+  const liveHeightDp = effectiveVisible ? liveFromBridge || liveFromGlobal || heightDp : 0;
+
   return {
     heightDp,
-    visible: visible || propsVisible,
+    liveHeightDp,
+    visible: effectiveVisible,
+    animating: false,
+    progress: effectiveVisible ? 1 : 0,
     measured: heightDp > 0,
   };
 }
 
-export function syncKeyboardCssAndGlobal(heightDp: number): void {
+export function computeBottomSlotHeightDp(
+  liveImeHeightDp: number,
+  trayHeightDp: number,
+  trayOpen: boolean,
+): { slotHeightDp: number; extraTrayHeightDp: number } {
+  const safeLive =
+    typeof liveImeHeightDp === 'number' && Number.isFinite(liveImeHeightDp) && liveImeHeightDp > 0
+      ? Math.round(liveImeHeightDp)
+      : 0;
+  const safeTray =
+    trayOpen && typeof trayHeightDp === 'number' && Number.isFinite(trayHeightDp) && trayHeightDp > 0
+      ? Math.round(trayHeightDp)
+      : 0;
+  const slotHeightDp = Math.max(safeLive, safeTray);
+  return {
+    slotHeightDp,
+    extraTrayHeightDp: Math.max(0, slotHeightDp - safeLive),
+  };
+}
+
+export function syncKeyboardCssAndGlobal(heightDp: number, liveHeightDp?: number): void {
   const normalized = normalizeMeasuredKeyboardDp(heightDp);
   try {
     window.__CNC_KEYBOARD_HEIGHT_DP__ = normalized;
@@ -86,6 +134,11 @@ export function syncKeyboardCssAndGlobal(heightDp: number): void {
       document.documentElement.style.setProperty('--cnc-keyboard-height', `${normalized}px`);
     } else {
       document.documentElement.style.removeProperty('--cnc-keyboard-height');
+    }
+    if (typeof liveHeightDp === 'number' && Number.isFinite(liveHeightDp)) {
+      const safeLive = Math.max(0, Math.min(MAX_MEASURED_KEYBOARD_DP, Math.round(liveHeightDp)));
+      window.__CNC_IME_LIVE_HEIGHT_DP__ = safeLive;
+      document.documentElement.style.setProperty('--cnc-ime-live-height', `${safeLive}px`);
     }
   } catch {
     // Ignore DOM errors.

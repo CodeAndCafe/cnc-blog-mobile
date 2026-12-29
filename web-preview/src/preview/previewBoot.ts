@@ -5,6 +5,7 @@ import {
 import {
   DEFAULT_BUBBLE_STATUS,
   type BubblePreferenceMode,
+  type InitialPostListCachePayload,
   type LocaleCode,
   type NativeChatBubbleStatus,
   type ThemeMode,
@@ -44,7 +45,7 @@ export type HostGlobalProps = {
   ssoSupported: boolean;
   safeAreaTop: number;
   safeAreaBottom: number;
-  initialPostListCache?: string;
+  initialPostListCache?: InitialPostListCachePayload | string;
   isBubble: boolean;
   initialConversationId?: string;
   bubblesSupported: boolean;
@@ -241,6 +242,17 @@ export function extractPreviewErrorMessage(evt: Event): string {
     return detail.error.trim();
   }
   return 'Failed to load /main.web.bundle. Run `npm run build` first.';
+}
+
+export function dismissPreviewBootCurtain(): void {
+  try {
+    const curtainEl = document.getElementById('cnc-preview-boot-curtain');
+    if (curtainEl) {
+      curtainEl.remove();
+    }
+  } catch {
+    // Ignore DOM cleanup errors.
+  }
 }
 
 export function resolvePreviewResource(src: string): string {

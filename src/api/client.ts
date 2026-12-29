@@ -38,8 +38,10 @@ export {
   normalizePost,
   normalizeProfile,
   prefetchPostDetail,
+  primePostDetailCache,
   updatePost,
   type PostFetchOptions,
+  type PostMutationCacheOptions,
 } from './posts';
 
 export {

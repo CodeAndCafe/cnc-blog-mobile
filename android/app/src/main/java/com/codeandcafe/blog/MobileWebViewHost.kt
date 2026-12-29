@@ -2,6 +2,7 @@ package com.codeandcafe.blog
 
 import android.annotation.SuppressLint
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.view.View
@@ -21,8 +22,6 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
@@ -58,6 +57,10 @@ class MobileWebViewHost(
     private val onSetIncomingCallAlert: (Boolean) -> Boolean = { false },
     private val onOpenCallInMainApp: (String) -> Boolean = { false },
     private val onPickAndUploadFile: (String) -> Boolean = { false },
+    private val onStageMediaPick: (String) -> Boolean = { false },
+    private val onUploadStagedMedia: (String) -> Boolean = { false },
+    private val onCancelUpload: (String) -> Boolean = { false },
+    private val onDiscardStagedMedia: (String) -> Boolean = { false },
     private val onShowFileChooser: (ValueCallback<Array<Uri>>, Array<String>) -> Boolean = { _, _ -> false },
 ) {
 
@@ -88,14 +91,19 @@ class MobileWebViewHost(
         onRequestCallPermissions = onRequestCallPermissions,
     )
 
-    @Volatile
-    private var bubbleImeBottomDp: Int = 0
-
-    @Volatile
-    private var bubbleImeVisible: Boolean = false
+    private var insetsController: WebViewInsetsController? = null
 
     @Volatile
     private var currentKeyboardVisible: Boolean = false
+
+    @Volatile
+    private var currentLiveKeyboardHeightDp: Int = 0
+
+    @Volatile
+    private var currentKeyboardAnimating: Boolean = false
+
+    @Volatile
+    private var currentSlotStateJson: String? = null
 
     fun installRootViews(): FrameLayout {
         rootContainer = FrameLayout(activity).apply {
@@ -124,64 +132,83 @@ class MobileWebViewHost(
     }
 
     /**
-     * Installs system-window insets and IME animation forwarding for embedded
-     * Android 11+ native [BubbleChatActivity] windows.
+     * Installs the unified [WebViewInsetsController] (system bars, API < 30 baseline tracking,
+     * and per-frame [WindowInsetsAnimationCompat] IME streaming) for either [MainActivity] or
+     * [BubbleChatActivity].
      */
-    fun installBubbleInsets() {
-        WindowCompat.setDecorFitsSystemWindows(activity.window, true)
-        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
-            val insets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                    WindowInsetsCompat.Type.displayCutout() or
-                    WindowInsetsCompat.Type.ime(),
-            )
-            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
-
-            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
-            val imeVisible =
-                windowInsets.isVisible(WindowInsetsCompat.Type.ime()) || imeInsets.bottom > 0
-            val imeBottomDp = computeImeBottomDp(imeInsets.bottom, imeVisible)
-            val imeChanged = imeBottomDp != bubbleImeBottomDp || imeVisible != bubbleImeVisible
-            bubbleImeBottomDp = imeBottomDp
-            bubbleImeVisible = imeVisible
-            if (imeChanged) {
-                eventDispatcher.dispatchBubbleImeInsets(imeBottomDp, imeVisible)
-                view.post {
-                    eventDispatcher.dispatchBubbleImeInsets(bubbleImeBottomDp, bubbleImeVisible)
-                }
-            }
-            onWindowInsetsUpdated(windowInsets)
-            WindowInsetsCompat.CONSUMED
-        }
-
-        ViewCompat.setWindowInsetsAnimationCallback(
-            rootContainer,
-            object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
-                override fun onProgress(
-                    insets: WindowInsetsCompat,
-                    runningAnimations: MutableList<WindowInsetsAnimationCompat>,
-                ): WindowInsetsCompat {
-                    return insets
-                }
-
-                override fun onEnd(animation: WindowInsetsAnimationCompat) {
-                    super.onEnd(animation)
-                    if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
-                        val rootInsets = ViewCompat.getRootWindowInsets(rootContainer) ?: return
-                        val imeInsets = rootInsets.getInsets(WindowInsetsCompat.Type.ime())
-                        val imeVisible =
-                            rootInsets.isVisible(WindowInsetsCompat.Type.ime()) || imeInsets.bottom > 0
-                        val imeBottomDp = computeImeBottomDp(imeInsets.bottom, imeVisible)
-                        bubbleImeBottomDp = imeBottomDp
-                        bubbleImeVisible = imeVisible
-                        eventDispatcher.dispatchBubbleImeInsets(imeBottomDp, imeVisible)
-                        onWindowInsetsUpdated(rootInsets)
-                    }
+    internal fun installInsets(
+        enableEdgeToEdgeOnApi30Plus: Boolean,
+        initialSafeAreaTopDp: Int = 0,
+        initialSafeAreaBottomDp: Int = 0,
+        onFirstEdgeToEdgeInsets: (() -> Unit)? = null,
+    ): WebViewInsetsController {
+        val controller = WebViewInsetsController(
+            activity = activity,
+            rootContainer = rootContainer,
+            enableEdgeToEdgeOnApi30Plus = enableEdgeToEdgeOnApi30Plus,
+            onSafeAreaUpdated = { topDp, bottomDp ->
+                if (eventDispatcher.pageFinished) {
+                    eventDispatcher.dispatchSafeAreaInsets(topDp, bottomDp)
                 }
             },
+            onImeUpdated = { imeBottomDp, liveHeightDp, imeVisible, animating, progress ->
+                currentLiveKeyboardHeightDp = liveHeightDp
+                currentKeyboardAnimating = animating
+                if (eventDispatcher.pageFinished) {
+                    eventDispatcher.dispatchImeInsets(
+                        imeBottomDp = imeBottomDp,
+                        imeVisible = imeVisible,
+                        liveHeightDp = liveHeightDp,
+                        animating = animating,
+                        progress = progress,
+                    )
+                }
+            },
+            onWindowInsetsUpdated = { windowInsets, isEdgeToEdge, closedBottomInsetPx, animating, progress ->
+                onWindowInsetsUpdated(
+                    windowInsets = windowInsets,
+                    isEdgeToEdge = isEdgeToEdge,
+                    closedBottomInsetPx = closedBottomInsetPx,
+                    animating = animating,
+                    progress = progress,
+                )
+            },
+            onFirstEdgeToEdgeInsets = onFirstEdgeToEdgeInsets,
         )
-        ViewCompat.requestApplyInsets(rootContainer)
+        controller.seedInitialSafeArea(initialSafeAreaTopDp, initialSafeAreaBottomDp)
+        insetsController = controller
+        controller.install()
+        return controller
     }
+
+    /**
+     * Installs system-window insets and IME animation forwarding for embedded
+     * Android 11+ native [BubbleChatActivity] windows via the shared [WebViewInsetsController].
+     */
+    fun installBubbleInsets() {
+        installInsets(enableEdgeToEdgeOnApi30Plus = false)
+    }
+
+    fun getSafeAreaTopDp(): Int = insetsController?.getSafeAreaTopDp() ?: getSafeAreaTop()
+
+    fun getSafeAreaBottomDp(): Int = insetsController?.getSafeAreaBottomDp() ?: getSafeAreaBottom()
+
+    fun dispatchSafeAreaInsets(topDp: Int, bottomDp: Int) =
+        eventDispatcher.dispatchSafeAreaInsets(topDp, bottomDp)
+
+    fun dispatchImeInsets(
+        imeBottomDp: Int,
+        imeVisible: Boolean,
+        liveHeightDp: Int = imeBottomDp,
+        animating: Boolean = false,
+        progress: Float = if (imeVisible) 1f else 0f,
+    ) = eventDispatcher.dispatchImeInsets(
+        imeBottomDp = imeBottomDp,
+        imeVisible = imeVisible,
+        liveHeightDp = liveHeightDp,
+        animating = animating,
+        progress = progress,
+    )
 
     @SuppressLint("SetJavaScriptEnabled")
     fun mountWebView() {
@@ -320,6 +347,12 @@ class MobileWebViewHost(
     fun dispatchFileUploadResult(payloadJson: String) =
         eventDispatcher.dispatchFileUploadResult(payloadJson)
 
+    fun dispatchStagedMediaResult(payloadJson: String) =
+        eventDispatcher.dispatchStagedMediaResult(payloadJson)
+
+    fun dispatchUploadProgress(payloadJson: String) =
+        eventDispatcher.dispatchUploadProgress(payloadJson)
+
     fun computeTextZoom(config: Configuration = activity.resources.configuration): Int {
         return WebViewThemeAndIntentsHelper.computeTextZoom(config)
     }
@@ -336,8 +369,17 @@ class MobileWebViewHost(
         return vault.getLastKeyboardHeightDp()
     }
 
+    fun getLiveKeyboardHeightDp(): Int {
+        return currentLiveKeyboardHeightDp
+    }
+
     fun isKeyboardVisible(): Boolean {
         return currentKeyboardVisible
+    }
+
+    fun setKeyboardSlotState(payloadJson: String): Boolean {
+        currentSlotStateJson = payloadJson
+        return true
     }
 
     fun hideKeyboard(clearWebViewFocus: Boolean = true): Boolean {
@@ -349,10 +391,20 @@ class MobileWebViewHost(
         )
     }
 
-    fun onWindowInsetsUpdated(windowInsets: WindowInsetsCompat) {
+    fun onWindowInsetsUpdated(
+        windowInsets: WindowInsetsCompat,
+        isEdgeToEdge: Boolean = insetsController?.isEdgeToEdgeMode() ?: !isBubble,
+        closedBottomInsetPx: Int = insetsController?.getClosedBottomInsetPx() ?: 0,
+        animating: Boolean = false,
+        progress: Float = if (currentKeyboardVisible) 1f else 0f,
+    ) {
         val imeBottomPx = windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom
         val navBottomPx = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
-        val imeTypeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
+        val imeTypeVisible = if (isEdgeToEdge) {
+            windowInsets.isVisible(WindowInsetsCompat.Type.ime())
+        } else {
+            windowInsets.isVisible(WindowInsetsCompat.Type.ime()) || imeBottomPx > 0
+        }
         val density = activity.resources.displayMetrics.density
         val persistedDp = vault.getLastKeyboardHeightDp()
 
@@ -362,19 +414,28 @@ class MobileWebViewHost(
             density = density,
             imeTypeVisible = imeTypeVisible,
             persistedHeightDp = persistedDp,
+            isEdgeToEdge = isEdgeToEdge,
+            closedBottomInsetPx = closedBottomInsetPx,
         )
 
-        if (snapshot.shouldPersistDp != null && snapshot.shouldPersistDp != persistedDp) {
+        // Persist full keyboard height only when not mid-animation so intermediate frames
+        // never clobber the settled keyboard height.
+        if (!animating && snapshot.shouldPersistDp != null && snapshot.shouldPersistDp != persistedDp) {
             vault.setLastKeyboardHeightDp(snapshot.shouldPersistDp)
         }
-        currentKeyboardVisible = snapshot.visible
+        currentKeyboardVisible = snapshot.visible || (animating && snapshot.liveHeightDp > 0)
+        currentLiveKeyboardHeightDp = if (currentKeyboardVisible) snapshot.liveHeightDp else 0
+        currentKeyboardAnimating = animating
 
         if (eventDispatcher.pageFinished) {
             eventDispatcher.dispatchKeyboardMetrics(
                 effectiveHeightDp = snapshot.effectiveHeightDp,
-                visible = snapshot.visible,
+                visible = currentKeyboardVisible,
                 measured = snapshot.measured,
                 force = false,
+                liveHeightDp = currentLiveKeyboardHeightDp,
+                animating = animating,
+                progress = progress,
             )
         }
     }
@@ -388,6 +449,9 @@ class MobileWebViewHost(
             visible = currentKeyboardVisible,
             measured = measured,
             force = force,
+            liveHeightDp = currentLiveKeyboardHeightDp,
+            animating = currentKeyboardAnimating,
+            progress = if (currentKeyboardVisible) 1f else 0f,
         )
     }
 
@@ -491,12 +555,19 @@ class MobileWebViewHost(
             onSetIncomingCallAlert = onSetIncomingCallAlert,
             onOpenCallInMainApp = onOpenCallInMainApp,
             onPickAndUploadFile = onPickAndUploadFile,
+            onStageMediaPick = onStageMediaPick,
+            onUploadStagedMedia = onUploadStagedMedia,
+            onCancelUpload = onCancelUpload,
+            onDiscardStagedMedia = onDiscardStagedMedia,
             onDownloadFile = { requestJson -> handleDownloadFile(requestJson) },
             readKeyboardHeightDp = { getPersistedKeyboardHeightDp() },
+            readLiveKeyboardHeightDp = { getLiveKeyboardHeightDp() },
             readKeyboardVisible = { isKeyboardVisible() },
+            onSetKeyboardSlotState = { payloadJson -> setKeyboardSlotState(payloadJson) },
             onHideKeyboard = { hideKeyboard(clearWebViewFocus = true) },
             onHideKeyboardKeepingFocus = { hideKeyboard(clearWebViewFocus = false) },
             hasNativeSplash = true,
+            readNativeSplashVisible = { overlaysController.isSplashVisible() },
             onWebReady = { dismissSplashOverlay(immediate = false) },
         )
     }
@@ -588,13 +659,39 @@ class MobileWebViewHost(
                 return true
             }
 
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                if (WebViewThemeAndIntentsHelper.shouldShowSplashOnPageStarted(url)) {
+                    val isLight = resolveEffectiveTheme(vault.getThemePreference()) == "light"
+                    val bgColor = WebViewThemeAndIntentsHelper.resolvePresetCanvasColor(isLight, vault.getThemePreset())
+                    view?.setBackgroundColor(bgColor)
+                    overlaysController.updateSplashTheme(isLight, bgColor)
+                    overlaysController.showSplashOverlay()
+                    eventDispatcher.onWebViewReset()
+                }
+            }
+
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 eventDispatcher.onPageFinished(
                     pushKeyboardMetrics = { pushCurrentKeyboardMetrics(force = true) },
                     restoreBubbleIme = {
-                        if (isBubble && (bubbleImeVisible || bubbleImeBottomDp > 0)) {
-                            eventDispatcher.dispatchBubbleImeInsets(bubbleImeBottomDp, bubbleImeVisible)
+                        val ctrl = insetsController
+                        if (ctrl != null) {
+                            if (ctrl.isEdgeToEdgeMode()) {
+                                eventDispatcher.dispatchSafeAreaInsets(
+                                    ctrl.getSafeAreaTopDp(),
+                                    ctrl.getSafeAreaBottomDp(),
+                                )
+                            }
+                            if (ctrl.isImeVisible() || ctrl.getImeBottomDp() > 0) {
+                                eventDispatcher.dispatchImeInsets(
+                                    imeBottomDp = ctrl.getImeBottomDp(),
+                                    imeVisible = ctrl.isImeVisible(),
+                                    liveHeightDp = ctrl.getLiveKeyboardHeightDp(),
+                                    animating = ctrl.isImeAnimating(),
+                                )
+                            }
                         }
                     },
                     onPageFinishedExtra = onPageFinishedExtra,
@@ -733,9 +830,9 @@ class MobileWebViewHost(
         const val MAX_CLAMPED_KEYBOARD_HEIGHT_DP = SecurePrefsVault.MAX_PERSISTED_KEYBOARD_HEIGHT_DP
 
         private const val SERVICE_STATUS_SYNC_DELAY_MS = 250L
-        const val SPLASH_FAILSAFE_TIMEOUT_MS = 3000L
+        const val SPLASH_FAILSAFE_TIMEOUT_MS = 4500L
         const val SPLASH_FADE_DURATION_MS = 160L
-        const val INITIAL_INSETS_WAIT_FAILSAFE_MS = 150L
+        const val INITIAL_INSETS_WAIT_FAILSAFE_MS = 60L
         const val SPLASH_WORDMARK_LETTER_SPACING = 0f
         const val SPLASH_TEXT_HORIZONTAL_PADDING_DP = 8
         const val CANONICAL_APP_NAME = "Code & Cafe"
@@ -789,6 +886,8 @@ class MobileWebViewHost(
             density: Float,
             imeTypeVisible: Boolean,
             persistedHeightDp: Int,
+            isEdgeToEdge: Boolean = true,
+            closedBottomInsetPx: Int = 0,
         ): KeyboardMetricsSnapshot {
             return WebViewKeyboardMetricsHelper.computeKeyboardMetrics(
                 imeBottomPx = imeBottomPx,
@@ -796,6 +895,48 @@ class MobileWebViewHost(
                 density = density,
                 imeTypeVisible = imeTypeVisible,
                 persistedHeightDp = persistedHeightDp,
+                isEdgeToEdge = isEdgeToEdge,
+                closedBottomInsetPx = closedBottomInsetPx,
+            )
+        }
+
+        internal fun resolveSubtractedBottomPx(
+            isEdgeToEdge: Boolean,
+            navBottomPx: Int,
+            closedBottomInsetPx: Int,
+        ): Int {
+            return WebViewKeyboardMetricsHelper.resolveSubtractedBottomPx(
+                isEdgeToEdge = isEdgeToEdge,
+                navBottomPx = navBottomPx,
+                closedBottomInsetPx = closedBottomInsetPx,
+            )
+        }
+
+        internal fun computeRootPaddingBottomPx(
+            isEdgeToEdge: Boolean,
+            imeBottomPx: Int,
+            imeVisible: Boolean,
+            closedBottomInsetPx: Int,
+            isImeAnimating: Boolean,
+        ): Int {
+            return WebViewKeyboardMetricsHelper.computeRootPaddingBottomPx(
+                isEdgeToEdge = isEdgeToEdge,
+                imeBottomPx = imeBottomPx,
+                imeVisible = imeVisible,
+                closedBottomInsetPx = closedBottomInsetPx,
+                isImeAnimating = isImeAnimating,
+            )
+        }
+
+        internal fun computeKeyboardSlotState(
+            liveImeHeightDp: Int,
+            trayHeightDp: Int,
+            trayOpen: Boolean,
+        ): WebViewKeyboardMetricsHelper.KeyboardSlotMetrics {
+            return WebViewKeyboardMetricsHelper.computeKeyboardSlotState(
+                liveImeHeightDp = liveImeHeightDp,
+                trayHeightDp = trayHeightDp,
+                trayOpen = trayOpen,
             )
         }
 
@@ -808,6 +949,24 @@ class MobileWebViewHost(
                 effectiveHeightDp = effectiveHeightDp,
                 visible = visible,
                 measured = measured,
+            )
+        }
+
+        internal fun buildKeyboardMetricsJs(
+            effectiveHeightDp: Int,
+            liveHeightDp: Int,
+            visible: Boolean,
+            measured: Boolean,
+            animating: Boolean,
+            progress: Float,
+        ): String {
+            return WebViewKeyboardMetricsHelper.buildKeyboardMetricsJs(
+                effectiveHeightDp = effectiveHeightDp,
+                liveHeightDp = liveHeightDp,
+                visible = visible,
+                measured = measured,
+                animating = animating,
+                progress = progress,
             )
         }
 

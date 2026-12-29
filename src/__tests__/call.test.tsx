@@ -789,8 +789,9 @@ describe('LiveKit Calling API, CallContext, Bubble Handoff & Mobile UI', () => {
     }
 
     // Verify both Android Web Shell and Web Preview host wire the shared LiveKit overlay & bridge hooks
-    const androidShell = readProjectFile('android-web-shell', 'src', 'App.tsx');
-    const webPreview = readProjectFile('web-preview', 'src', 'App.tsx');
+    const sharedHostBridge = readProjectFile('android-web-shell', 'src', 'shell', 'useLynxHostBridge.ts');
+    const androidShell = `${readProjectFile('android-web-shell', 'src', 'App.tsx')}\n${sharedHostBridge}`;
+    const webPreview = `${readProjectFile('web-preview', 'src', 'App.tsx')}\n${sharedHostBridge}`;
     for (const hostCode of [androidShell, webPreview]) {
       expect(hostCode).toContain('LiveKitCallOverlay');
       expect(hostCode).toContain("case 'call.ready':");
@@ -1370,7 +1371,7 @@ describe('LiveKit Calling API, CallContext, Bubble Handoff & Mobile UI', () => {
 
     // Host shell passes live Android safe-area insets into LiveKitCallOverlay
     expect(appShellSource).toMatch(
-      /<LiveKitCallOverlay[\s\S]*safeAreaTop=\{safeAreaInsets\.safeAreaTop\}[\s\S]*safeAreaBottom=\{safeAreaInsets\.safeAreaBottom\}/,
+      /<LiveKitCallOverlay[\s\S]*safeAreaTop=\{(?:host\.)?safeAreaInsets\.safeAreaTop\}[\s\S]*safeAreaBottom=\{(?:host\.)?safeAreaInsets\.safeAreaBottom\}/,
     );
     // Overlay maps safeAreaTop/safeAreaBottom to --lk-safe-top / --lk-safe-bottom
     expect(overlayTsx).toContain("'--lk-safe-top'");

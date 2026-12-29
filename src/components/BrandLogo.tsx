@@ -1,8 +1,8 @@
-import { useState } from '@lynx-js/react';
+import { memo, useState } from '@lynx-js/react';
 
 import brandLogoMark from '../assets/brand/logo-mark-128.png';
 import { isWinterSnowSeason } from '../lib/winterSeason';
-import { useOptionalApp } from '../store/AppContext';
+import { useOptionalThemeLocale } from '../store/AppContext';
 import type { ThemeMode } from '../types/models';
 import './BrandLogo.scss';
 
@@ -81,7 +81,7 @@ function buildWordmarkSnowDriftUri(theme: ThemeMode): string {
   return uri;
 }
 
-export function BrandLogo({
+export const BrandLogo = memo(function BrandLogo({
   variant = 'header',
   compact = false,
   showTagline = false,
@@ -89,7 +89,7 @@ export function BrandLogo({
   winterSnow,
 }: BrandLogoProps) {
   const [imgError, setImgError] = useState(false);
-  const app = useOptionalApp();
+  const app = useOptionalThemeLocale();
   const showWinterSnow =
     winterSnow ?? Boolean(app ? app.isWinterSeason && app.snowfallEnabled : isWinterSnowSeason());
   const theme: ThemeMode = app?.theme ?? 'dark';
@@ -184,4 +184,4 @@ export function BrandLogo({
       )}
     </view>
   );
-}
+});

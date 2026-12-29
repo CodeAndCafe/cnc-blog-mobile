@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.Color
 import android.net.Uri
 import android.util.TypedValue
 import android.view.View
@@ -37,21 +36,30 @@ internal object WebViewThemeAndIntentsHelper {
 
     fun resolvePresetCanvasColor(isLight: Boolean, preset: String): Int {
         return when (SecurePrefsVault.normalizeThemePreset(preset)) {
-            "espresso-roast" -> if (isLight) Color.parseColor("#F6F1EA") else Color.parseColor("#110D0B")
-            "cyber-indigo" -> if (isLight) Color.parseColor("#F4F5FB") else Color.parseColor("#090D1F")
-            "matcha-zen" -> if (isLight) Color.parseColor("#F2F5F0") else Color.parseColor("#0B120E")
-            "nordic-aurora" -> if (isLight) Color.parseColor("#EEF3F8") else Color.parseColor("#0C131D")
-            "rose-noir" -> if (isLight) Color.parseColor("#FAF2F4") else Color.parseColor("#141019")
-            "catppuccin" -> if (isLight) Color.parseColor("#EFF1F5") else Color.parseColor("#181825")
-            "tokyo-night" -> if (isLight) Color.parseColor("#ECEEF5") else Color.parseColor("#1A1B26")
-            "dracula" -> if (isLight) Color.parseColor("#F5F0DC") else Color.parseColor("#21222C")
-            "gruvbox" -> if (isLight) Color.parseColor("#F5EDCC") else Color.parseColor("#1D2021")
-            "solarized" -> if (isLight) Color.parseColor("#FDF6E3") else Color.parseColor("#002B36")
-            "kanagawa" -> if (isLight) Color.parseColor("#F2ECBC") else Color.parseColor("#1F1F28")
-            "monokai-pro" -> if (isLight) Color.parseColor("#F5EFEC") else Color.parseColor("#2D2A2E")
-            "geist-mono" -> if (isLight) Color.parseColor("#FAFAFA") else Color.parseColor("#000000")
+            "espresso-roast" -> if (isLight) 0xFFF6F1EA.toInt() else 0xFF110D0B.toInt()
+            "cyber-indigo" -> if (isLight) 0xFFF4F5FB.toInt() else 0xFF090D1F.toInt()
+            "matcha-zen" -> if (isLight) 0xFFF2F5F0.toInt() else 0xFF0B120E.toInt()
+            "nordic-aurora" -> if (isLight) 0xFFEEF3F8.toInt() else 0xFF0C131D.toInt()
+            "rose-noir" -> if (isLight) 0xFFFAF2F4.toInt() else 0xFF141019.toInt()
+            "catppuccin" -> if (isLight) 0xFFEFF1F5.toInt() else 0xFF181825.toInt()
+            "tokyo-night" -> if (isLight) 0xFFECEEF5.toInt() else 0xFF1A1B26.toInt()
+            "dracula" -> if (isLight) 0xFFF5F0DC.toInt() else 0xFF21222C.toInt()
+            "gruvbox" -> if (isLight) 0xFFF5EDCC.toInt() else 0xFF1D2021.toInt()
+            "solarized" -> if (isLight) 0xFFFDF6E3.toInt() else 0xFF002B36.toInt()
+            "kanagawa" -> if (isLight) 0xFFF2ECBC.toInt() else 0xFF1F1F28.toInt()
+            "monokai-pro" -> if (isLight) 0xFFF5EFEC.toInt() else 0xFF2D2A2E.toInt()
+            "geist-mono" -> if (isLight) 0xFFFAFAFA.toInt() else 0xFF000000.toInt()
             else -> if (isLight) MobileWebViewHost.COLOR_BG_LIGHT else MobileWebViewHost.COLOR_BG_DARK
         }
+    }
+
+    fun shouldShowSplashOnPageStarted(url: String?): Boolean {
+        val trimmed = url?.trim().orEmpty()
+        if (trimmed.isEmpty()) return false
+        return trimmed.startsWith(
+            "https://${MobileWebViewHost.APP_DOMAIN}${MobileWebViewHost.MOBILE_PATH_PREFIX}",
+            ignoreCase = true,
+        )
     }
 
     fun computeTextZoom(config: Configuration): Int {

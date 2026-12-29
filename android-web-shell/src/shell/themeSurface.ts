@@ -129,12 +129,16 @@ export function applyDocumentTheme(theme: ThemeMode, preset: ThemePresetId = 'ap
   const bg = theme === 'light' ? colors.light : colors.dark;
   const fg = theme === 'light' ? colors.fgLight : colors.fgDark;
   document.documentElement.dataset.bootTheme = theme;
+  document.documentElement.dataset.bootPreset = preset;
+  document.documentElement.style.colorScheme = theme;
   document.documentElement.style.setProperty('--boot-bg', bg);
   document.documentElement.style.setProperty('--boot-fg', fg);
   document.documentElement.style.backgroundColor = bg;
   document.documentElement.style.color = fg;
-  document.body.style.backgroundColor = bg;
-  document.body.style.color = fg;
+  if (document.body) {
+    document.body.style.backgroundColor = bg;
+    document.body.style.color = fg;
+  }
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
     meta.setAttribute('content', bg);
@@ -155,10 +159,13 @@ export function parseSnowfallEnabled(raw: unknown): boolean {
   return true;
 }
 
-export function applySnowfallDomState(enabled: boolean): void {
+export function applySnowfallDomState(enabled: boolean, suppressed?: boolean): void {
   try {
     document.documentElement.dataset.snowfall =
       enabled && isWinterSnowSeason() ? 'on' : 'off';
+    if (typeof suppressed === 'boolean') {
+      document.documentElement.dataset.snowfallLayer = suppressed ? 'behind' : 'ambient';
+    }
   } catch {
     // Ignore DOM attribute errors.
   }

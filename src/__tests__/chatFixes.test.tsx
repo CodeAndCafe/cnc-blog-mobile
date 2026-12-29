@@ -312,7 +312,9 @@ describe('Mobile Chat Fixes: IME Composition, Confirm Send, SSE CLOSED Fallback,
     fireEvent.tap(container.querySelector('.chat-send-btn')!);
     triggerLynxBindEvent(inputEl, 'confirm', { value: 'Tin nhắn gửi chậm' });
 
-    expect(sentPayloads).toHaveLength(2);
+    await waitFor(() => {
+      expect(sentPayloads).toHaveLength(2);
+    });
     expect(inputEl.getAttribute('disabled')).toBeNull();
 
     // 3. Switch to Conv B while Conv A's send is still in flight, type a draft in Conv B

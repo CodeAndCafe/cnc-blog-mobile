@@ -63,6 +63,7 @@ export function usePostComments({ activePostRef, highlightCommentId }: UsePostCo
 
   const authUserIdRef = useRef<string | null>(auth.userId);
   authUserIdRef.current = auth.userId;
+  const loadedPostSlugRef = useRef<string>('');
 
   useEffect(() => {
     setActiveHighlightId(highlightCommentId ?? null);
@@ -86,7 +87,12 @@ export function usePostComments({ activePostRef, highlightCommentId }: UsePostCo
       return;
     }
     let cancelled = false;
-    setCommentsLoading(true);
+    const isSameLoadedCanonicalSlug =
+      loadedPostSlugRef.current.length > 0 &&
+      loadedPostSlugRef.current.toLowerCase() === activePostRef.trim().toLowerCase();
+    if (!isSameLoadedCanonicalSlug) {
+      setCommentsLoading(true);
+    }
     setCommentsLoadFailed(false);
     setCommentsError(null);
 
@@ -95,6 +101,7 @@ export function usePostComments({ activePostRef, highlightCommentId }: UsePostCo
         if (cancelled) {
           return;
         }
+        loadedPostSlugRef.current = (res.postSlug || activePostRef).trim();
         setComments(res.comments);
         setCommentsLoading(false);
       })

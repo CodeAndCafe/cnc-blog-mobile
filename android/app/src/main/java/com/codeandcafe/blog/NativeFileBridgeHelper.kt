@@ -203,6 +203,8 @@ object NativeFileBridgeHelper {
         val reportedSize: Long? = null,
     ) : IOException("Could not open file input stream")
 
+    internal class UploadCancelledException : IOException("Upload cancelled")
+
     internal fun generateUuidV7(): UUID = MultipartUploadStreamer.generateUuidV7()
 
     fun isTrustedUploadUrl(rawUrl: String?): Boolean =
@@ -252,14 +254,37 @@ object NativeFileBridgeHelper {
     fun buildOpenDocumentFallbackIntent(request: FilePickAndUploadRequest): Intent =
         FileBridgeMediaPickerHelper.buildOpenDocumentFallbackIntent(request)
 
+    fun buildOpenDocumentFallbackIntentForAccept(accept: String?): Intent =
+        FileBridgeMediaPickerHelper.buildOpenDocumentFallbackIntentForAccept(accept)
+
     fun buildPickerIntent(context: Context, request: FilePickAndUploadRequest): Intent =
         FileBridgeMediaPickerHelper.buildPickerIntent(context, request)
+
+    fun buildPickerIntentForAccept(
+        context: Context,
+        accept: String?,
+        maxFiles: Int = MAX_MULTI_UPLOAD_FILES,
+    ): Intent = FileBridgeMediaPickerHelper.buildPickerIntentForAccept(context, accept, maxFiles)
 
     fun extractPickedUris(data: Intent?, maxItems: Int = MAX_MULTI_UPLOAD_FILES): List<Uri> =
         FileBridgeMediaPickerHelper.extractPickedUris(data, maxItems)
 
     fun parsePickAndUploadRequest(requestJson: String?): FilePickAndUploadRequest? =
         FileBridgeParsersAndValidators.parsePickAndUploadRequest(requestJson)
+
+    fun parseStageMediaPickRequest(requestJson: String?): StagedMediaRegistry.StageMediaPickRequest? =
+        FileBridgeParsersAndValidators.parseStageMediaPickRequest(requestJson)
+
+    fun parseUploadStagedMediaRequest(
+        requestJson: String?,
+    ): StagedMediaRegistry.UploadStagedMediaRequest? =
+        FileBridgeParsersAndValidators.parseUploadStagedMediaRequest(requestJson)
+
+    fun parseCancelUploadRequestId(requestJson: String?): String? =
+        FileBridgeParsersAndValidators.parseCancelUploadRequestId(requestJson)
+
+    fun parseDiscardStagedMediaIds(requestJson: String?): List<String> =
+        FileBridgeParsersAndValidators.parseDiscardStagedMediaIds(requestJson)
 
     fun parseDownloadRequest(requestJson: String?): FileDownloadRequest? =
         FileBridgeParsersAndValidators.parseDownloadRequest(requestJson)
@@ -367,13 +392,82 @@ object NativeFileBridgeHelper {
         uris: List<Uri>,
         request: FilePickAndUploadRequest,
         fallbackApiToken: String? = null,
+        onProgress: ((StagedMediaRegistry.UploadProgressPayload) -> Unit)? = null,
         onComplete: (FilePickAndUploadResult) -> Unit,
     ) {
         val appContext = context.applicationContext
         ioExecutor.execute {
-            val result = uploadDocumentsStreaming(appContext, uris, request, fallbackApiToken)
+            val result = uploadDocumentsStreaming(
+                context = appContext,
+                uris = uris,
+                request = request,
+                fallbackApiToken = fallbackApiToken,
+                onProgress = onProgress,
+            )
             onComplete(result)
         }
+    }
+
+    fun stageDocumentsAsync(
+        context: Context,
+        uris: List<Uri>,
+        request: StagedMediaRegistry.StageMediaPickRequest,
+        onComplete: (StagedMediaRegistry.StageMediaPickResult) -> Unit,
+    ) {
+        val appContext = context.applicationContext
+        ioExecutor.execute {
+            val result = MultipartUploadStreamer.stageDocuments(appContext, uris, request)
+            onComplete(result)
+        }
+    }
+
+    fun uploadStagedDocumentsAsync(
+        context: Context,
+        request: StagedMediaRegistry.UploadStagedMediaRequest,
+        fallbackApiToken: String? = null,
+        onProgress: ((StagedMediaRegistry.UploadProgressPayload) -> Unit)? = null,
+        onComplete: (FilePickAndUploadResult) -> Unit,
+    ) {
+        val appContext = context.applicationContext
+        ioExecutor.execute {
+            val staged = StagedMediaRegistry.resolveStaged(request.stageIds)
+            val uris = staged.mapNotNull { it.uri }
+            if (uris.isEmpty()) {
+                onComplete(
+                    FilePickAndUploadResult.failure(request.requestId, "staged_media_not_found"),
+                )
+                return@execute
+            }
+            val uploadRequest = FilePickAndUploadRequest(
+                requestId = request.requestId,
+                uploadUrl = request.uploadUrl,
+                token = request.token,
+                fieldName = request.fieldName,
+                accept = DEFAULT_ACCEPT,
+                maxSizeBytes = request.maxSizeBytes,
+                extraFields = request.extraFields,
+            )
+            val result = MultipartUploadStreamer.uploadDocumentsStreaming(
+                context = appContext,
+                uris = uris,
+                request = uploadRequest,
+                fallbackApiToken = fallbackApiToken,
+                stageIds = staged.map { it.stageId },
+                onProgress = onProgress,
+            )
+            if (result.ok) {
+                StagedMediaRegistry.discardStaged(request.stageIds)
+            }
+            onComplete(result)
+        }
+    }
+
+    fun cancelUpload(requestId: String): Boolean {
+        return StagedMediaRegistry.cancelUpload(requestId)
+    }
+
+    fun discardStagedMedia(stageIds: List<String>): Int {
+        return StagedMediaRegistry.discardStaged(stageIds)
     }
 
     fun uploadDocumentAsync(
@@ -383,7 +477,7 @@ object NativeFileBridgeHelper {
         fallbackApiToken: String? = null,
         onComplete: (FilePickAndUploadResult) -> Unit,
     ) {
-        uploadDocumentsAsync(context, listOf(uri), request, fallbackApiToken, onComplete)
+        uploadDocumentsAsync(context, listOf(uri), request, fallbackApiToken, null, onComplete)
     }
 
     internal fun uploadDocumentStreaming(
@@ -413,6 +507,8 @@ object NativeFileBridgeHelper {
         sources: List<MultipartFileSource>,
         maxPerFileBytes: Long,
         maxTotalBytes: Long = MAX_TOTAL_UPLOAD_BYTES,
+        isCancelled: () -> Boolean = { false },
+        onProgress: ((loadedBytes: Long, totalBytes: Long, fileIndex: Int, fileCount: Int) -> Unit)? = null,
     ): MultipartWriteSummary = MultipartUploadStreamer.writeMultipartRequestBody(
         out = out,
         boundary = boundary,
@@ -421,6 +517,8 @@ object NativeFileBridgeHelper {
         sources = sources,
         maxPerFileBytes = maxPerFileBytes,
         maxTotalBytes = maxTotalBytes,
+        isCancelled = isCancelled,
+        onProgress = onProgress,
     )
 
     internal fun uploadDocumentsStreaming(
@@ -428,11 +526,13 @@ object NativeFileBridgeHelper {
         uris: List<Uri>,
         request: FilePickAndUploadRequest,
         fallbackApiToken: String? = null,
+        onProgress: ((StagedMediaRegistry.UploadProgressPayload) -> Unit)? = null,
     ): FilePickAndUploadResult = MultipartUploadStreamer.uploadDocumentsStreaming(
         context = context,
         uris = uris,
         request = request,
         fallbackApiToken = fallbackApiToken,
+        onProgress = onProgress,
     )
 
     internal fun mapHttpErrorCode(statusCode: Int): String =

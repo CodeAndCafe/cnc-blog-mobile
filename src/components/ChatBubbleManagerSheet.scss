@@ -82,8 +82,9 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  min-height: 32px;
-  padding: 0 11px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
   border-radius: 999px;
   border: none;
   background-color: var(--danger-soft, var(--surface-control-tonal));
@@ -173,8 +174,10 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: 999px;
   background-color: var(--surface-card);
   flex-shrink: 0;
@@ -223,7 +226,8 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  min-height: 38px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0 14px;
   border-radius: 999px;
   border: none;
@@ -424,10 +428,10 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
-  min-width: 40px;
-  min-height: 40px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   border-radius: 999px;
   border: none;
   background-color: var(--surface-control-tonal);
@@ -451,7 +455,7 @@
   align-items: center;
   justify-content: center;
   min-width: 72px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 14px;
   border-radius: 999px;
   border: none;

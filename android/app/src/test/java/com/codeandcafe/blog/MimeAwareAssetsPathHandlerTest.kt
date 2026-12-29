@@ -41,4 +41,41 @@ class MimeAwareAssetsPathHandlerTest {
         assertEquals("image/svg+xml" to "utf-8", MimeAwareAssetsPathHandler.resolveMimeAndEncoding("icon.svg"))
         assertEquals("application/json" to "utf-8", MimeAwareAssetsPathHandler.resolveMimeAndEncoding("manifest.json"))
     }
+
+    @Test
+    fun resolveCacheControl_marksFingerprintedStaticAssetsImmutableAndKeepsEntryFilesNoCache() {
+        assertEquals(
+            MimeAwareAssetsPathHandler.CACHE_CONTROL_IMMUTABLE,
+            MimeAwareAssetsPathHandler.resolveCacheControl("static/js/index.70fce65c58.js"),
+        )
+        assertEquals(
+            MimeAwareAssetsPathHandler.CACHE_CONTROL_IMMUTABLE,
+            MimeAwareAssetsPathHandler.resolveCacheControl("static/js/async/web-core-main-chunk.5af3308ed4.js"),
+        )
+        assertEquals(
+            MimeAwareAssetsPathHandler.CACHE_CONTROL_IMMUTABLE,
+            MimeAwareAssetsPathHandler.resolveCacheControl("static/wasm/b66aed45d6.module.wasm"),
+        )
+        assertEquals(
+            MimeAwareAssetsPathHandler.CACHE_CONTROL_IMMUTABLE,
+            MimeAwareAssetsPathHandler.resolveCacheControl("static/css/index.cd38733b11.css"),
+        )
+        assertEquals(
+            MimeAwareAssetsPathHandler.CACHE_CONTROL_IMMUTABLE,
+            MimeAwareAssetsPathHandler.resolveCacheControl("static/bundle/main.0123456789.web.bundle"),
+        )
+
+        assertEquals(
+            MimeAwareAssetsPathHandler.CACHE_CONTROL_NO_CACHE,
+            MimeAwareAssetsPathHandler.resolveCacheControl("index.html"),
+        )
+        assertEquals(
+            MimeAwareAssetsPathHandler.CACHE_CONTROL_NO_CACHE,
+            MimeAwareAssetsPathHandler.resolveCacheControl("main.web.bundle"),
+        )
+        assertEquals(
+            MimeAwareAssetsPathHandler.CACHE_CONTROL_NO_CACHE,
+            MimeAwareAssetsPathHandler.resolveCacheControl("manifest.json"),
+        )
+    }
 }

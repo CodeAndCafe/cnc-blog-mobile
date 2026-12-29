@@ -1,4 +1,4 @@
-import { useEffect, useRef } from '@lynx-js/react';
+import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
 
 import {
   ApiError,
@@ -6,14 +6,58 @@ import {
   getChatUsers,
   getLynxRuntime,
 } from '../../api/client';
+import { getConversationDraft } from '../../lib/chatDraftStore';
+import { CHAT_CONVERSATIONS_DEDUPE_MS, type RefreshChatConversationsOptions } from '../../store/app/types';
 import type { ChatBubbleContextValue } from '../../store/ChatBubbleContext';
 import type {
   IChatConversation,
   IChatMessage,
+  IChatReplyPreview,
   IChatUserDirectory,
 } from '../../types/models';
 import type { TranslateFn } from '../../utils/time';
 import { USER_PICKER_DEBOUNCE_MS } from './chatTypes';
+
+export interface ThreadPaginationState {
+  hasMore: boolean;
+  nextBeforeId: string | null;
+  hasNewer: boolean;
+  nextAfterId: string | null;
+  loadingOlder: boolean;
+  loadingAround: boolean;
+}
+
+const DEFAULT_PAGINATION_STATE: ThreadPaginationState = {
+  hasMore: false,
+  nextBeforeId: null,
+  hasNewer: false,
+  nextAfterId: null,
+  loadingOlder: false,
+  loadingAround: false,
+};
+
+function mergeMessagesChronologically(
+  older: readonly IChatMessage[],
+  existing: readonly IChatMessage[],
+): IChatMessage[] {
+  const seen = new Set<string>();
+  const merged: IChatMessage[] = [];
+  for (let i = 0; i < older.length; i += 1) {
+    const msg = older[i];
+    if (msg.id && !seen.has(msg.id)) {
+      seen.add(msg.id);
+      merged.push(msg);
+    }
+  }
+  for (let i = 0; i < existing.length; i += 1) {
+    const msg = existing[i];
+    if (msg.id && !seen.has(msg.id)) {
+      seen.add(msg.id);
+      merged.push(msg);
+    }
+  }
+  return merged;
+}
 
 export interface UseChatThreadLifecycleOptions {
   t: TranslateFn;
@@ -28,6 +72,7 @@ export interface UseChatThreadLifecycleOptions {
   setSelectedConversationId: (id: string | null) => void;
   activeConversation: IChatConversation | null;
   activeThreadMessagesEntry: IChatMessage[] | undefined;
+  activeMessagesRef: { current: IChatMessage[] };
   messagesReloadTick: number;
   setMessagesLoading: (v: boolean) => void;
   setMessagesError: (v: string | null) => void;
@@ -50,15 +95,30 @@ export interface UseChatThreadLifecycleOptions {
   setNicknameDraft: (v: string) => void;
   setNicknameError: (v: string | null) => void;
   emojiPickerOpen: boolean;
+  isTraySearchActive: boolean;
+  exitTraySearch: () => void;
   reactionPickerMessageId: string | null;
   closeEmojiPicker: () => void;
   quickReactMessageId: string | null;
   setQuickReactMessageId: (v: string | null) => void;
+  replyingTo: IChatReplyPreview | null;
+  onCancelQuote: () => void;
+  restoreConversationQuote: (quote: IChatReplyPreview | null) => void;
+  hasStagedMedia: boolean;
+  onClearStagedMedia: () => void;
   resetAllOnLogout: () => void;
+  restoreConversationDraftText: (conversationId: string | null) => void;
   resetComposerAndPicker: (clearDraft: boolean) => void;
-  resetGestureState: () => void;
+  resetGestureState: (clearQuote?: boolean) => void;
   resetThreadInfoOnSwitch: (hasConversation: boolean) => void;
   resetScrollState: (clearConversationTracking: boolean) => void;
+  captureScrollAnchor: () => { scrollHeight: number; scrollTop: number };
+  restoreScrollAnchorAfterPrepend: (anchor: { scrollHeight: number; scrollTop: number }) => void;
+  scrollMessagesToBottom: (options?: {
+    force?: boolean;
+    immediate?: boolean;
+    smooth?: boolean;
+  }) => void;
   setSendError: (v: string | null) => void;
   setAttachmentError: (v: string | null) => void;
   chatBubble: ChatBubbleContextValue | null;
@@ -66,7 +126,7 @@ export interface UseChatThreadLifecycleOptions {
   clearChatRouteConversation: () => void;
   setActiveChatConversationId: (id: string | null) => void;
   registerBackHandler: (id: string, priority: number, handler: () => boolean) => () => void;
-  refreshChatConversations: () => Promise<void>;
+  refreshChatConversations: (options?: RefreshChatConversationsOptions) => Promise<void>;
   upsertChatConversation: (conv: IChatConversation) => void;
   setConversationMessages: (conversationId: string, messages: IChatMessage[]) => void;
   markChatRead: (conversationId: string) => Promise<void>;
@@ -85,6 +145,7 @@ export function useChatThreadLifecycle({
   setSelectedConversationId,
   activeConversation,
   activeThreadMessagesEntry,
+  activeMessagesRef,
   messagesReloadTick,
   setMessagesLoading,
   setMessagesError,
@@ -107,15 +168,26 @@ export function useChatThreadLifecycle({
   setNicknameDraft,
   setNicknameError,
   emojiPickerOpen,
+  isTraySearchActive,
+  exitTraySearch,
   reactionPickerMessageId,
   closeEmojiPicker,
   quickReactMessageId,
   setQuickReactMessageId,
+  replyingTo,
+  onCancelQuote,
+  restoreConversationQuote,
+  hasStagedMedia,
+  onClearStagedMedia,
   resetAllOnLogout,
+  restoreConversationDraftText,
   resetComposerAndPicker,
   resetGestureState,
   resetThreadInfoOnSwitch,
   resetScrollState,
+  captureScrollAnchor,
+  restoreScrollAnchorAfterPrepend,
+  scrollMessagesToBottom,
   setSendError,
   setAttachmentError,
   chatBubble,
@@ -128,11 +200,159 @@ export function useChatThreadLifecycle({
   setConversationMessages,
   markChatRead,
 }: UseChatThreadLifecycleOptions) {
+  const [paginationByConv, setPaginationByConv] = useState<Record<string, ThreadPaginationState>>(
+    {},
+  );
+  const paginationByConvRef = useRef<Record<string, ThreadPaginationState>>(paginationByConv);
+  paginationByConvRef.current = paginationByConv;
+
   const lastInitialConvIdRef = useRef<string | undefined>(initialConversationId);
   const lastChatNavNonceRef = useRef<number>(chatNavigationNonce);
   const lastDismissedBubbleConvRef = useRef<string | null>(null);
   const wasLoggedInRef = useRef<boolean>(authIsLoggedIn);
   const lastMarkedReadKeyRef = useRef<string>('');
+  const loadingOlderConvRef = useRef<Set<string>>(new Set());
+
+  const activePagination = selectedConversationId
+    ? (paginationByConv[selectedConversationId] ?? DEFAULT_PAGINATION_STATE)
+    : DEFAULT_PAGINATION_STATE;
+
+  const updateConvPagination = useCallback(
+    (convId: string, patch: Partial<ThreadPaginationState>) => {
+      'background only';
+      setPaginationByConv((prev) => {
+        const current = prev[convId] ?? DEFAULT_PAGINATION_STATE;
+        return {
+          ...prev,
+          [convId]: { ...current, ...patch },
+        };
+      });
+    },
+    [],
+  );
+
+  const handleLoadOlderMessages = useCallback(async () => {
+    'background only';
+    const convId = selectedConversationIdRef.current;
+    if (!authToken || !convId || loadingOlderConvRef.current.has(convId)) {
+      return;
+    }
+    const pageState = paginationByConvRef.current[convId];
+    if (!pageState || !pageState.hasMore || !pageState.nextBeforeId) {
+      return;
+    }
+
+    loadingOlderConvRef.current.add(convId);
+    updateConvPagination(convId, { loadingOlder: true });
+    const scrollAnchor = captureScrollAnchor();
+
+    try {
+      const res = await getChatMessages(convId, 50, authToken, {
+        before: pageState.nextBeforeId,
+      });
+      if (selectedConversationIdRef.current !== convId) {
+        return;
+      }
+      const merged = mergeMessagesChronologically(res.messages, activeMessagesRef.current);
+      setConversationMessages(convId, merged);
+      updateConvPagination(convId, {
+        hasMore: res.hasMore,
+        nextBeforeId: res.nextBeforeId,
+        loadingOlder: false,
+      });
+      restoreScrollAnchorAfterPrepend(scrollAnchor);
+    } catch {
+      updateConvPagination(convId, { loadingOlder: false });
+    } finally {
+      loadingOlderConvRef.current.delete(convId);
+    }
+  }, [
+    authToken,
+    selectedConversationIdRef,
+    activeMessagesRef,
+    captureScrollAnchor,
+    restoreScrollAnchorAfterPrepend,
+    setConversationMessages,
+    updateConvPagination,
+  ]);
+
+  const handleLoadAroundMessage = useCallback(
+    async (targetMessageId: string): Promise<boolean> => {
+      'background only';
+      const convId = selectedConversationIdRef.current;
+      const cleanTarget = targetMessageId.trim();
+      if (!authToken || !convId || !cleanTarget) {
+        return false;
+      }
+      updateConvPagination(convId, { loadingAround: true });
+      try {
+        const res = await getChatMessages(convId, 50, authToken, {
+          around: cleanTarget,
+        });
+        if (selectedConversationIdRef.current !== convId) {
+          return false;
+        }
+        if (res.conversation.id) {
+          upsertChatConversation(res.conversation);
+        }
+        setConversationMessages(convId, res.messages);
+        updateConvPagination(convId, {
+          hasMore: res.hasMore,
+          nextBeforeId: res.nextBeforeId,
+          hasNewer: res.hasNewer,
+          nextAfterId: res.nextAfterId,
+          loadingAround: false,
+        });
+        return res.messages.some((m) => m.id === cleanTarget);
+      } catch {
+        updateConvPagination(convId, { loadingAround: false });
+        return false;
+      }
+    },
+    [
+      authToken,
+      selectedConversationIdRef,
+      upsertChatConversation,
+      setConversationMessages,
+      updateConvPagination,
+    ],
+  );
+
+  const handleJumpToLatest = useCallback(async () => {
+    'background only';
+    const convId = selectedConversationIdRef.current;
+    if (!convId) {
+      return;
+    }
+    const pageState = paginationByConvRef.current[convId];
+    if (pageState?.hasNewer && authToken) {
+      try {
+        const res = await getChatMessages(convId, 50, authToken);
+        if (selectedConversationIdRef.current === convId) {
+          if (res.conversation.id) {
+            upsertChatConversation(res.conversation);
+          }
+          setConversationMessages(convId, res.messages);
+          updateConvPagination(convId, {
+            hasMore: res.hasMore,
+            nextBeforeId: res.nextBeforeId,
+            hasNewer: false,
+            nextAfterId: null,
+          });
+        }
+      } catch {
+        // Still scroll to bottom of currently loaded messages
+      }
+    }
+    scrollMessagesToBottom({ force: true, immediate: true, smooth: true });
+  }, [
+    authToken,
+    selectedConversationIdRef,
+    upsertChatConversation,
+    setConversationMessages,
+    updateConvPagination,
+    scrollMessagesToBottom,
+  ]);
 
   useEffect(() => {
     'background only';
@@ -252,24 +472,34 @@ export function useChatThreadLifecycle({
     setSelectedConversationId,
   ]);
 
-  // Android back handler for all overlays and thread exit.
+  // Android hardware Back priority:
+  // lightbox/sheets -> tray search -> emoji/sticker tray -> quick-react -> active quote -> staged media -> exit thread.
   useEffect(() => {
     'background only';
-    const hasSheetOpen =
+    const hasOverlayOrComposerState =
       moreMenuOpen ||
       newGroupOpen ||
       chatInfoOpen ||
       addMembersOpen ||
       emojiPickerOpen ||
       Boolean(reactionPickerMessageId) ||
-      Boolean(quickReactMessageId);
-    if (!authIsLoggedIn || (isBubbleMode ? !hasSheetOpen : !selectedConversationId && !hasSheetOpen)) {
+      Boolean(quickReactMessageId) ||
+      Boolean(replyingTo) ||
+      hasStagedMedia;
+    if (
+      !authIsLoggedIn ||
+      (isBubbleMode ? !hasOverlayOrComposerState : !selectedConversationId && !hasOverlayOrComposerState)
+    ) {
       return;
     }
     return registerBackHandler('chat-overlays-and-thread', 20, () => {
       'background only';
       if (moreMenuOpen) {
         setMoreMenuOpen(false);
+        return true;
+      }
+      if (isTraySearchActive) {
+        exitTraySearch();
         return true;
       }
       if (emojiPickerOpen || reactionPickerMessageId) {
@@ -300,6 +530,14 @@ export function useChatThreadLifecycle({
         closeChatInfoSheet();
         return true;
       }
+      if (replyingTo) {
+        onCancelQuote();
+        return true;
+      }
+      if (hasStagedMedia) {
+        onClearStagedMedia();
+        return true;
+      }
       if (selectedConversationId && !isBubbleMode) {
         setSelectedConversationId(null);
         clearChatRouteConversation();
@@ -316,8 +554,14 @@ export function useChatThreadLifecycle({
     addMembersOpen,
     editingNicknameMemberId,
     emojiPickerOpen,
+    isTraySearchActive,
+    exitTraySearch,
     reactionPickerMessageId,
     quickReactMessageId,
+    replyingTo,
+    onCancelQuote,
+    hasStagedMedia,
+    onClearStagedMedia,
     isBubbleMode,
     setMoreMenuOpen,
     closeEmojiPicker,
@@ -338,14 +582,14 @@ export function useChatThreadLifecycle({
   useEffect(() => {
     'background only';
     if (authIsLoggedIn) {
-      void refreshChatConversations();
+      void refreshChatConversations({ maxAgeMs: CHAT_CONVERSATIONS_DEDUPE_MS });
     } else if (wasLoggedInRef.current) {
       setSelectedConversationId(null);
       resetAllOnLogout();
       setListError(null);
       setMoreMenuOpen(false);
       resetComposerAndPicker(false);
-      resetGestureState();
+      resetGestureState(true);
       setAttachmentError(null);
     }
     wasLoggedInRef.current = authIsLoggedIn;
@@ -403,21 +647,26 @@ export function useChatThreadLifecycle({
     };
   }, [authToken, searchQuery, setSearchUsers, setSearchingUsers]);
 
-  // Reset thread UI overlays and scroll state when switching conversations
+  // Restore saved per-conversation draft & quote while resetting transient UI overlays on switch
   useEffect(() => {
     'background only';
-    resetComposerAndPicker(true);
+    restoreConversationDraftText(selectedConversationId);
+    const savedQuote = selectedConversationId
+      ? getConversationDraft(selectedConversationId).replyingTo
+      : null;
+    resetGestureState(false);
+    restoreConversationQuote(savedQuote);
     setSendError(null);
     setAttachmentError(null);
     setMessagesError(null);
     setMoreMenuOpen(false);
-    resetGestureState();
     resetThreadInfoOnSwitch(Boolean(selectedConversationId));
     resetScrollState(!selectedConversationId);
     lastMarkedReadKeyRef.current = '';
   }, [
     selectedConversationId,
-    resetComposerAndPicker,
+    restoreConversationDraftText,
+    restoreConversationQuote,
     setSendError,
     setAttachmentError,
     setMessagesError,
@@ -447,6 +696,14 @@ export function useChatThreadLifecycle({
           upsertChatConversation(res.conversation);
         }
         setConversationMessages(selectedConversationId, res.messages);
+        updateConvPagination(selectedConversationId, {
+          hasMore: res.hasMore,
+          nextBeforeId: res.nextBeforeId,
+          hasNewer: res.hasNewer,
+          nextAfterId: res.nextAfterId,
+          loadingOlder: false,
+          loadingAround: false,
+        });
       })
       .catch((err: unknown) => {
         'background only';
@@ -480,6 +737,7 @@ export function useChatThreadLifecycle({
     messagesReloadTick,
     upsertChatConversation,
     setConversationMessages,
+    updateConvPagination,
     setMessagesLoading,
     setMessagesError,
     setListError,
@@ -513,4 +771,14 @@ export function useChatThreadLifecycle({
     activeConversation?.lastMessageAt,
     markChatRead,
   ]);
+
+  return {
+    hasMoreOlder: activePagination.hasMore,
+    hasNewerMessages: activePagination.hasNewer,
+    loadingOlderMessages: activePagination.loadingOlder,
+    loadingAroundMessage: activePagination.loadingAround,
+    handleLoadOlderMessages,
+    handleLoadAroundMessage,
+    handleJumpToLatest,
+  };
 }

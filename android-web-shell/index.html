@@ -6,6 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
+    <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#07080c" />
     <title>Code &amp; Cafe</title>
     <style id="cnc-boot-style">
@@ -55,6 +56,13 @@
           0 2px 6px rgba(0, 0, 0, 0.04);
         --boot-spinner-track: rgba(28, 28, 30, 0.12);
         --boot-spinner-head: #1c1c1e;
+      }
+
+      @media (prefers-color-scheme: light) {
+        :root:not([data-boot-theme='dark']) {
+          --boot-bg: #f2f2f7;
+          --boot-fg: #1c1c1e;
+        }
       }
 
       html,
@@ -183,8 +191,10 @@
             'geist-mono': ['#fafafa', '#000000', '#171717', '#ededed'],
           };
           var raw = {};
+          var loadedFromAndroidBridge = false;
           if (window.AndroidBridge && typeof window.AndroidBridge.getInitialPropsJson === 'function') {
             raw = JSON.parse(window.AndroidBridge.getInitialPropsJson() || '{}') || {};
+            loadedFromAndroidBridge = true;
           } else {
             try {
               raw.themePreference = window.localStorage.getItem('codeandcafe_mobile_theme');
@@ -209,8 +219,19 @@
           var fg = theme === 'light' ? palette[2] : palette[3];
           var docEl = document.documentElement;
           docEl.dataset.bootTheme = theme;
-          if (raw.nativeSplash === true) {
+          docEl.dataset.bootPreset = preset;
+          docEl.style.colorScheme = theme;
+          var nativeSplashVisible =
+            raw.nativeSplash === true &&
+            (!window.AndroidBridge ||
+              typeof window.AndroidBridge.isNativeSplashVisible !== 'function' ||
+              window.AndroidBridge.isNativeSplashVisible() === true);
+          if (nativeSplashVisible) {
             docEl.dataset.nativeSplash = '1';
+          }
+          if (loadedFromAndroidBridge) {
+            window.__cncBootProps = raw;
+            window.__cncBootNativeSplashVisible = nativeSplashVisible;
           }
           docEl.style.setProperty('--boot-bg', bg);
           docEl.style.setProperty('--boot-fg', fg);

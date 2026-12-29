@@ -22,6 +22,7 @@ export type ShellState = 'loading' | 'ready' | 'error';
 export type BubblePreferenceMode = 'all' | 'selected' | 'none';
 
 export interface ExtendedAndroidBridge extends NativeAndroidBridge {
+  getStorage?: (key: string) => string | null;
   setThemePreference?: (pref: string) => void;
   setThemePreset?: (preset: string) => void;
   openExternalUrl?: (url: string) => boolean;
@@ -45,11 +46,18 @@ export interface ExtendedAndroidBridge extends NativeAndroidBridge {
   setIncomingCallAlert?: (active: boolean) => boolean;
   openCallInMainApp?: (payloadJson: string) => boolean;
   pickAndUploadFile?: (requestJson: string) => boolean;
+  stageMediaPick?: (requestJson: string) => boolean;
+  uploadStagedMedia?: (requestJson: string) => boolean;
+  cancelUpload?: (requestJson: string) => boolean;
+  discardStagedMedia?: (requestJson: string) => boolean;
   downloadFile?: (requestJson: string) => boolean;
   getKeyboardHeightDp?: () => number;
+  getLiveKeyboardHeightDp?: () => number;
+  setKeyboardSlotState?: (payloadJson: string) => boolean;
   hideKeyboard?: () => boolean | void;
   hideKeyboardKeepingFocus?: () => boolean | void;
   isKeyboardVisible?: () => boolean;
+  isNativeSplashVisible?: () => boolean;
   notifyWebReady?: () => void;
   getSafeAreaInsetsJson?: () => string;
 }
@@ -83,7 +91,10 @@ export type A11yFlags = {
 
 export type KeyboardMetricsSnapshot = {
   heightDp: number;
+  liveHeightDp: number;
   visible: boolean;
+  animating: boolean;
+  progress: number;
   measured: boolean;
 };
 
@@ -102,7 +113,7 @@ export type AndroidGlobalProps = {
   safeAreaTop: number;
   safeAreaBottom: number;
   nativeSplash?: boolean;
-  initialPostListCache?: string;
+  initialPostListCache?: InitialPostListCachePayload | string;
   isBubble: boolean;
   initialConversationId?: string;
   bubblesSupported: boolean;
@@ -127,7 +138,13 @@ declare global {
   interface Window {
     __cncSystemThemeChanged?: (theme: ThemeMode) => void;
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;
-    __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
+    __cncImeInsets?: (
+      imeBottomDp: number,
+      imeVisible: boolean,
+      liveHeightDp?: number,
+      animating?: boolean,
+      progress?: number,
+    ) => void;
     __cncOpenConversation?: (conversationId: string) => void;
     __cncCloseChatThread?: (conversationId?: string) => void;
     __cncBubbleStatusChanged?: (statusJson: string) => void;
@@ -137,14 +154,24 @@ declare global {
     __cncAppResumed?: () => void;
     __cncAppForegroundChanged?: (isForeground: boolean) => void;
     __cncFileUploadResult?: (payloadJson: string) => void;
+    __cncStagedMediaResult?: (payloadJson: string) => void;
+    __cncUploadProgress?: (payloadJson: string) => void;
     __CNC_KEYBOARD_HEIGHT_DP__?: number;
+    __CNC_IME_LIVE_HEIGHT_DP__?: number;
     __cncPendingSafeArea?: { safeAreaTop: number; safeAreaBottom: number } | null;
+    __cncBootProps?: Record<string, unknown> | null;
+    __cncBootNativeSplashVisible?: boolean | null;
   }
 }
 
+declare const __CNC_BUNDLE_URL__: string | undefined;
+
 export const DEFAULT_API_BASE_URL = 'https://api.codeandcafe.com';
 export const MOBILE_PREFIX = '/_mobile/';
-export const BUNDLE_URL = '/_mobile/main.web.bundle';
+export const BUNDLE_URL =
+  typeof __CNC_BUNDLE_URL__ === 'string' && __CNC_BUNDLE_URL__.length > 0
+    ? __CNC_BUNDLE_URL__
+    : '/_mobile/main.web.bundle';
 export const STORAGE_PREFIX = 'codeandcafe_mobile_';
 export const POST_CACHE_PREFIX = 'cnc_post_cache_v1_';
 export const POST_CACHE_MAX_KEYS = 24;

@@ -681,6 +681,10 @@ export function writeCachedPostDetail(
   }
 
   const canonicalRef = normalizeRef(post.slug || requestedRef || post.id || post._id);
+  const normRequested = normalizeRef(requestedRef);
+  if (normRequested && canonicalRef && normRequested !== canonicalRef) {
+    removePersistedString(buildPersistDetailKey(baseUrl, normRequested, token));
+  }
   if (canonicalRef) {
     const persistKey = buildPersistDetailKey(baseUrl, canonicalRef, token);
     const envelope: PersistedEnvelope<IPostItem> = {
@@ -769,36 +773,124 @@ export function invalidatePostListCache(): void {
   }
 }
 
-export function invalidatePostDetailCache(idOrSlug?: string): void {
-  if (!idOrSlug) {
+export type PostCacheRefInput = string | readonly (string | null | undefined)[];
+
+function collectNormalizedRefs(input?: PostCacheRefInput): string[] {
+  if (!input) {
+    return [];
+  }
+  const rawList = typeof input === 'string' ? [input] : input;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of rawList) {
+    if (typeof item === 'string') {
+      const norm = normalizeRef(item);
+      if (norm && !seen.has(norm)) {
+        seen.add(norm);
+        out.push(norm);
+      }
+    }
+  }
+  return out;
+}
+
+function extractCacheKeyRef(cacheKey: string): string {
+  const lastColon = cacheKey.lastIndexOf(':');
+  return lastColon >= 0 ? cacheKey.slice(lastColon + 1) : '';
+}
+
+function prunePersistedDetailIndex(removedPersistKeys: Set<string>): void {
+  if (removedPersistKeys.size === 0) {
+    return;
+  }
+  const storage = getDirectLocalStorage();
+  if (!storage) {
+    return;
+  }
+  try {
+    const raw = readPersistedStringSync(DETAIL_INDEX_KEY);
+    if (!raw) {
+      return;
+    }
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return;
+    }
+    const remaining = parsed.filter(
+      (k): k is string =>
+        typeof k === 'string' && k.length > 0 && !removedPersistKeys.has(k),
+    );
+    if (remaining.length !== parsed.length) {
+      writePersistedString(DETAIL_INDEX_KEY, JSON.stringify(remaining));
+    }
+  } catch {
+    // Non-fatal if index pruning fails
+  }
+}
+
+export function invalidatePostDetailCache(idOrSlug?: PostCacheRefInput): void {
+  if (idOrSlug === undefined) {
     detailCache.clear();
     inFlightDetails.clear();
-    if (!getDirectLocalStorage()) {
+    const storage = getDirectLocalStorage();
+    if (storage) {
+      try {
+        const toRemove: string[] = [];
+        for (let i = 0; i < storage.length; i += 1) {
+          const k = storage.key(i);
+          if (
+            k &&
+            (k.startsWith(`${LOCAL_STORAGE_PREFIX}detail_`) ||
+              k === `${LOCAL_STORAGE_PREFIX}${DETAIL_INDEX_KEY}`)
+          ) {
+            toRemove.push(k);
+          }
+        }
+        for (const k of toRemove) {
+          storage.removeItem(k);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    } else {
       getNativeCacheBridge()?.call?.('cache.clear', { prefix: 'detail_' }, () => {});
     }
     return;
   }
-  const norm = normalizeRef(idOrSlug);
-  if (!norm) {
+  const initialRefs = collectNormalizedRefs(idOrSlug);
+  if (initialRefs.length === 0) {
     return;
   }
-  const refsToPurge = new Set<string>([norm]);
-  for (const [key, entry] of detailCache.entries()) {
-    const post = entry.data;
-    if (
-      key.endsWith(`:${norm}`) ||
-      normalizeRef(post.slug) === norm ||
-      normalizeRef(post.id) === norm ||
-      normalizeRef(post._id) === norm
-    ) {
-      for (const r of collectPostRefs(post)) {
-        refsToPurge.add(r);
+  const refsToPurge = new Set<string>(initialRefs);
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const [key, entry] of detailCache.entries()) {
+      const post = entry.data;
+      const keyRef = extractCacheKeyRef(key);
+      const matches =
+        (keyRef && refsToPurge.has(keyRef)) ||
+        refsToPurge.has(normalizeRef(post.slug)) ||
+        refsToPurge.has(normalizeRef(post.id)) ||
+        refsToPurge.has(normalizeRef(post._id));
+      if (matches) {
+        if (keyRef && !refsToPurge.has(keyRef)) {
+          refsToPurge.add(keyRef);
+          expanded = true;
+        }
+        for (const r of collectPostRefs(post)) {
+          if (!refsToPurge.has(r)) {
+            refsToPurge.add(r);
+            expanded = true;
+          }
+        }
+        detailCache.delete(key);
       }
-      detailCache.delete(key);
     }
   }
-  for (const key of inFlightDetails.keys()) {
-    if (key.endsWith(`:${norm}`)) {
+  for (const key of Array.from(inFlightDetails.keys())) {
+    const keyRef = extractCacheKeyRef(key);
+    if (keyRef && refsToPurge.has(keyRef)) {
       inFlightDetails.delete(key);
     }
   }
@@ -807,6 +899,7 @@ export function invalidatePostDetailCache(idOrSlug?: string): void {
     try {
       const hashes = Array.from(refsToPurge).map((r) => `_${fnv1aHash(r)}`);
       const toRemove: string[] = [];
+      const removedPersistKeys = new Set<string>();
       for (let i = 0; i < storage.length; i += 1) {
         const k = storage.key(i);
         if (
@@ -815,11 +908,13 @@ export function invalidatePostDetailCache(idOrSlug?: string): void {
           hashes.some((suffix) => k.endsWith(suffix))
         ) {
           toRemove.push(k);
+          removedPersistKeys.add(k.slice(LOCAL_STORAGE_PREFIX.length));
         }
       }
       for (const k of toRemove) {
         storage.removeItem(k);
       }
+      prunePersistedDetailIndex(removedPersistKeys);
     } catch {
       // Ignore storage errors
     }

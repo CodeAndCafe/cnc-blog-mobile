@@ -49,8 +49,15 @@ function packLocaleEntries(
     prev = key;
   }
   const eVals = sorted.map((key) => enMap[key] ?? '');
-  const vVals = sorted.map((key) => viMap[key] ?? '');
-  const jVals = sorted.map((key) => jaMap[key] ?? '');
+  // Empty slot in vi/ja falls back to tables.en[idx] in lookupTranslation with 0 runtime cost
+  const vVals = sorted.map((key) => {
+    const v = viMap[key] ?? '';
+    return v === (enMap[key] ?? '') ? '' : v;
+  });
+  const jVals = sorted.map((key) => {
+    const j = jaMap[key] ?? '';
+    return j === (enMap[key] ?? '') ? '' : j;
+  });
   const allStrings = [...encodedKeys, ...eVals, ...vVals, ...jVals];
   const candidates = ['~', '^', '|', '\t'];
   const sep = candidates.find((c) => allStrings.every((s) => !s.includes(c))) ?? '\t';
@@ -317,7 +324,7 @@ function runCascadeSafeBiclique(
         return { k, p, v, arr, est: approxDeclBinCost(p, v) * (arr.length - 1) };
       })
       .sort((a, b) => b.est - a.est)
-      .slice(0, 160);
+      .slice(0, 260);
 
     let best: { decls: string[]; idxSet: Set<number>; gain: number } | null = null;
     for (const seed of seeds) {
@@ -335,7 +342,7 @@ function runCascadeSafeBiclique(
       };
 
       let gain = calcGain(curCost, curIdx, 1);
-      for (let step = 0; step < 24; step += 1) {
+      for (let step = 0; step < 32; step += 1) {
         const co = new Map<string, number>();
         for (const i of curIdx) {
           for (const [p, v] of editable[i].dm.entries()) {
@@ -369,7 +376,7 @@ function runCascadeSafeBiclique(
       }
     }
 
-    if (!best || best.gain < 16) break;
+    if (!best || best.gain < 24) break;
     bundles.push({ decls: best.decls, idxSet: best.idxSet });
     for (const i of best.idxSet) {
       for (const dk of best.decls) {
@@ -473,6 +480,7 @@ function optimizeCssNodes(nodes: CssStyleRuleNode[], cssSerializer: CssSerialize
       alwaysDefinedVars.has(vn) ? `var(${vn})` : full,
     );
     v = v.replace(/\b0px\b/g, '0').replace(/\b0\.(\d)/g, '.$1');
+    v = v.replace(/\s*,\s*/g, ',');
     return v;
   };
 
@@ -582,7 +590,8 @@ function optimizeCssNodes(nodes: CssStyleRuleNode[], cssSerializer: CssSerialize
     const sel = node.selectorText?.value.trim() ?? '';
     const dm = new Map<string, string>();
     for (const d of node.style ?? []) {
-      dm.set(d.name, compactVal(restoreVarValue(d)));
+      const val = compactVal(restoreVarValue(d));
+      dm.set(d.name, d.name === 'border' && val === 'none' ? '0' : val);
     }
     for (const [k, v] of Object.entries(node.variables ?? {})) {
       if (!usedVars.has(k) || inlineConstVars.has(k) || aliasVarToCanon.has(k)) continue;
@@ -772,30 +781,54 @@ function optimizeCssNodes(nodes: CssStyleRuleNode[], cssSerializer: CssSerialize
   }
 
   // Mutually exclusive .preset-* blocks on .app-shell can share identical custom props safely
-  const optPresets = runCascadeSafeBiclique(slimPresets, () => true, true, 160);
-  const optSimple = runCascadeSafeBiclique(mergeSameSel(tierSimple), canSafelyHoist, false, 650);
-  const optActive = runCascadeSafeBiclique(mergeSameSel(tierActive), () => true, false, 120);
+  const optPresets = runCascadeSafeBiclique(slimPresets, () => true, true, 220);
+  const optSimple = runCascadeSafeBiclique(mergeSameSel(tierSimple), canSafelyHoist, false, 950);
+  const optActive = runCascadeSafeBiclique(mergeSameSel(tierActive), () => true, false, 160);
   const optDarkSimple = runCascadeSafeBiclique(
     mergeSameSel(tierDarkSimple),
     canSafelyHoistDark,
     false,
-    150,
+    180,
   );
   const optA11y = runCascadeSafeBiclique(
     fusedA11y,
     (r) => !r.sel.includes('theme-light.a11y') && !r.sel.includes('theme-dark.a11y'),
     false,
-    80,
+    100,
   );
+
+  // Merge duplicate selectors in tierOther and exact-identical declaration blocks in tierDarkComplex
+  const mergedOther = mergeSameSel(tierOther);
+  const mergedDarkComplex = mergeSameSel(tierDarkComplex);
+  const fusedDarkComplex: ParsedRule[] = [];
+  const darkComplexBySig = new Map<string, ParsedRule>();
+  for (const r of mergedDarkComplex) {
+    const sig = [...r.decls.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([p, v]) => `${p}:${v}`)
+      .join(';');
+    const prev = darkComplexBySig.get(sig);
+    if (prev) {
+      const mergedSels = new Set([
+        ...prev.sel.split(',').map((s) => s.trim()),
+        ...r.sel.split(',').map((s) => s.trim()),
+      ]);
+      prev.sel = [...mergedSels].filter(Boolean).join(',');
+    } else {
+      const copy: ParsedRule = { idx: r.idx, sel: r.sel, decls: new Map(r.decls) };
+      darkComplexBySig.set(sig, copy);
+      fusedDarkComplex.push(copy);
+    }
+  }
 
   const finalRules = [
     ...tierBaseTokens.map((r) => ({ sel: r.sel, decls: [...r.decls.entries()] })),
     ...optPresets,
     ...optSimple,
-    ...tierOther.map((r) => ({ sel: r.sel, decls: [...r.decls.entries()] })),
+    ...mergedOther.map((r) => ({ sel: r.sel, decls: [...r.decls.entries()] })),
     ...optActive,
     ...optDarkSimple,
-    ...tierDarkComplex.map((r) => ({ sel: r.sel, decls: [...r.decls.entries()] })),
+    ...fusedDarkComplex.map((r) => ({ sel: r.sel, decls: [...r.decls.entries()] })),
     ...optA11y,
   ];
 
@@ -845,6 +878,35 @@ function pluginOptimizeLynxCss(): RsbuildPlugin {
   };
 }
 
+// ---------------------------------------------------------------------------
+// 3. MTS-Only Pruner for Non-Home Pure-Logic Helper Modules
+//    ReactLynx 0.129.5 requires 1:1 __snapshot_* creator parity between BTS
+//    and MTS (DefinesInjection re-injects any missing BTS snapshots into MTS,
+//    and SnapshotInstance throws if a snapshot is missing at runtime).
+//    For non-Home pure-logic helper modules (0 JSX snapshots), we guard
+//    module-level pure initializers like Set/Map tables with __MAIN_THREAD__
+//    via an Rspack loader scoped strictly to issuerLayer === 'react:main-thread'
+//    (never affecting BTS / react:background).
+// ---------------------------------------------------------------------------
+const MTS_PRUNABLE_HELPER_RE =
+  /[\\/]src[\\/](?:screens[\\/](?:auth[\\/]authValidation|newPost[\\/]draftHelpers|about[\\/]aboutFormatters)|utils[\\/]socialShare|lib[\\/](?:emojiCatalog|chatStickers|composerFsm|chatDraftStore))\.ts$/;
+
+function pluginMtsPruneHelpers(): RsbuildPlugin {
+  return {
+    name: 'cnc-mts-prune-helpers',
+    setup(api) {
+      // Annotate top-level Set/Map initializers in non-Home helper modules as
+      // pure so Rspack tree-shakes them cleanly out of react:main-thread (MTS)
+      // while preserving 100% identical runtime modules in react:background (BTS).
+      api.transform({ test: MTS_PRUNABLE_HELPER_RE }, ({ code }) =>
+        code
+          .replace(/=\s*new Set\(/g, '= /*#__PURE__*/ new Set(')
+          .replace(/=\s*new Map\(/g, '= /*#__PURE__*/ new Map('),
+      );
+    },
+  };
+}
+
 export default defineConfig({
   source: {
     entry: './src/index.tsx',
@@ -855,14 +917,20 @@ export default defineConfig({
         return `${url}?fullscreen=true`;
       },
     }),
+    // NEVER enable extractStr: @lynx-js/web-core 0.27.0 crashes on __EXTRACT_STR_IDENT_FLAG__
     pluginReactLynx({
       optimizeBundleSize: true,
     }),
     pluginSass(),
     pluginCompactLocales(),
+    pluginMtsPruneHelpers(),
     pluginOptimizeLynxCss(),
   ],
   output: {
+    sourceMap: {
+      js: false,
+      css: false,
+    },
     dataUriLimit: {
       image: 65536,
     },

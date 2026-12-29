@@ -3,6 +3,7 @@ import type { LynxViewElement } from '@lynx-js/web-core/client';
 
 export interface NativeAndroidBridge {
   getInitialPropsJson(): string;
+  getStorage?: (key: string) => string | null;
   setStorage(key: string, value: string): void;
   removeStorage(key: string): void;
   openRauthySso(url: string): void;
@@ -31,9 +32,16 @@ export interface NativeAndroidBridge {
   setIncomingCallAlert?: (active: boolean) => boolean;
   openCallInMainApp?: (payloadJson: string) => boolean;
   pickAndUploadFile?: (requestJson: string) => boolean;
+  stageMediaPick?: (requestJson: string) => boolean;
+  uploadStagedMedia?: (requestJson: string) => boolean;
+  cancelUpload?: (requestJson: string) => boolean;
+  discardStagedMedia?: (requestJson: string) => boolean;
   downloadFile?: (requestJson: string) => boolean;
   getKeyboardHeightDp?: () => number;
+  getLiveKeyboardHeightDp?: () => number;
+  setKeyboardSlotState?: (payloadJson: string) => boolean;
   hideKeyboard?: () => boolean | void;
+  hideKeyboardKeepingFocus?: () => boolean | void;
   isKeyboardVisible?: () => boolean;
   notifyWebReady?: () => void;
   getSafeAreaInsetsJson?: () => string;
@@ -65,10 +73,17 @@ declare global {
   interface Window {
     AndroidBridge?: NativeAndroidBridge;
     __CNC_KEYBOARD_HEIGHT_DP__?: number;
+    __CNC_IME_LIVE_HEIGHT_DP__?: number;
     __cncAndroidBack?: () => void;
     __cncSsoSession?: (token: string, userId: string) => void;
     __cncSafeAreaInsets?: (top: number, bottom: number) => void;
-    __cncImeInsets?: (imeBottomDp: number, imeVisible: boolean) => void;
+    __cncImeInsets?: (
+      imeBottomDp: number,
+      imeVisible: boolean,
+      liveHeightDp?: number,
+      animating?: boolean,
+      progress?: number,
+    ) => void;
     __cncOpenConversation?: (conversationId: string) => void;
     __cncCloseChatThread?: (conversationId?: string) => void;
     __cncBubbleStatusChanged?: (statusJson: string) => void;
@@ -77,6 +92,8 @@ declare global {
     __cncCallAction?: (payloadJson: string) => void;
     __cncAppResumed?: () => void;
     __cncFileUploadResult?: (payloadJson: string) => void;
+    __cncStagedMediaResult?: (payloadJson: string) => void;
+    __cncUploadProgress?: (payloadJson: string) => void;
     __cncPendingSafeArea?: { safeAreaTop: number; safeAreaBottom: number } | null;
   }
 }

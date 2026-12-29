@@ -286,7 +286,8 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0 15px;
   gap: 6px;
   border-radius: var(--radius-capsule, 999px);

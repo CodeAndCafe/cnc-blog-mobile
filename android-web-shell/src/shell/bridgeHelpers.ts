@@ -11,9 +11,19 @@ import { fallbackCopyToClipboard, isSafeHttpsUrl } from './themeSurface';
 
 type CallRingtoneModule = typeof import('../call/callRingtone');
 type FileBridgeModule = typeof import('../file/fileBridgeHelper');
+type UploadProgressListener = (payload: {
+  requestId: string;
+  loadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  stageId?: string;
+  fileIndex?: number;
+  fileCount?: number;
+}) => void;
 
 let ringtoneModulePromise: Promise<CallRingtoneModule> | null = null;
 let fileBridgeModulePromise: Promise<FileBridgeModule> | null = null;
+let pendingUploadProgressListener: UploadProgressListener | null = null;
 
 function loadRingtoneModule(): Promise<CallRingtoneModule> {
   if (!ringtoneModulePromise) {
@@ -24,9 +34,16 @@ function loadRingtoneModule(): Promise<CallRingtoneModule> {
 
 export function loadFileBridgeModule(): Promise<FileBridgeModule> {
   if (!fileBridgeModulePromise) {
-    fileBridgeModulePromise = import('../file/fileBridgeHelper');
+    fileBridgeModulePromise = import('../file/fileBridgeHelper').then((mod) => {
+      mod.setUploadProgressListener(pendingUploadProgressListener);
+      return mod;
+    });
   }
   return fileBridgeModulePromise;
+}
+
+export function isFileBridgeModuleLoaded(): boolean {
+  return fileBridgeModulePromise !== null;
 }
 
 export function lazyStartIncomingRingtone(): void {
@@ -40,6 +57,24 @@ export function lazyStopCallTone(): void {
 
 export function lazyDeliverFileUploadResult(payloadJson: string): void {
   void loadFileBridgeModule().then((mod) => mod.deliverFileUploadResult(payloadJson));
+}
+
+export function lazyDeliverStagedMediaResult(payloadJson: string): void {
+  void loadFileBridgeModule().then((mod) => mod.deliverStagedMediaResult(payloadJson));
+}
+
+export function lazyDeliverUploadProgress(payloadJson: string): void {
+  if (!fileBridgeModulePromise) return;
+  void fileBridgeModulePromise.then((mod) => mod.deliverUploadProgress(payloadJson));
+}
+
+export function lazySetUploadProgressListener(listener: UploadProgressListener | null): void {
+  pendingUploadProgressListener = listener;
+  // Never eagerly import fileBridgeHelper.ts on boot just to register a listener.
+  // Forward immediately only if a file bridge action has already loaded the module.
+  if (fileBridgeModulePromise) {
+    void fileBridgeModulePromise.then((mod) => mod.setUploadProgressListener(listener));
+  }
 }
 
 export async function lazyFilePickAndUpload(
@@ -60,6 +95,73 @@ export async function lazyFilePickAndUpload(
     return mod.requestNativeFilePickAndUpload(bridge, req);
   }
   return mod.pickAndUploadFileInBrowser(req);
+}
+
+export async function lazyStageMediaPick(
+  bridge: ExtendedAndroidBridge | undefined,
+  data: Record<string, unknown> | undefined,
+) {
+  const mod = await loadFileBridgeModule();
+  const req = mod.parseStageMediaPickRequest(data);
+  if (bridge && typeof bridge.stageMediaPick === 'function') {
+    return mod.requestNativeStageMediaPick(bridge, req);
+  }
+  return mod.stageMediaPickInBrowser(req);
+}
+
+export async function lazyUploadStagedMedia(
+  bridge: ExtendedAndroidBridge | undefined,
+  data: Record<string, unknown> | undefined,
+) {
+  const mod = await loadFileBridgeModule();
+  const req = mod.parseUploadStagedMediaRequest(data);
+  if (!req) {
+    return {
+      requestId: typeof data?.requestId === 'string' ? data.requestId : '',
+      cancelled: false,
+      ok: false,
+      error: 'invalid_request',
+    };
+  }
+  if (bridge && typeof bridge.uploadStagedMedia === 'function') {
+    return mod.requestNativeUploadStagedMedia(bridge, req);
+  }
+  return mod.uploadStagedMediaInBrowser(req);
+}
+
+export async function lazyCancelUpload(
+  bridge: ExtendedAndroidBridge | undefined,
+  data: Record<string, unknown> | undefined,
+): Promise<{ ok: boolean; cancelled: boolean }> {
+  const requestId =
+    typeof data?.requestId === 'string'
+      ? data.requestId.trim()
+      : typeof data?.uploadId === 'string'
+        ? data.uploadId.trim()
+        : '';
+  if (!requestId) return { ok: false, cancelled: false };
+  const mod = await loadFileBridgeModule();
+  if (bridge && typeof bridge.cancelUpload === 'function') {
+    return mod.requestNativeCancelUpload(bridge, requestId);
+  }
+  return mod.cancelUploadInBrowser(requestId);
+}
+
+export async function lazyDiscardStagedMedia(
+  bridge: ExtendedAndroidBridge | undefined,
+  data: Record<string, unknown> | undefined,
+): Promise<{ ok: boolean }> {
+  const stageIds = Array.isArray(data?.stageIds)
+    ? data.stageIds
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => id.trim())
+    : [];
+  if (stageIds.length === 0) return { ok: false };
+  const mod = await loadFileBridgeModule();
+  if (bridge && typeof bridge.discardStagedMedia === 'function') {
+    return mod.requestNativeDiscardStagedMedia(bridge, stageIds);
+  }
+  return mod.discardStagedMediaInBrowser(stageIds);
 }
 
 export async function lazyFileDownload(
@@ -208,6 +310,30 @@ export function dispatchInputSyncCaret(
       value: typeof data?.value === 'string' ? data.value : undefined,
       selectionStart: typeof data?.selectionStart === 'number' ? data.selectionStart : 0,
       selectionEnd: typeof data?.selectionEnd === 'number' ? data.selectionEnd : undefined,
+      inputMode:
+        data?.inputMode === 'none' || data?.inputMode === 'text' ? data.inputMode : undefined,
+      keepFocus: typeof data?.keepFocus === 'boolean' ? data.keepFocus : true,
+      scrollToCaret: typeof data?.scrollToCaret === 'boolean' ? data.scrollToCaret : true,
+      force: Boolean(data?.force),
+      forceSync: Boolean(data?.forceSync),
+      autoGrow: Boolean(data?.autoGrow),
+      minHeightPx: typeof data?.minHeightPx === 'number' ? data.minHeightPx : undefined,
+      maxHeightPx: typeof data?.maxHeightPx === 'number' ? data.maxHeightPx : undefined,
+    }) ?? { ok: false }
+  );
+}
+
+export function dispatchInputDeleteBackwardGrapheme(
+  caretController: InputCaretController | null,
+  data: Record<string, unknown> | undefined,
+) {
+  const selector =
+    typeof data?.selector === 'string' && data.selector.trim()
+      ? data.selector.trim()
+      : DEFAULT_CHAT_INPUT_SELECTOR;
+  return (
+    caretController?.deleteBackward({
+      selector,
       inputMode:
         data?.inputMode === 'none' || data?.inputMode === 'text' ? data.inputMode : undefined,
       keepFocus: typeof data?.keepFocus === 'boolean' ? data.keepFocus : true,

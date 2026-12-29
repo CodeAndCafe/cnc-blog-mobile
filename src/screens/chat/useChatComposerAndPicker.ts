@@ -1,18 +1,47 @@
 import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
 
 import {
+  clearConversationDraft,
+  getConversationDraft,
+  getPersistedPickerState,
+  hydrateChatDraftStore,
+  savePersistedPickerState,
+  setConversationDraftText,
+} from '../../lib/chatDraftStore';
+import {
+  clearRecentStickers,
   getCachedStickerPacks,
   getRecentStickerKeys,
+  hydrateRecentStickers,
   loadChatStickerPacks,
 } from '../../lib/chatStickers';
-import { getRecentEmojis, type EmojiCategoryId } from '../../lib/emojiCatalog';
 import {
-  clampCaretSelection,
+  createInitialComposerFsmSnapshot,
+  isTrayState,
+  reduceComposerFsm,
+  type ComposerFsmEffect,
+  type ComposerFsmEvent,
+  type ComposerFsmSnapshot,
+} from '../../lib/composerFsm';
+import {
+  clearRecentEmojis,
+  getRecentEmojis,
+  hydrateRecentEmojis,
+  type EmojiCategoryId,
+} from '../../lib/emojiCatalog';
+import {
+  clampGraphemeSelection,
+  deleteGraphemeBeforeCaret,
   setInputCaretMode,
   syncInputCaret,
   type CaretSelection,
 } from '../../lib/inputCaret';
-import { dismissSoftKeyboard } from '../../lib/keyboardMetrics';
+import {
+  dismissSoftKeyboard,
+  notifyHostChatSurfaceState,
+  notifyHostKeyboardSlotState,
+  type KeyboardMetricsDetail,
+} from '../../lib/keyboardMetrics';
 import type { IChatStickerPack } from '../../types/models';
 import { getChatGlobalEventEmitter } from './chatHelpers';
 import { MEMBER_FEEDBACK_DURATION_MS } from './chatTypes';
@@ -20,6 +49,10 @@ import { MEMBER_FEEDBACK_DURATION_MS } from './chatTypes';
 export interface UseChatComposerAndPickerOptions {
   isThreadOpen: boolean;
   selectedConversationId: string | null;
+  measuredKeyboardHeightDp: number;
+  liveImeHeightDp: number;
+  imeVisible: boolean;
+  threadViewportHeightPx: number;
   isAtBottomRef: { current: boolean };
   scheduleKeyboardPinToBottom: () => void;
   onDismissThreadOverlays: () => void;
@@ -28,29 +61,52 @@ export interface UseChatComposerAndPickerOptions {
 export function useChatComposerAndPicker({
   isThreadOpen,
   selectedConversationId,
+  measuredKeyboardHeightDp,
+  liveImeHeightDp,
+  imeVisible,
+  threadViewportHeightPx,
   isAtBottomRef,
   scheduleKeyboardPinToBottom,
   onDismissThreadOverlays,
 }: UseChatComposerAndPickerOptions) {
+  const initialPicker = getPersistedPickerState();
+  const [fsm, setFsm] = useState<ComposerFsmSnapshot>(() =>
+    createInitialComposerFsmSnapshot({
+      measuredKeyboardHeightDp,
+      viewportHeightPx: threadViewportHeightPx,
+      activeTrayTab: initialPicker.tab,
+      imeVisible,
+    }),
+  );
+  const fsmRef = useRef<ComposerFsmSnapshot>(fsm);
+  fsmRef.current = fsm;
+
   const [messageDraft, setMessageDraft] = useState<string>('');
-  const [emojiPickerOpen, setEmojiPickerOpen] = useState<boolean>(false);
-  const [pickerTab, setPickerTab] = useState<'emoji' | 'sticker'>('emoji');
-  const [emojiCategory, setEmojiCategory] = useState<EmojiCategoryId>('smileys');
+  const [emojiCategory, setEmojiCategoryState] = useState<EmojiCategoryId>(
+    initialPicker.emojiCategory,
+  );
   const [recentEmojis, setRecentEmojis] = useState<string[]>(() => getRecentEmojis());
   const [stickerPacks, setStickerPacks] = useState<IChatStickerPack[]>(() =>
     getCachedStickerPacks(),
   );
-  const [activeStickerPackId, setActiveStickerPackId] = useState<string>('capybara');
+  const [activeStickerPackId, setActiveStickerPackIdState] = useState<string>(
+    initialPicker.stickerPackId,
+  );
   const [recentStickerKeys, setRecentStickerKeys] = useState<string[]>(() =>
     getRecentStickerKeys(),
   );
+  const [pickerSearchQuery, setPickerSearchQuery] = useState<string>('');
   const [stickerCooldownRemainingMs, setStickerCooldownRemainingMs] = useState<number>(0);
   const [stickerFeedback, setStickerFeedback] = useState<string | null>(null);
-  const [reactionPickerMessageId, setReactionPickerMessageId] = useState<string | null>(null);
-  const [composerFocused, setComposerFocused] = useState<boolean>(false);
-  const [composerActionsCollapsed, setComposerActionsCollapsed] = useState<boolean>(false);
   const [composerSelection, setComposerSelection] = useState<CaretSelection | null>(null);
   const [composerSelectionVersion, setComposerSelectionVersion] = useState<number>(0);
+
+  const emojiPickerOpen = isTrayState(fsm.state);
+  const pickerTab = fsm.activeTrayTab;
+  const reactionPickerMessageId = fsm.reactionTargetMessageId;
+  const composerFocused = fsm.composerFocused;
+  const composerActionsCollapsed = fsm.actionsCollapsed;
+  const isTraySearchActive = fsm.state === 'tray_search';
 
   const emojiPickerOpenRef = useRef<boolean>(emojiPickerOpen);
   emojiPickerOpenRef.current = emojiPickerOpen;
@@ -58,10 +114,12 @@ export function useChatComposerAndPicker({
   reactionPickerMessageIdRef.current = reactionPickerMessageId;
   const messageDraftRef = useRef<string>(messageDraft);
   messageDraftRef.current = messageDraft;
+  const selectedConvIdRef = useRef<string | null>(selectedConversationId);
+  selectedConvIdRef.current = selectedConversationId;
   const composerSelectionRef = useRef<CaretSelection>({ start: 0, end: 0 });
   const composerSelectionKnownRef = useRef<boolean>(false);
   const stickerCooldownUntilRef = useRef<number>(0);
-  const stickerCooldownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const stickerCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stickerFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const getEffectiveComposerSelection = useCallback((draft: string): CaretSelection => {
@@ -69,12 +127,180 @@ export function useChatComposerAndPicker({
     if (!composerSelectionKnownRef.current) {
       return { start: draft.length, end: draft.length };
     }
-    return clampCaretSelection(composerSelectionRef.current, draft.length);
+    return clampGraphemeSelection(draft, composerSelectionRef.current);
+  }, []);
+
+  const executeFsmEffects = useCallback(
+    (effects: readonly ComposerFsmEffect[], draftSnapshot: string, caretSnapshot: CaretSelection) => {
+      'background only';
+      for (let i = 0; i < effects.length; i += 1) {
+        const effect = effects[i];
+        switch (effect.type) {
+          case 'SET_CARET_MODE':
+            setInputCaretMode({
+              selector: '#chat-message-input',
+              inputMode: effect.inputMode,
+              keepFocus: effect.keepFocus,
+              reopenKeyboard: effect.reopenKeyboard,
+              preserveExistingSelection: effect.preserveExistingSelection,
+              ...(effect.keepFocus
+                ? {
+                    value: draftSnapshot,
+                    selectionStart: caretSnapshot.start,
+                    selectionEnd: caretSnapshot.end,
+                  }
+                : {}),
+            });
+            break;
+          case 'DISMISS_KEYBOARD':
+            dismissSoftKeyboard(
+              '#chat-message-input',
+              effect.keepCaretFocus
+                ? {
+                    keepCaretFocus: true,
+                    value: draftSnapshot,
+                    selectionStart: caretSnapshot.start,
+                    selectionEnd: caretSnapshot.end,
+                  }
+                : undefined,
+            );
+            break;
+          case 'SYNC_SLOT_STATE':
+            notifyHostKeyboardSlotState({
+              state: effect.state,
+              trayHeightDp: effect.trayHeightDp,
+              bottomSlotHeightDp: effect.bottomSlotHeightDp,
+            });
+            break;
+          case 'PIN_BOTTOM_IF_AT_BOTTOM':
+            if (isAtBottomRef.current) {
+              scheduleKeyboardPinToBottom();
+            }
+            break;
+        }
+      }
+    },
+    [isAtBottomRef, scheduleKeyboardPinToBottom],
+  );
+
+  const dispatchFsm = useCallback(
+    (event: ComposerFsmEvent): ComposerFsmSnapshot => {
+      'background only';
+      const current = fsmRef.current;
+      const { next, effects } = reduceComposerFsm(current, event);
+      fsmRef.current = next;
+      emojiPickerOpenRef.current = isTrayState(next.state);
+      reactionPickerMessageIdRef.current = next.reactionTargetMessageId;
+      if (next !== current) {
+        setFsm(next);
+      }
+      if (effects.length > 0) {
+        const draftSnapshot = messageDraftRef.current;
+        const caretSnapshot = getEffectiveComposerSelection(draftSnapshot);
+        executeFsmEffects(effects, draftSnapshot, caretSnapshot);
+      }
+      return next;
+    },
+    [executeFsmEffects, getEffectiveComposerSelection],
+  );
+
+  // Sync live keyboard metrics & viewport height into FSM for atomic bottom-slot math.
+  useEffect(() => {
+    'background only';
+    dispatchFsm({
+      type: 'IME_METRICS',
+      visible: imeVisible,
+      heightDp: measuredKeyboardHeightDp,
+      liveHeightDp: liveImeHeightDp,
+      viewportHeightPx: threadViewportHeightPx,
+    });
+  }, [imeVisible, measuredKeyboardHeightDp, liveImeHeightDp, threadViewportHeightPx, dispatchFsm]);
+
+  const handleKeyboardMetricsForFsm = useCallback(
+    (metrics: KeyboardMetricsDetail) => {
+      'background only';
+      dispatchFsm({
+        type: 'IME_METRICS',
+        visible: metrics.visible,
+        heightDp: metrics.heightDp,
+        liveHeightDp: metrics.liveHeightDp,
+        animating: metrics.animating,
+        viewportHeightPx: metrics.viewportHeight,
+      });
+    },
+    [dispatchFsm],
+  );
+
+  // Notify host shell about active chat thread / tray surface state for WinterSnowfall layering.
+  useEffect(() => {
+    'background only';
+    notifyHostChatSurfaceState({
+      inChatThread: isThreadOpen,
+      trayOpen: emojiPickerOpen,
+    });
+    return () => {
+      'background only';
+      if (!isThreadOpen) {
+        notifyHostChatSurfaceState({ inChatThread: false, trayOpen: false });
+      }
+    };
+  }, [isThreadOpen, emojiPickerOpen]);
+
+  // Hydrate persistent recents, drafts, and picker state from NativeStorage on BTS start.
+  useEffect(() => {
+    'background only';
+    let cancelled = false;
+    void Promise.all([
+      hydrateRecentEmojis(),
+      hydrateRecentStickers(),
+      hydrateChatDraftStore(),
+    ]).then(([emojis, stickers, store]) => {
+      'background only';
+      if (cancelled) {
+        return;
+      }
+      if (emojis.length > 0) {
+        setRecentEmojis(emojis);
+      }
+      if (stickers.length > 0) {
+        setRecentStickerKeys(stickers);
+      }
+      if (store.pickerState) {
+        dispatchFsm({ type: 'HYDRATE_TRAY_TAB', tab: store.pickerState.tab });
+        setEmojiCategoryState(store.pickerState.emojiCategory);
+        setActiveStickerPackIdState(store.pickerState.stickerPackId);
+      }
+      const convId = selectedConvIdRef.current;
+      if (convId && !messageDraftRef.current) {
+        const persisted = store.drafts[convId];
+        if (persisted?.text) {
+          messageDraftRef.current = persisted.text;
+          setMessageDraft(persisted.text);
+          dispatchFsm({ type: 'DRAFT_CHANGED', hasText: true });
+        }
+      }
+    });
+    return () => {
+      'background only';
+      cancelled = true;
+    };
+  }, [dispatchFsm]);
+
+  const setEmojiCategory = useCallback((cat: EmojiCategoryId) => {
+    'background only';
+    setEmojiCategoryState(cat);
+    savePersistedPickerState({ emojiCategory: cat });
+  }, []);
+
+  const setActiveStickerPackId = useCallback((packId: string) => {
+    'background only';
+    setActiveStickerPackIdState(packId);
+    savePersistedPickerState({ stickerPackId: packId });
   }, []);
 
   const handleComposerSelectionChange = useCallback((nextSelection: CaretSelection) => {
     'background only';
-    const clamped = clampCaretSelection(nextSelection, messageDraftRef.current.length);
+    const clamped = clampGraphemeSelection(messageDraftRef.current, nextSelection);
     composerSelectionRef.current = clamped;
     composerSelectionKnownRef.current = true;
   }, []);
@@ -95,99 +321,68 @@ export function useChatComposerAndPicker({
         inputMode: 'none',
         keepFocus: true,
         scrollToCaret: true,
+        forceSync: true,
       });
     }
   }, []);
 
-  const handleDraftChange = useCallback((next: string) => {
-    'background only';
-    messageDraftRef.current = next;
-    setMessageDraft(next);
-  }, []);
+  const handleDraftChange = useCallback(
+    (next: string) => {
+      'background only';
+      messageDraftRef.current = next;
+      setMessageDraft(next);
+      const convId = selectedConvIdRef.current;
+      if (convId) {
+        setConversationDraftText(convId, next);
+      }
+      dispatchFsm({ type: 'DRAFT_CHANGED', hasText: next.trim().length > 0 });
+    },
+    [dispatchFsm],
+  );
 
   const handleComposerInputChange = useCallback(
     (next: string) => {
       'background only';
       handleDraftChange(next);
-      if (next.length > 0) {
-        setComposerActionsCollapsed(true);
-      }
     },
     [handleDraftChange],
   );
 
+  const handleCompositionChange = useCallback(
+    (isComposing: boolean) => {
+      'background only';
+      dispatchFsm({ type: isComposing ? 'COMPOSITION_START' : 'COMPOSITION_END' });
+    },
+    [dispatchFsm],
+  );
+
   const handleExpandComposerActions = useCallback(() => {
     'background only';
-    setComposerActionsCollapsed(false);
-  }, []);
+    dispatchFsm({ type: 'EXPAND_ACTIONS' });
+  }, [dispatchFsm]);
 
   const handleComposerInputWrapTap = useCallback(() => {
     'background only';
     if (!emojiPickerOpenRef.current) {
       return;
     }
-    const wasComposerTray = !reactionPickerMessageIdRef.current;
     const currentDraft = messageDraftRef.current;
     const caret = getEffectiveComposerSelection(currentDraft);
-    emojiPickerOpenRef.current = false;
-    reactionPickerMessageIdRef.current = null;
-    setEmojiPickerOpen(false);
-    setReactionPickerMessageId(null);
-    setComposerFocused(true);
-    setComposerActionsCollapsed(true);
-    if (wasComposerTray) {
-      setComposerSelection(caret);
-      setComposerSelectionVersion((v) => v + 1);
-      setInputCaretMode({
-        selector: '#chat-message-input',
-        inputMode: 'text',
-        keepFocus: true,
-        reopenKeyboard: true,
-        preserveExistingSelection: true,
-        value: currentDraft,
-        selectionStart: caret.start,
-        selectionEnd: caret.end,
-      });
-    }
-    if (isAtBottomRef.current) {
-      scheduleKeyboardPinToBottom();
-    }
-  }, [getEffectiveComposerSelection, isAtBottomRef, scheduleKeyboardPinToBottom]);
+    setPickerSearchQuery('');
+    setComposerSelection(caret);
+    setComposerSelectionVersion((v) => v + 1);
+    dispatchFsm({ type: 'TAP_INPUT_DIRECT' });
+  }, [dispatchFsm, getEffectiveComposerSelection]);
 
   const handleComposerFocus = useCallback(() => {
     'background only';
-    setComposerFocused(true);
-    setComposerActionsCollapsed(true);
-    if (emojiPickerOpenRef.current) {
-      // While the composer Emoji/Sticker tray is open, #chat-message-input intentionally stays
-      // focused in inputMode="none" to keep the blinking caret alive. Spurious focus events
-      // must NEVER close the composer tray; genuine input taps dismiss it via
-      // handleComposerInputWrapTap / composerInputRestoreKeyboard.
-      if (!reactionPickerMessageIdRef.current) {
-        return;
-      }
-      emojiPickerOpenRef.current = false;
-      reactionPickerMessageIdRef.current = null;
-      setEmojiPickerOpen(false);
-      setReactionPickerMessageId(null);
-    }
-    if (isAtBottomRef.current) {
-      scheduleKeyboardPinToBottom();
-    }
-  }, [isAtBottomRef, scheduleKeyboardPinToBottom]);
+    dispatchFsm({ type: 'FOCUS_INPUT' });
+  }, [dispatchFsm]);
 
   const handleComposerBlur = useCallback(() => {
     'background only';
-    if (emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current) {
-      setComposerFocused(true);
-      setComposerActionsCollapsed(true);
-      return;
-    }
-    setComposerFocused(false);
-    if (messageDraftRef.current.trim().length === 0) {
-      setComposerActionsCollapsed(false);
-    }
-  }, []);
+    dispatchFsm({ type: 'BLUR_INPUT' });
+  }, [dispatchFsm]);
 
   const showStickerFeedback = useCallback((message: string) => {
     'background only';
@@ -207,116 +402,50 @@ export function useChatComposerAndPicker({
     const safeMs = Math.max(200, Math.round(durationMs));
     const until = Date.now() + safeMs;
     stickerCooldownUntilRef.current = Math.max(stickerCooldownUntilRef.current, until);
-    setStickerCooldownRemainingMs(Math.max(0, stickerCooldownUntilRef.current - Date.now()));
-    if (stickerCooldownIntervalRef.current !== null) {
-      clearInterval(stickerCooldownIntervalRef.current);
+    const remaining = Math.max(0, stickerCooldownUntilRef.current - Date.now());
+    setStickerCooldownRemainingMs(remaining);
+    if (stickerCooldownTimerRef.current !== null) {
+      clearTimeout(stickerCooldownTimerRef.current);
     }
-    stickerCooldownIntervalRef.current = setInterval(() => {
+    stickerCooldownTimerRef.current = setTimeout(() => {
       'background only';
-      const remaining = Math.max(0, stickerCooldownUntilRef.current - Date.now());
-      setStickerCooldownRemainingMs(remaining);
-      if (remaining <= 0 && stickerCooldownIntervalRef.current !== null) {
-        clearInterval(stickerCooldownIntervalRef.current);
-        stickerCooldownIntervalRef.current = null;
-      }
-    }, 100);
+      stickerCooldownTimerRef.current = null;
+      const left = Math.max(0, stickerCooldownUntilRef.current - Date.now());
+      setStickerCooldownRemainingMs(left);
+    }, remaining);
   }, []);
 
   const closeEmojiPicker = useCallback(() => {
     'background only';
-    const wasComposerTray =
-      emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current;
-    emojiPickerOpenRef.current = false;
-    reactionPickerMessageIdRef.current = null;
-    setEmojiPickerOpen(false);
-    setReactionPickerMessageId(null);
-    if (wasComposerTray) {
-      setInputCaretMode({
-        selector: '#chat-message-input',
-        inputMode: 'text',
-        keepFocus: false,
-      });
-      setComposerFocused(false);
-      if (messageDraftRef.current.trim().length === 0) {
-        setComposerActionsCollapsed(false);
-      }
-    }
-  }, []);
+    setPickerSearchQuery('');
+    dispatchFsm({ type: 'CLOSE_TRAY', keepFocus: false });
+  }, [dispatchFsm]);
 
   const handleToggleComposerEmojiPicker = useCallback(() => {
     'background only';
     onDismissThreadOverlays();
     const wasComposerTrayOpen =
       emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current;
-    reactionPickerMessageIdRef.current = null;
-    setReactionPickerMessageId(null);
     const currentDraft = messageDraftRef.current;
     const caret = getEffectiveComposerSelection(currentDraft);
-    if (wasComposerTrayOpen) {
-      emojiPickerOpenRef.current = false;
-      setEmojiPickerOpen(false);
-      setComposerFocused(true);
-      setComposerActionsCollapsed(true);
-      setComposerSelection(caret);
-      setComposerSelectionVersion((v) => v + 1);
-      setInputCaretMode({
-        selector: '#chat-message-input',
-        inputMode: 'text',
-        keepFocus: true,
-        reopenKeyboard: true,
-        preserveExistingSelection: false,
-        value: currentDraft,
-        selectionStart: caret.start,
-        selectionEnd: caret.end,
-      });
-      return;
+    setPickerSearchQuery('');
+    if (!wasComposerTrayOpen) {
+      const recents = getRecentEmojis();
+      setRecentEmojis(recents);
+      setRecentStickerKeys(getRecentStickerKeys());
     }
-    const recents = getRecentEmojis();
-    setRecentEmojis(recents);
-    setRecentStickerKeys(getRecentStickerKeys());
-    setEmojiCategory(recents.length > 0 ? 'recent' : 'smileys');
-    emojiPickerOpenRef.current = true;
-    setComposerFocused(true);
-    setComposerActionsCollapsed(true);
     setComposerSelection(caret);
     setComposerSelectionVersion((v) => v + 1);
-    dismissSoftKeyboard('#chat-message-input', {
-      keepCaretFocus: true,
-      value: currentDraft,
-      selectionStart: caret.start,
-      selectionEnd: caret.end,
-    });
-    setEmojiPickerOpen(true);
-    isAtBottomRef.current = true;
-    scheduleKeyboardPinToBottom();
-  }, [
-    getEffectiveComposerSelection,
-    isAtBottomRef,
-    onDismissThreadOverlays,
-    scheduleKeyboardPinToBottom,
-  ]);
+    dispatchFsm({ type: 'TOGGLE_TRAY' });
+  }, [dispatchFsm, getEffectiveComposerSelection, onDismissThreadOverlays]);
 
   const handleSelectPickerTab = useCallback(
     (nextTab: 'emoji' | 'sticker') => {
       'background only';
-      setPickerTab(nextTab);
-      if (emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current) {
-        const currentDraft = messageDraftRef.current;
-        const caret = getEffectiveComposerSelection(currentDraft);
-        setComposerFocused(true);
-        setComposerActionsCollapsed(true);
-        setInputCaretMode({
-          selector: '#chat-message-input',
-          inputMode: 'none',
-          keepFocus: true,
-          dismissSoftKeyboard: false,
-          value: currentDraft,
-          selectionStart: caret.start,
-          selectionEnd: caret.end,
-        });
-      }
+      savePersistedPickerState({ tab: nextTab });
+      dispatchFsm({ type: 'SELECT_TRAY_TAB', tab: nextTab });
     },
-    [getEffectiveComposerSelection],
+    [dispatchFsm],
   );
 
   const handleOpenReactionEmojiPicker = useCallback(
@@ -324,54 +453,155 @@ export function useChatComposerAndPicker({
       'background only';
       const recents = getRecentEmojis();
       setRecentEmojis(recents);
-      setEmojiCategory(recents.length > 0 ? 'recent' : 'smileys');
-      setPickerTab('emoji');
+      setPickerSearchQuery('');
       onDismissThreadOverlays();
-      reactionPickerMessageIdRef.current = messageId;
-      emojiPickerOpenRef.current = true;
-      setInputCaretMode({
-        selector: '#chat-message-input',
-        inputMode: 'text',
-        keepFocus: false,
-      });
-      dismissSoftKeyboard('#chat-message-input');
-      setReactionPickerMessageId(messageId);
-      setEmojiPickerOpen(true);
+      dispatchFsm({ type: 'OPEN_REACTION_TRAY', messageId });
     },
-    [onDismissThreadOverlays],
+    [dispatchFsm, onDismissThreadOverlays],
+  );
+
+  const handleEnterTraySearch = useCallback(() => {
+    'background only';
+    dispatchFsm({ type: 'ENTER_TRAY_SEARCH' });
+  }, [dispatchFsm]);
+
+  const handleExitTraySearch = useCallback(() => {
+    'background only';
+    setPickerSearchQuery('');
+    dispatchFsm({ type: 'EXIT_TRAY_SEARCH' });
+  }, [dispatchFsm]);
+
+  const handleBackspaceGrapheme = useCallback(() => {
+    'background only';
+    const currentDraft = messageDraftRef.current;
+    const currentSelection = getEffectiveComposerSelection(currentDraft);
+    const { nextValue, nextCaret, deleted } = deleteGraphemeBeforeCaret(
+      currentDraft,
+      currentSelection,
+    );
+    if (!deleted) {
+      return;
+    }
+    const nextSelection: CaretSelection = { start: nextCaret, end: nextCaret };
+    composerSelectionRef.current = nextSelection;
+    composerSelectionKnownRef.current = true;
+    setComposerSelection(nextSelection);
+    setComposerSelectionVersion((v) => v + 1);
+    handleDraftChange(nextValue);
+    const keepTrayFocusMode =
+      emojiPickerOpenRef.current && !reactionPickerMessageIdRef.current;
+    syncInputCaret({
+      selector: '#chat-message-input',
+      value: nextValue,
+      selectionStart: nextCaret,
+      selectionEnd: nextCaret,
+      inputMode: keepTrayFocusMode ? 'none' : 'text',
+      keepFocus: true,
+      scrollToCaret: true,
+      forceSync: true,
+    });
+  }, [getEffectiveComposerSelection, handleDraftChange]);
+
+  const handleClearRecentEmojis = useCallback(() => {
+    'background only';
+    setRecentEmojis(clearRecentEmojis());
+  }, []);
+
+  const handleClearRecentStickers = useCallback(() => {
+    'background only';
+    setRecentStickerKeys(clearRecentStickers());
+  }, []);
+
+  const restoreConversationDraftText = useCallback(
+    (conversationId: string | null) => {
+      'background only';
+      const nextText = conversationId ? getConversationDraft(conversationId).text : '';
+      messageDraftRef.current = nextText;
+      setMessageDraft(nextText);
+      const endSelection = { start: nextText.length, end: nextText.length };
+      composerSelectionRef.current = endSelection;
+      composerSelectionKnownRef.current = false;
+      setComposerSelection(null);
+      setPickerSearchQuery('');
+      setStickerFeedback(null);
+      dispatchFsm({ type: 'RESET', keepPersistedTab: true });
+      if (nextText.trim().length > 0) {
+        dispatchFsm({ type: 'DRAFT_CHANGED', hasText: true });
+      }
+    },
+    [dispatchFsm],
   );
 
   const resetComposerAndPicker = useCallback(
     (clearDraft: boolean) => {
       'background only';
       if (clearDraft) {
+        const convId = selectedConvIdRef.current;
+        if (convId) {
+          clearConversationDraft(convId);
+        }
         messageDraftRef.current = '';
         setMessageDraft('');
       }
       resetComposerSelection(false);
-      emojiPickerOpenRef.current = false;
-      reactionPickerMessageIdRef.current = null;
-      setEmojiPickerOpen(false);
-      setReactionPickerMessageId(null);
-      setInputCaretMode({
-        selector: '#chat-message-input',
-        inputMode: 'text',
-        keepFocus: false,
-      });
-      setComposerFocused(false);
-      setComposerActionsCollapsed(false);
+      setPickerSearchQuery('');
       setStickerFeedback(null);
+      dispatchFsm({ type: 'RESET', keepPersistedTab: true });
     },
-    [resetComposerSelection],
+    [dispatchFsm, resetComposerSelection],
+  );
+
+  const setEmojiPickerOpenCompat = useCallback(
+    (open: boolean) => {
+      'background only';
+      if (!open) {
+        dispatchFsm({ type: 'CLOSE_TRAY', keepFocus: false });
+      } else if (!emojiPickerOpenRef.current) {
+        dispatchFsm({ type: 'TOGGLE_TRAY' });
+      }
+    },
+    [dispatchFsm],
+  );
+
+  const setReactionPickerMessageIdCompat = useCallback(
+    (msgId: string | null) => {
+      'background only';
+      if (msgId) {
+        dispatchFsm({ type: 'OPEN_REACTION_TRAY', messageId: msgId });
+      } else if (reactionPickerMessageIdRef.current) {
+        dispatchFsm({ type: 'CLOSE_TRAY', keepFocus: false });
+      }
+    },
+    [dispatchFsm],
+  );
+
+  const setComposerFocusedCompat = useCallback(
+    (focused: boolean) => {
+      'background only';
+      dispatchFsm({ type: focused ? 'FOCUS_INPUT' : 'BLUR_INPUT' });
+    },
+    [dispatchFsm],
+  );
+
+  const setComposerActionsCollapsedCompat = useCallback(
+    (collapsed: boolean) => {
+      'background only';
+      if (!collapsed) {
+        dispatchFsm({ type: 'EXPAND_ACTIONS' });
+      } else {
+        dispatchFsm({ type: 'DRAFT_CHANGED', hasText: true });
+      }
+    },
+    [dispatchFsm],
   );
 
   useEffect(() => {
     'background only';
     return () => {
       'background only';
-      if (stickerCooldownIntervalRef.current !== null) {
-        clearInterval(stickerCooldownIntervalRef.current);
-        stickerCooldownIntervalRef.current = null;
+      if (stickerCooldownTimerRef.current !== null) {
+        clearTimeout(stickerCooldownTimerRef.current);
+        stickerCooldownTimerRef.current = null;
       }
       if (stickerFeedbackTimerRef.current !== null) {
         clearTimeout(stickerFeedbackTimerRef.current);
@@ -449,10 +679,10 @@ export function useChatComposerAndPicker({
     handleComposerInputWrapTap,
   ]);
 
-  // Lazy-load shared sticker catalog once when opening the Sticker tab
+  // Lazy-load shared sticker catalog once when opening the Sticker tab or searching
   useEffect(() => {
     'background only';
-    if (!emojiPickerOpen || pickerTab !== 'sticker') {
+    if (!emojiPickerOpen || (pickerTab !== 'sticker' && !pickerSearchQuery.trim())) {
       return;
     }
     let cancelled = false;
@@ -462,7 +692,7 @@ export function useChatComposerAndPicker({
         return;
       }
       setStickerPacks(packs);
-      setActiveStickerPackId((prev) =>
+      setActiveStickerPackIdState((prev) =>
         packs.some((pack) => pack.id === prev) ? prev : packs[0].id,
       );
     });
@@ -470,16 +700,22 @@ export function useChatComposerAndPicker({
       'background only';
       cancelled = true;
     };
-  }, [emojiPickerOpen, pickerTab]);
+  }, [emojiPickerOpen, pickerTab, pickerSearchQuery]);
 
   return {
+    fsm,
+    dispatchFsm,
+    handleKeyboardMetricsForFsm,
     messageDraft,
     setMessageDraft,
     messageDraftRef,
     emojiPickerOpen,
-    setEmojiPickerOpen,
+    setEmojiPickerOpen: setEmojiPickerOpenCompat,
     emojiPickerOpenRef,
     pickerTab,
+    isTraySearchActive,
+    pickerSearchQuery,
+    setPickerSearchQuery,
     emojiCategory,
     setEmojiCategory,
     recentEmojis,
@@ -494,12 +730,12 @@ export function useChatComposerAndPicker({
     stickerFeedback,
     setStickerFeedback,
     reactionPickerMessageId,
-    setReactionPickerMessageId,
+    setReactionPickerMessageId: setReactionPickerMessageIdCompat,
     reactionPickerMessageIdRef,
     composerFocused,
-    setComposerFocused,
+    setComposerFocused: setComposerFocusedCompat,
     composerActionsCollapsed,
-    setComposerActionsCollapsed,
+    setComposerActionsCollapsed: setComposerActionsCollapsedCompat,
     composerSelection,
     setComposerSelection,
     composerSelectionVersion,
@@ -511,16 +747,23 @@ export function useChatComposerAndPicker({
     resetComposerSelection,
     handleDraftChange,
     handleComposerInputChange,
+    handleCompositionChange,
     handleExpandComposerActions,
     handleComposerInputWrapTap,
     handleComposerFocus,
     handleComposerBlur,
+    handleBackspaceGrapheme,
+    handleEnterTraySearch,
+    handleExitTraySearch,
+    handleClearRecentEmojis,
+    handleClearRecentStickers,
     showStickerFeedback,
     startStickerCooldown,
     closeEmojiPicker,
     handleToggleComposerEmojiPicker,
     handleSelectPickerTab,
     handleOpenReactionEmojiPicker,
+    restoreConversationDraftText,
     resetComposerAndPicker,
   };
 }

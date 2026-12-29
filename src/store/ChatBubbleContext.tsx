@@ -18,7 +18,7 @@ import {
   type NativeChatBubbleStatus,
   type OpenNativeBubbleResult,
 } from '../types/models';
-import { useApp } from './AppContext';
+import { useAuth, useChatStore, useNavigation, useThemeLocale } from './AppContext';
 import {
   callBridgeAsync,
   createMainThreadChatBubbleContext,
@@ -54,7 +54,10 @@ export function ChatBubbleProvider({ children }: ChatBubbleProviderProps) {
     );
   }
 
-  const { auth, isBubbleMode, chatConversations, chatMessagesByConversation, t } = useApp();
+  const auth = useAuth();
+  const { t } = useThemeLocale();
+  const { isBubbleMode } = useNavigation();
+  const { chatConversations, chatMessagesByConversation } = useChatStore();
 
   const [preferences, setPreferencesState] = useState<ChatBubblePreferences>(() =>
     readPersistedPreferences(),

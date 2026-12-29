@@ -1,14 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from '@lynx-js/react';
 
-import {
-  subscribeChatStream,
-  type ChatStreamSubscription,
-} from '../../api/callsAndStream';
+import type { ChatStreamSubscription } from '../../api/callsAndStream';
 import {
   createDirectConversation,
   forwardPostToChat,
   getChatConversations,
-  getChatMessages,
   getChatUsers,
   markChatConversationRead,
   pickAndUploadGroupAvatar as apiPickAndUploadGroupAvatar,
@@ -40,6 +36,8 @@ import {
   replaceOptimisticMessageInList,
   sortConversations,
 } from './chatReconciliation';
+import type { RefreshChatConversationsOptions } from './types';
+import { useAppChatStream } from './useAppChatStream';
 import { useAppPresenceAndResume } from './useAppPresenceAndResume';
 
 export interface UseAppChatStateParams {
@@ -50,6 +48,8 @@ export interface UseAppChatStateParams {
   userRef: { current: IUserProfile | null };
   localeRef: { current: LanguageCode };
   isBubbleMode: boolean;
+  startupReady: boolean;
+  onForceStartupReady: () => void;
   t: (key: string, params?: Record<string, string | number>) => string;
   setNotificationsOpen: (open: boolean) => void;
   navigateAuth: (screen: AuthScreenName) => void;
@@ -67,6 +67,8 @@ export function useAppChatState({
   userRef,
   localeRef,
   isBubbleMode,
+  startupReady,
+  onForceStartupReady,
   t,
   setNotificationsOpen,
   navigateAuth,
@@ -111,6 +113,7 @@ export function useAppChatState({
     promise: Promise<void>;
   } | null>(null);
   const chatListRequestSeqRef = useRef<number>(0);
+  const lastChatListSuccessRef = useRef<{ token: string; at: number }>({ token: '', at: 0 });
 
   const subscribeCallEvents = useCallback(
     (listener: (payload: ChatStreamPayload) => void) => {
@@ -149,6 +152,7 @@ export function useAppChatState({
     }
     chatListRequestSeqRef.current += 1;
     chatListInFlightRef.current = null;
+    lastChatListSuccessRef.current = { token: '', at: 0 };
     chatListErrorRef.current = null;
     setChatListError(null);
     setChatConversations([]);
@@ -165,8 +169,22 @@ export function useAppChatState({
   }, [setForwardModalHint, setForwardModalPost]);
 
   const loadChatConversations = useCallback(
-    async (activeToken: string, options?: { force?: boolean }): Promise<void> => {
+    async (
+      activeToken: string,
+      options?: RefreshChatConversationsOptions,
+    ): Promise<void> => {
       if (!activeToken) {
+        return;
+      }
+      if (
+        !options?.force &&
+        options?.maxAgeMs &&
+        options.maxAgeMs > 0 &&
+        chatListErrorRef.current === null &&
+        lastChatListSuccessRef.current.token === activeToken &&
+        lastChatListSuccessRef.current.at > 0 &&
+        Date.now() - lastChatListSuccessRef.current.at < options.maxAgeMs
+      ) {
         return;
       }
       if (
@@ -188,6 +206,7 @@ export function useAppChatState({
           if (tokenRef.current !== activeToken || chatListRequestSeqRef.current !== seq) {
             return;
           }
+          lastChatListSuccessRef.current = { token: activeToken, at: Date.now() };
           setChatConversations(sortConversations(res.conversations));
           setTotalUnreadChat(res.totalUnread);
           const seededPresence = collectPresenceEntriesFromConversations(res.conversations);
@@ -200,6 +219,7 @@ export function useAppChatState({
           if (tokenRef.current !== activeToken || chatListRequestSeqRef.current !== seq) {
             return;
           }
+          lastChatListSuccessRef.current = { token: '', at: 0 };
           const message =
             err instanceof Error && err.message.trim().length > 0
               ? err.message.trim()
@@ -222,18 +242,22 @@ export function useAppChatState({
     [localeRef, tokenRef],
   );
 
-  const refreshChatConversations = useCallback(async (): Promise<void> => {
-    if (!token) {
-      chatListRequestSeqRef.current += 1;
-      chatListInFlightRef.current = null;
-      chatListErrorRef.current = null;
-      setChatListError(null);
-      setChatConversations([]);
-      setTotalUnreadChat(0);
-      return;
-    }
-    await loadChatConversations(token);
-  }, [token, loadChatConversations]);
+  const refreshChatConversations = useCallback(
+    async (options?: RefreshChatConversationsOptions): Promise<void> => {
+      if (!token) {
+        chatListRequestSeqRef.current += 1;
+        chatListInFlightRef.current = null;
+        lastChatListSuccessRef.current = { token: '', at: 0 };
+        chatListErrorRef.current = null;
+        setChatListError(null);
+        setChatConversations([]);
+        setTotalUnreadChat(0);
+        return;
+      }
+      await loadChatConversations(token, options);
+    },
+    [token, loadChatConversations],
+  );
 
   const syncConversationNicknamesToMessages = useCallback((conversation: IChatConversation) => {
     if (!conversation.id || conversation.kind !== 'group') {
@@ -519,10 +543,19 @@ export function useAppChatState({
         navigateAuth('login');
         return;
       }
+      onForceStartupReady();
       setForwardModalPost(post);
       setForwardModalHint(hint);
     },
-    [token, navigateAuth, setExternalSharePost, setForwardModalHint, setForwardModalPost, setNotificationsOpen],
+    [
+      token,
+      navigateAuth,
+      onForceStartupReady,
+      setExternalSharePost,
+      setForwardModalHint,
+      setForwardModalPost,
+      setNotificationsOpen,
+    ],
   );
 
   const closeForwardPost = useCallback(() => {
@@ -687,249 +720,40 @@ export function useAppChatState({
     [navigateAuth, openChat, setNotificationsOpen, tokenRef, upsertChatConversation, userIdRef, userRef],
   );
 
-  useEffect(() => {
-    if (!token) {
-      chatListRequestSeqRef.current += 1;
-      chatListInFlightRef.current = null;
-      chatListErrorRef.current = null;
-      setChatListError(null);
-      setChatConversations([]);
-      setTotalUnreadChat(0);
-      setChatConnected(false);
-      setChatLoading(false);
-      setChatMessagesByConversation({});
-      setPresenceByUserId({});
-      setForwardModalPost(null);
-      setForwardModalHint(null);
-      activeChatConversationIdRef.current = null;
-      setActiveChatConversationIdState(null);
-      return;
-    }
-
-    let cancelled = false;
-    let hasConnectedOnce = false;
-    const threadResyncInFlight = new Set<string>();
-    setChatMessagesByConversation({});
-
-    void loadChatConversations(token);
-
-    const resyncThreadMessages = (convId: string) => {
-      if (cancelled || !convId || threadResyncInFlight.has(convId)) {
-        return;
-      }
-      threadResyncInFlight.add(convId);
-      getChatMessages(convId, 50, token)
-        .then((msgRes) => {
-          if (cancelled) {
-            return;
-          }
-          if (msgRes.conversation.id) {
-            setChatConversations((prev) => mergeConversationList(prev, msgRes.conversation));
-          }
-          setChatMessagesByConversation((prev) => ({
-            ...prev,
-            [convId]: mergeMessagesWithOptimisticReconciliation(
-              prev[convId] ?? [],
-              msgRes.messages,
-              userIdRef.current,
-            ),
-          }));
-        })
-        .catch(() => {})
-        .finally(() => {
-          threadResyncInFlight.delete(convId);
-        });
-    };
-
-    const handleChatEvent = (payload: ChatStreamPayload) => {
-      if (cancelled) {
-        return;
-      }
-      if (payload.kind === 'message_reaction_updated') {
-        const targetMsgId = typeof payload.messageId === 'string' ? payload.messageId : '';
-        if (targetMsgId) {
-          const nextReactions = Array.isArray(payload.reactions) ? payload.reactions : [];
-          updateChatMessageReactions(payload.conversationId ?? '', targetMsgId, nextReactions);
-        }
-        return;
-      }
-      if (payload.kind === 'presence_updated') {
-        const targetUserId = typeof payload.userId === 'string' ? payload.userId.trim() : '';
-        if (targetUserId) {
-          applyPresenceUpdate({
-            userId: targetUserId,
-            isOnline: Boolean(payload.isOnline),
-            onlineClients: Array.isArray(payload.onlineClients) ? payload.onlineClients : [],
-            lastSeenAt: typeof payload.lastSeenAt === 'string' ? payload.lastSeenAt : null,
-          });
-        }
-        return;
-      }
-      if (chatListErrorRef.current !== null) {
-        chatListErrorRef.current = null;
-        setChatListError(null);
-      }
-      setTotalUnreadChat(payload.totalUnread);
-
-      if (payload.kind === 'conversation_created' || payload.kind === 'conversation_updated') {
-        if (payload.conversation && payload.conversation.id) {
-          const incomingConv = payload.conversation;
-          setChatConversations((prev) => mergeConversationList(prev, incomingConv));
-          const seededPresence = collectPresenceEntriesFromConversations([incomingConv]);
-          if (Object.keys(seededPresence).length > 0) {
-            setPresenceByUserId((prev) => ({ ...prev, ...seededPresence }));
-          }
-          syncConversationNicknamesToMessages(incomingConv);
-
-          const cached = chatMessagesRef.current[incomingConv.id];
-          const isActiveThread = activeChatConversationIdRef.current === incomingConv.id;
-          const incomingTs = incomingConv.lastMessageAt
-            ? Date.parse(incomingConv.lastMessageAt) || 0
-            : 0;
-          const latestCachedTs =
-            cached && cached.length > 0
-              ? Date.parse(cached[cached.length - 1]?.createdAt || '') || 0
-              : 0;
-          const needsActiveRecovery = isActiveThread && cached === undefined;
-          const hasNewerMessage =
-            Boolean(incomingConv.lastMessageAt) &&
-            (cached !== undefined || isActiveThread) &&
-            incomingTs > latestCachedTs;
-
-          if (needsActiveRecovery || hasNewerMessage) {
-            resyncThreadMessages(incomingConv.id);
-          }
-        } else {
-          const activeConvId = activeChatConversationIdRef.current;
-          if (activeConvId && chatMessagesRef.current[activeConvId] === undefined) {
-            resyncThreadMessages(activeConvId);
-          }
-        }
-      } else if (payload.kind === 'message_created') {
-        const incomingConv =
-          payload.conversation && payload.conversation.id ? payload.conversation : null;
-        const incomingMsg =
-          payload.message && payload.message.id && payload.message.conversationId
-            ? payload.message
-            : null;
-        if (incomingConv) {
-          setChatConversations((prev) => mergeConversationList(prev, incomingConv));
-        }
-        if (incomingMsg) {
-          setChatMessagesByConversation((prev) => ({
-            ...prev,
-            [incomingMsg.conversationId]: reconcileIncomingMessage(
-              prev[incomingMsg.conversationId] ?? [],
-              incomingMsg,
-              userIdRef.current,
-            ),
-          }));
-        }
-      } else if (payload.kind === 'conversation_read') {
-        const targetId = payload.conversationId;
-        if (
-          targetId &&
-          (!payload.readerUserId || payload.readerUserId === userIdRef.current)
-        ) {
-          setChatConversations((prev) =>
-            prev.map((item) => (item.id === targetId ? { ...item, unreadCount: 0 } : item)),
-          );
-        }
-      } else if (
-        payload.kind === 'call_started' ||
-        payload.kind === 'call_updated' ||
-        payload.kind === 'call_ended'
-      ) {
-        for (const listener of Array.from(callEventListenersRef.current)) {
-          try {
-            listener(payload);
-          } catch {
-            // Isolate call listener errors
-          }
-        }
-      }
-    };
-
-    const subscription = subscribeChatStream(
-      token,
-      handleChatEvent,
-      (connected) => {
-        if (!cancelled) {
-          setChatConnected(connected);
-          if (connected) {
-            const activeConvId = activeChatConversationIdRef.current;
-            if (activeConvId && chatMessagesRef.current[activeConvId] === undefined) {
-              resyncThreadMessages(activeConvId);
-            }
-          }
-        }
-      },
-      (connectedTotalUnread) => {
-        if (cancelled) {
-          return;
-        }
-        setTotalUnreadChat(connectedTotalUnread);
-        const shouldResyncList = hasConnectedOnce || chatListErrorRef.current !== null;
-        if (shouldResyncList) {
-          void loadChatConversations(token, { force: true });
-        }
-        const activeConvId = activeChatConversationIdRef.current;
-        if (activeConvId && (hasConnectedOnce || chatMessagesRef.current[activeConvId] === undefined)) {
-          resyncThreadMessages(activeConvId);
-        }
-        if (hasConnectedOnce) {
-          for (const listener of Array.from(callResyncListenersRef.current)) {
-            try {
-              listener();
-            } catch {
-              // Ignore call resync errors
-            }
-          }
-        }
-        hasConnectedOnce = true;
-      },
-      () => {
-        if (cancelled) {
-          return;
-        }
-        void loadChatConversations(token, { force: true });
-        const activeConvId = activeChatConversationIdRef.current;
-        if (activeConvId) {
-          resyncThreadMessages(activeConvId);
-        }
-        for (const listener of Array.from(callResyncListenersRef.current)) {
-          try {
-            listener();
-          } catch {
-            // Ignore call resync errors
-          }
-        }
-      },
-      { presence: 'active', sessionId: presenceSessionIdRef.current },
-    );
-    chatStreamSubRef.current = subscription;
-
-    return () => {
-      cancelled = true;
-      if (chatStreamSubRef.current === subscription) {
-        chatStreamSubRef.current = null;
-      }
-      subscription();
-    };
-  }, [
+  useAppChatStream({
     token,
+    startupReady,
+    userIdRef,
+    presenceSessionIdRef,
+    chatStreamSubRef,
+    chatListRequestSeqRef,
+    chatListInFlightRef,
+    lastChatListSuccessRef,
+    chatListErrorRef,
+    chatMessagesRef,
+    activeChatConversationIdRef,
+    callEventListenersRef,
+    callResyncListenersRef,
+    setChatListError,
+    setChatConversations,
+    setTotalUnreadChat,
+    setChatConnected,
+    setChatLoading,
+    setChatMessagesByConversation,
+    setPresenceByUserId,
+    setForwardModalPost,
+    setForwardModalHint,
+    setActiveChatConversationIdState,
     loadChatConversations,
     updateChatMessageReactions,
     syncConversationNicknamesToMessages,
     applyPresenceUpdate,
-    setForwardModalHint,
-    setForwardModalPost,
-    userIdRef,
-  ]);
+  });
 
   useAppPresenceAndResume({
     token,
     tokenRef,
+    startupReady,
     presenceSessionIdRef,
     isForegroundRef,
     hasSentActivePresenceRef,
@@ -940,40 +764,75 @@ export function useAppChatState({
     loadChatConversations,
   });
 
-  return {
-    chatConversations,
-    totalUnreadChat,
-    chatConnected,
-    chatLoading,
-    chatListError,
-    chatMessagesByConversation,
-    presenceByUserId,
-    chatThreadActiveState,
-    setChatThreadActiveState,
-    setChatThreadActive,
-    activeChatConversationId,
-    activeChatConversationIdRef,
-    setActiveChatConversationIdState,
-    setActiveChatConversationId,
-    subscribeCallEvents,
-    subscribeCallResync,
-    refreshChatConversations,
-    upsertChatConversation,
-    uploadGroupAvatar,
-    removeGroupAvatar,
-    updateGroupMemberNickname,
-    appendChatMessage,
-    replaceOptimisticChatMessage,
-    removeChatMessage,
-    updateChatMessageReactions,
-    setConversationMessages,
-    openForwardPost,
-    closeForwardPost,
-    openExternalShare,
-    closeExternalShare,
-    markChatRead,
-    dmPostAuthor,
-    openDirectChatByUsername,
-    resetChatOnLogout,
-  };
+  return useMemo(
+    () => ({
+      chatConversations,
+      totalUnreadChat,
+      chatConnected,
+      chatLoading,
+      chatListError,
+      chatMessagesByConversation,
+      presenceByUserId,
+      chatThreadActiveState,
+      setChatThreadActiveState,
+      setChatThreadActive,
+      activeChatConversationId,
+      activeChatConversationIdRef,
+      setActiveChatConversationIdState,
+      setActiveChatConversationId,
+      subscribeCallEvents,
+      subscribeCallResync,
+      refreshChatConversations,
+      upsertChatConversation,
+      uploadGroupAvatar,
+      removeGroupAvatar,
+      updateGroupMemberNickname,
+      appendChatMessage,
+      replaceOptimisticChatMessage,
+      removeChatMessage,
+      updateChatMessageReactions,
+      setConversationMessages,
+      openForwardPost,
+      closeForwardPost,
+      openExternalShare,
+      closeExternalShare,
+      markChatRead,
+      dmPostAuthor,
+      openDirectChatByUsername,
+      resetChatOnLogout,
+    }),
+    [
+      chatConversations,
+      totalUnreadChat,
+      chatConnected,
+      chatLoading,
+      chatListError,
+      chatMessagesByConversation,
+      presenceByUserId,
+      chatThreadActiveState,
+      setChatThreadActive,
+      activeChatConversationId,
+      setActiveChatConversationId,
+      subscribeCallEvents,
+      subscribeCallResync,
+      refreshChatConversations,
+      upsertChatConversation,
+      uploadGroupAvatar,
+      removeGroupAvatar,
+      updateGroupMemberNickname,
+      appendChatMessage,
+      replaceOptimisticChatMessage,
+      removeChatMessage,
+      updateChatMessageReactions,
+      setConversationMessages,
+      openForwardPost,
+      closeForwardPost,
+      openExternalShare,
+      closeExternalShare,
+      markChatRead,
+      dmPostAuthor,
+      openDirectChatByUsername,
+      resetChatOnLogout,
+    ],
+  );
 }

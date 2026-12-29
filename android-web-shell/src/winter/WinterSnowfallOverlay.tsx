@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { detectDocumentSnowfallSuppressedSurface } from './snowfallSurface';
 import { isWinterSnowSeason, msUntilNextLocalMidnight } from './winterSeason';
 import './WinterSnowfallOverlay.css';
 
@@ -8,6 +9,7 @@ export interface WinterSnowfallOverlayProps {
   enabled: boolean;
   theme: SnowfallThemeMode;
   containerMode?: 'viewport' | 'contained';
+  suppressed?: boolean;
 }
 
 type FlakeLayer = 'far' | 'mid' | 'near';
@@ -32,6 +34,10 @@ const MAX_DPR = 1.5;
 const MIN_FLAKES = 26;
 const MAX_FLAKES = 34;
 const MAX_DT_SECONDS = 0.05;
+const TARGET_FPS = 30;
+const MIN_FRAME_INTERVAL_MS = 28;
+const TOUCH_MOMENTUM_RESUME_MS = 240;
+const SCROLL_MOMENTUM_RESUME_MS = 160;
 const SPRITE_SIZE = 64;
 const DRAW_SCALE = 2.25;
 const CONTENT_ZONE_ALPHA_FACTOR = 0.78;
@@ -413,6 +419,7 @@ export function WinterSnowfallOverlay({
   enabled,
   theme,
   containerMode = 'viewport',
+  suppressed = false,
 }: WinterSnowfallOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const themeRef = useRef<SnowfallThemeMode>(theme);
@@ -420,6 +427,20 @@ export function WinterSnowfallOverlay({
   const flakesRef = useRef<Snowflake[]>([]);
   const [reducedMotion, setReducedMotion] = useState<boolean>(() => detectReducedMotion());
   const [inWinterSeason, setInWinterSeason] = useState<boolean>(() => isWinterSnowSeason());
+  // Single-shot initial DOM guard (zero permanent Shadow DOM / document.body MutationObservers).
+  // Ongoing suppression is driven cleanly by the `suppressed` prop from `useLynxHostBridge`.
+  const [domSurfaceSuppressed, setDomSurfaceSuppressed] = useState<boolean>(() =>
+    suppressed ? true : detectDocumentSnowfallSuppressedSurface(),
+  );
+
+  useEffect(() => {
+    if (suppressed) {
+      setDomSurfaceSuppressed(false);
+    } else {
+      const next = detectDocumentSnowfallSuppressedSurface();
+      setDomSurfaceSuppressed((prev) => (prev === next ? prev : next));
+    }
+  }, [suppressed]);
 
   useEffect(() => {
     let timerId: ReturnType<typeof setTimeout> | null = null;
@@ -462,15 +483,18 @@ export function WinterSnowfallOverlay({
     };
   }, []);
 
+  const effectiveSuppressed = suppressed || domSurfaceSuppressed;
+
   useEffect(() => {
     try {
       if (typeof document !== 'undefined' && document.documentElement) {
         document.documentElement.dataset.snowfall = enabled && inWinterSeason ? 'on' : 'off';
+        document.documentElement.dataset.snowfallLayer = effectiveSuppressed ? 'behind' : 'ambient';
       }
     } catch {
       // Ignore DOM dataset errors.
     }
-  }, [enabled, inWinterSeason]);
+  }, [enabled, inWinterSeason, effectiveSuppressed]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -502,7 +526,7 @@ export function WinterSnowfallOverlay({
     }
   }, [theme]);
 
-  const shouldRender = enabled && inWinterSeason && !reducedMotion;
+  const shouldRender = enabled && inWinterSeason && !reducedMotion && !effectiveSuppressed;
 
   useEffect(() => {
     if (!shouldRender) {
@@ -527,9 +551,12 @@ export function WinterSnowfallOverlay({
     let dpr = 1;
     let flakes: Snowflake[] = [];
     let rafId: number | null = null;
-    let lastTimestamp = 0;
+    let lastDrawTimestamp = 0;
     let elapsedSeconds = 0;
     let disposed = false;
+    let touchActive = false;
+    let interactionPaused = false;
+    let resumeTimerId: ReturnType<typeof setTimeout> | null = null;
 
     const measureTargetSize = (): { nextW: number; nextH: number } => {
       if (containerMode === 'contained' && canvas.parentElement) {
@@ -593,20 +620,29 @@ export function WinterSnowfallOverlay({
         cancelAnimationFrame(rafId);
         rafId = null;
       }
-      lastTimestamp = 0;
+      lastDrawTimestamp = 0;
+    };
+
+    const clearResumeTimer = () => {
+      if (resumeTimerId !== null) {
+        clearTimeout(resumeTimerId);
+        resumeTimerId = null;
+      }
     };
 
     const renderFrame = (timestamp: number) => {
-      if (disposed || document.hidden) {
+      if (disposed || document.hidden || interactionPaused || touchActive) {
         stopLoop();
         return;
       }
-      if (lastTimestamp === 0) {
-        lastTimestamp = timestamp;
+      // Throttle mobile canvas draws to TARGET_FPS (30fps) by skipping alternate 60Hz rAF ticks.
+      if (lastDrawTimestamp !== 0 && timestamp - lastDrawTimestamp < MIN_FRAME_INTERVAL_MS) {
+        rafId = requestAnimationFrame(renderFrame);
+        return;
       }
-      const rawDt = (timestamp - lastTimestamp) / 1000;
+      const rawDt = lastDrawTimestamp === 0 ? 1 / TARGET_FPS : (timestamp - lastDrawTimestamp) / 1000;
       const dt = Math.max(0, Math.min(MAX_DT_SECONDS, rawDt));
-      lastTimestamp = timestamp;
+      lastDrawTimestamp = timestamp;
       elapsedSeconds += dt;
 
       ctx.clearRect(0, 0, width, height);
@@ -665,17 +701,50 @@ export function WinterSnowfallOverlay({
     };
 
     const startLoop = () => {
-      if (disposed || document.hidden || rafId !== null) {
+      if (disposed || document.hidden || interactionPaused || touchActive || rafId !== null) {
         return;
       }
-      lastTimestamp = 0;
+      lastDrawTimestamp = 0;
       rafId = requestAnimationFrame(renderFrame);
+    };
+
+    const scheduleInteractionResume = (delayMs: number) => {
+      clearResumeTimer();
+      resumeTimerId = setTimeout(() => {
+        resumeTimerId = null;
+        if (disposed || touchActive) return;
+        interactionPaused = false;
+        startLoop();
+      }, delayMs);
+    };
+
+    const handleTouchStart = () => {
+      touchActive = true;
+      interactionPaused = true;
+      clearResumeTimer();
+      stopLoop();
+    };
+
+    const handleTouchEnd = () => {
+      touchActive = false;
+      scheduleInteractionResume(TOUCH_MOMENTUM_RESUME_MS);
+    };
+
+    const handleScrollOrWheel = () => {
+      interactionPaused = true;
+      stopLoop();
+      if (!touchActive) {
+        scheduleInteractionResume(SCROLL_MOMENTUM_RESUME_MS);
+      }
     };
 
     const handleVisibilityChange = () => {
       if (document.hidden) {
+        clearResumeTimer();
         stopLoop();
       } else {
+        touchActive = false;
+        interactionPaused = false;
         resizeCanvas();
         startLoop();
       }
@@ -686,6 +755,11 @@ export function WinterSnowfallOverlay({
 
     window.addEventListener('resize', resizeCanvas);
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('touchstart', handleTouchStart, { capture: true, passive: true });
+    window.addEventListener('touchend', handleTouchEnd, { capture: true, passive: true });
+    window.addEventListener('touchcancel', handleTouchEnd, { capture: true, passive: true });
+    window.addEventListener('scroll', handleScrollOrWheel, { capture: true, passive: true });
+    window.addEventListener('wheel', handleScrollOrWheel, { capture: true, passive: true });
 
     let resizeObserver: ResizeObserver | null = null;
     if (typeof ResizeObserver === 'function' && canvas.parentElement) {
@@ -701,10 +775,16 @@ export function WinterSnowfallOverlay({
 
     return () => {
       disposed = true;
+      clearResumeTimer();
       stopLoop();
       flakesRef.current = [];
       window.removeEventListener('resize', resizeCanvas);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('touchstart', handleTouchStart, true);
+      window.removeEventListener('touchend', handleTouchEnd, true);
+      window.removeEventListener('touchcancel', handleTouchEnd, true);
+      window.removeEventListener('scroll', handleScrollOrWheel, true);
+      window.removeEventListener('wheel', handleScrollOrWheel, true);
       resizeObserver?.disconnect();
       ctx.clearRect(0, 0, width, height);
     };
@@ -714,16 +794,21 @@ export function WinterSnowfallOverlay({
     return null;
   }
 
+  const canvasClassName = [
+    'winter-snowfall-canvas',
+    containerMode === 'contained' ? 'winter-snowfall-canvas--contained' : '',
+    effectiveSuppressed ? 'winter-snowfall-canvas--behind' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
   return (
     <canvas
       ref={canvasRef}
       aria-hidden="true"
       data-snowfall-theme={theme}
-      className={
-        containerMode === 'contained'
-          ? 'winter-snowfall-canvas winter-snowfall-canvas--contained'
-          : 'winter-snowfall-canvas'
-      }
+      data-snowfall-layer={effectiveSuppressed ? 'behind' : 'ambient'}
+      className={canvasClassName}
     />
   );
 }

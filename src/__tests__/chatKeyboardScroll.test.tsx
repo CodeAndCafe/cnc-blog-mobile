@@ -868,23 +868,62 @@ describe('Mobile Chat Keyboard Scroll UX', () => {
       ),
       'utf8',
     );
-    const androidShellApp = fs.readFileSync(
-      path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'App.tsx'),
+    const insetsControllerKt = fs.readFileSync(
+      path.join(
+        PROJECT_ROOT,
+        'android',
+        'app',
+        'src',
+        'main',
+        'java',
+        'com',
+        'codeandcafe',
+        'blog',
+        'WebViewInsetsController.kt',
+      ),
       'utf8',
     );
+    const eventDispatcherKt = fs.readFileSync(
+      path.join(
+        PROJECT_ROOT,
+        'android',
+        'app',
+        'src',
+        'main',
+        'java',
+        'com',
+        'codeandcafe',
+        'blog',
+        'WebViewEventDispatcher.kt',
+      ),
+      'utf8',
+    );
+    const sharedHostBridge = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'shell', 'useLynxHostBridge.ts'),
+      'utf8',
+    );
+    const hostRuntimeHooks = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'shell', 'hostRuntimeHooks.ts'),
+      'utf8',
+    );
+    const androidShellApp = `${fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'App.tsx'),
+      'utf8',
+    )}\n${sharedHostBridge}\n${hostRuntimeHooks}`;
     const androidShellTypes = fs.readFileSync(
       path.join(PROJECT_ROOT, 'android-web-shell', 'src', 'lynx-view.d.ts'),
       'utf8',
     );
-    const webPreviewApp = fs.readFileSync(
+    const webPreviewApp = `${fs.readFileSync(
       path.join(PROJECT_ROOT, 'web-preview', 'src', 'App.tsx'),
       'utf8',
-    );
+    )}\n${sharedHostBridge}\n${hostRuntimeHooks}`;
 
-    expect(mainActivityKt).toContain('WindowInsetsAnimationCompat');
-    expect(mainActivityKt).toContain('setWindowInsetsAnimationCallback');
-    expect(mainActivityKt).toContain('window.__cncImeInsets');
-    expect(mainActivityKt).toContain('window.__cncSafeAreaInsets');
+    const kotlinInsetsSource = `${mainActivityKt}\n${insetsControllerKt}\n${eventDispatcherKt}`;
+    expect(kotlinInsetsSource).toContain('WindowInsetsAnimationCompat');
+    expect(kotlinInsetsSource).toContain('setWindowInsetsAnimationCallback');
+    expect(kotlinInsetsSource).toContain('window.__cncImeInsets');
+    expect(kotlinInsetsSource).toContain('window.__cncSafeAreaInsets');
 
     expect(androidShellTypes).toContain('__cncImeInsets');
     for (const hostTsx of [androidShellApp, webPreviewApp]) {

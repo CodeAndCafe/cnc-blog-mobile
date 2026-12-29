@@ -12,7 +12,23 @@ import { CategoryTag } from '../components/CategoryTag';
 import { LynxInput } from '../components/LynxInput';
 import { NavIcon } from '../components/NavIcons';
 import { PostCard } from '../components/PostCard';
-import { useApp } from '../store/AppContext';
+import {
+  readHomeFeedState,
+  restoreScrollViewOffset,
+  saveHomeFeedState,
+} from '../lib/homeFeedState';
+import {
+  buildNormalizedHaystack,
+  matchesNormalizedSearch,
+  tokenizeSearchQuery,
+} from '../lib/searchNormalize';
+import { usePullToRefresh } from '../lib/usePullToRefresh';
+import {
+  useAuth,
+  useMarkStartupServicesReady,
+  useNavigation,
+  useThemeLocale,
+} from '../store/AppContext';
 import type { IPostItem } from '../types/models';
 import { resolveLocalizedPost } from '../utils/postLocalization';
 import './HomeScreen.scss';
@@ -109,11 +125,19 @@ function CompactSkeletonCard() {
 }
 
 export function HomeScreen() {
-  const { t, locale, auth, openPost, postsVersion } = useApp();
+  const { t, locale } = useThemeLocale();
+  const auth = useAuth();
+  const { openPost, goBack, postsVersion } = useNavigation();
+  const markStartupServicesReady = useMarkStartupServicesReady();
+  const initialFeedStateRef = useRef(
+    readHomeFeedState(goBack) ?? { page: 1, selectedCategory: null, searchQuery: '', scrollTop: 0 },
+  );
 
   const [refreshTick, setRefreshTick] = useState(0);
-  const [page, setPage] = useState(1);
-  const initialCachedRef = useRef(getCachedPosts(1, POSTS_PAGE_SIZE, auth.token));
+  const [page, setPage] = useState(() => initialFeedStateRef.current.page);
+  const initialCachedRef = useRef(
+    getCachedPosts(initialFeedStateRef.current.page, POSTS_PAGE_SIZE, auth.token),
+  );
   const [posts, setPosts] = useState<IPostItem[]>(() => initialCachedRef.current?.data.posts ?? []);
   const [totalPage, setTotalPage] = useState(() =>
     Math.max(1, initialCachedRef.current?.data.totalPage ?? 1),
@@ -129,15 +153,37 @@ export function HomeScreen() {
   const prevForceStateRef = useRef({ refreshTick: 0, retryTick: 0, postsVersion });
   const postsRef = useRef<IPostItem[]>(posts);
   postsRef.current = posts;
-  const loadedPageRef = useRef<number | null>(initialCachedRef.current ? 1 : null);
+  const loadedPageRef = useRef<number | null>(
+    initialCachedRef.current ? initialFeedStateRef.current.page : null,
+  );
 
-  // Category & text search filter state
-  const [searchQuery, setSearchQuery] = useState('');
+  // Category & debounced server-backed search filter state (preserved across route nav)
+  const [searchQuery, setSearchQuery] = useState(() => initialFeedStateRef.current.searchQuery);
+  const [serverSearchPosts, setServerSearchPosts] = useState<IPostItem[] | null>(null);
+  const [isSearchingPosts, setIsSearchingPosts] = useState(false);
   const [categorySuggestions, setCategorySuggestions] = useState<string[]>([]);
   const [isSearchingCategories, setIsSearchingCategories] = useState(false);
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(
+    () => initialFeedStateRef.current.selectedCategory,
+  );
 
   const primaryIconColor = 'var(--color-01)';
+
+  // Persist Home feed filter/page state inside the active app session
+  useEffect(() => {
+    'background only';
+    saveHomeFeedState({ page, selectedCategory, searchQuery }, goBack);
+  }, [page, selectedCategory, searchQuery, goBack]);
+
+  // Restore saved scroll offset after remounting (e.g. Back from PostDetail)
+  useEffect(() => {
+    'background only';
+    const savedScrollTop = initialFeedStateRef.current.scrollTop;
+    if (savedScrollTop > 0 && !loading) {
+      restoreScrollViewOffset('home-feed-scroll', savedScrollTop);
+      initialFeedStateRef.current = { ...initialFeedStateRef.current, scrollTop: 0 };
+    }
+  }, [loading]);
 
   // Single paginated posts request (page, 6) with L1/L2 SWR caching and background revalidation
   useEffect(() => {
@@ -166,6 +212,7 @@ export function HomeScreen() {
       setLoading(false);
       if (cached.isFresh) {
         setIsRefreshing(false);
+        markStartupServicesReady();
         return () => {
           cancelled = true;
         };
@@ -221,6 +268,7 @@ export function HomeScreen() {
         setError(null);
         setLoading(false);
         setIsRefreshing(false);
+        markStartupServicesReady();
       })
       .catch((err: unknown) => {
         if (cancelled) {
@@ -235,12 +283,13 @@ export function HomeScreen() {
         }
         setLoading(false);
         setIsRefreshing(false);
+        markStartupServicesReady();
       });
 
     return () => {
       cancelled = true;
     };
-  }, [page, postsVersion, refreshTick, retryTick, auth.token]);
+  }, [page, postsVersion, refreshTick, retryTick, auth.token, markStartupServicesReady]);
 
   // Debounced category search via getCategories(query)
   useEffect(() => {
@@ -288,6 +337,42 @@ export function HomeScreen() {
       clearTimeout(timer);
     };
   }, [searchQuery]);
+
+  // Debounced server-backed full-corpus post search when totalPage > 1 so page 2+ posts match
+  useEffect(() => {
+    'background only';
+    const trimmed = searchQuery.trim();
+    if (!trimmed || totalPage <= 1) {
+      setServerSearchPosts(null);
+      setIsSearchingPosts(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsSearchingPosts(true);
+    const searchLimit = Math.min(50, Math.max(totalPosts, POSTS_PAGE_SIZE * totalPage));
+
+    const timer: ReturnType<typeof setTimeout> = setTimeout(() => {
+      getPosts(1, searchLimit, auth.token ?? undefined)
+        .then((res) => {
+          if (!cancelled) {
+            setServerSearchPosts(res.posts);
+            setIsSearchingPosts(false);
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setServerSearchPosts(null);
+            setIsSearchingPosts(false);
+          }
+        });
+    }, CATEGORY_DEBOUNCE_MS);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [searchQuery, totalPage, totalPosts, auth.token]);
 
   // Unique categories derived from loaded posts
   const availableCategories = useMemo(() => {
@@ -338,9 +423,13 @@ export function HomeScreen() {
 
   const trimmedSearch = searchQuery.trim();
 
-  // Case-insensitive category + client-side title/description/category search filtering
+  // Diacritic-insensitive category + server-backed search filtering across loaded or full corpus
   const displayedPosts = useMemo(() => {
-    let result = posts;
+    const sourcePosts =
+      trimmedSearch && serverSearchPosts && serverSearchPosts.length > 0
+        ? serverSearchPosts
+        : posts;
+    let result = sourcePosts;
     if (selectedCategory) {
       const target = selectedCategory.trim().toLowerCase();
       result = result.filter((post) =>
@@ -348,28 +437,34 @@ export function HomeScreen() {
       );
     }
     if (trimmedSearch) {
-      const q = trimmedSearch.toLowerCase();
+      const tokens = tokenizeSearchQuery(trimmedSearch);
+      const qLower = trimmedSearch.toLowerCase();
       result = result.filter((post) => {
         const localized = resolveLocalizedPost(post, locale);
-        const titleMatch =
-          localized.title.toLowerCase().includes(q) || post.title.toLowerCase().includes(q);
-        const descMatch =
-          localized.description.toLowerCase().includes(q) ||
-          post.description.toLowerCase().includes(q);
-        const catMatch = post.categories.some((cat) => cat.toLowerCase().includes(q));
-        const authorMatch = (
-          post.authorProfile?.fullName ||
-          post.authorProfile?.username ||
-          post.author ||
-          ''
-        )
-          .toLowerCase()
-          .includes(q);
-        return titleMatch || descMatch || catMatch || authorMatch;
+        const haystack = buildNormalizedHaystack([
+          localized.title,
+          post.title,
+          localized.description,
+          post.description,
+          ...post.categories,
+          post.authorProfile?.fullName,
+          post.authorProfile?.username,
+          post.author,
+        ]);
+        if (tokens.length > 0 && matchesNormalizedSearch(haystack, tokens)) {
+          return true;
+        }
+        return (
+          localized.title.toLowerCase().includes(qLower) ||
+          post.title.toLowerCase().includes(qLower) ||
+          localized.description.toLowerCase().includes(qLower) ||
+          post.description.toLowerCase().includes(qLower) ||
+          post.categories.some((cat) => cat.toLowerCase().includes(qLower))
+        );
       });
     }
     return result;
-  }, [posts, selectedCategory, trimmedSearch, locale]);
+  }, [posts, serverSearchPosts, selectedCategory, trimmedSearch, locale]);
 
   const isFilterActive = selectedCategory !== null || trimmedSearch.length > 0;
   const isPrevDisabled = loading || page <= 1;
@@ -404,6 +499,15 @@ export function HomeScreen() {
     }
     setRefreshTick((prev) => prev + 1);
   }, [loading, isRefreshing]);
+
+  const pullToRefresh = usePullToRefresh({
+    onRefresh: handleRefresh,
+    disabled: loading || isRefreshing,
+    onScrollTopChange: (scrollTop) => {
+      'background only';
+      saveHomeFeedState({ scrollTop }, goBack);
+    },
+  });
 
   const handleRetry = useCallback(() => {
     'background only';
@@ -472,8 +576,29 @@ export function HomeScreen() {
   const secondaryPosts = isDefaultHeroMode ? displayedPosts.slice(1) : displayedPosts;
 
   return (
-    <scroll-view className="screen-scroll" scroll-orientation="vertical">
+    <scroll-view
+      id="home-feed-scroll"
+      className="screen-scroll"
+      scroll-orientation="vertical"
+      bindscroll={pullToRefresh.handleScroll}
+      bindtouchstart={pullToRefresh.handleTouchStart}
+      bindtouchmove={pullToRefresh.handleTouchMove}
+      bindtouchend={pullToRefresh.handleTouchEnd}
+      bindtouchcancel={pullToRefresh.handleTouchCancel}
+    >
       <view className="screen-container home-screen">
+        {(pullToRefresh.pullDistancePx > 12 || isRefreshing) && (
+          <view className="pull-refresh-pill">
+            <NavIcon name="refresh" size={14} color={primaryIconColor} />
+            <text className="pull-refresh-pill-text">
+              {isRefreshing
+                ? t('common.refreshing')
+                : pullToRefresh.pullReady
+                  ? t('common.releaseToRefresh')
+                  : t('common.pullToRefresh')}
+            </text>
+          </view>
+        )}
         {/* Editorial luxury THE BLOG masthead when not actively searching */}
         {!trimmedSearch && (
           <view className="home-masthead">
@@ -631,7 +756,11 @@ export function HomeScreen() {
         ) : displayedPosts.length === 0 ? (
           <view className="empty-state">
             <text className="muted-text home-empty-text">
-              {isFilterActive ? t('pages.posts.no_matching_posts') : t('pages.posts.no_posts')}
+              {isSearchingPosts
+                ? t('common.loading')
+                : isFilterActive
+                  ? t('pages.posts.no_matching_posts')
+                  : t('pages.posts.no_posts')}
             </text>
 
             {isFilterActive ? (

@@ -6,10 +6,10 @@ import {
   resendVerificationEmail,
   resolveMediaUrl,
 } from '../../api/client';
-import { BrandLogo } from '../../components/BrandLogo';
 import { LynxInput } from '../../components/LynxInput';
 import { NavIcon } from '../../components/NavIcons';
 import { useApp } from '../../store/AppContext';
+import { AccountScrollFrame, useSuppressSnowfallOnSurface } from './AccountPrimitives';
 import {
   AVATAR_PRESETS,
   DEFAULT_ACTIVATION_EXPIRY_HOURS,
@@ -46,6 +46,7 @@ interface PendingActivationState {
 
 export function CreateAccountScreen() {
   if (__MAIN_THREAD__) return null;
+  useSuppressSnowfallOnSurface('auth');
   const { t, locale, navigateReplace } = useApp();
 
   const [username, setUsername] = useState('');
@@ -287,8 +288,8 @@ export function CreateAccountScreen() {
 
   if (pendingActivation) {
     return (
-      <scroll-view className="screen-scroll" scroll-orientation="vertical">
-        <view className="screen-container auth-screen auth-screen--centered">
+      <AccountScrollFrame>
+        <view className="screen-container auth-screen auth-screen--centered account-screen">
           <view className="card-surface auth-card auth-verify-card">
             <view className="auth-brand-header auth-verify-header">
               <view className="auth-verify-badge">
@@ -413,7 +414,7 @@ export function CreateAccountScreen() {
             </view>
           </view>
         </view>
-      </scroll-view>
+      </AccountScrollFrame>
     );
   }
 
@@ -428,11 +429,10 @@ export function CreateAccountScreen() {
       : undefined;
 
   return (
-    <scroll-view className="screen-scroll" scroll-orientation="vertical">
-      <view className="screen-container auth-screen auth-screen--centered">
+    <AccountScrollFrame>
+      <view className="screen-container auth-screen auth-screen--centered account-screen">
         <view className="card-surface auth-card">
           <view className="auth-brand-header">
-            <BrandLogo variant="auth" />
             <text className="auth-card-title">{t('pages.register.title')}</text>
             <text className="auth-card-subtitle">{t('pages.register.subtitle')}</text>
           </view>
@@ -673,6 +673,6 @@ export function CreateAccountScreen() {
           </view>
         </view>
       </view>
-    </scroll-view>
+    </AccountScrollFrame>
   );
 }

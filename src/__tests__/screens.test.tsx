@@ -2049,13 +2049,22 @@ describe('CNC Blog Mobile Screens', () => {
     expect(headerBar?.textContent).not.toContain('☀');
     expect(headerBar?.textContent).not.toContain('💬');
 
-    // 4. Sign in via Account tab -> LoginScreen includes System/Light/Dark switcher -> lands on ProfileScreen
+    // 4. Sign in via Account tab -> LoginScreen exposes Appearance & Language sheet with System/Light/Dark switcher -> lands on ProfileScreen
     fireEvent.tap(getByText('Tài khoản'));
     await waitFor(() => {
       expect(getByText('Đăng nhập vào tài khoản của bạn')).toBeTruthy();
+      expect(getByText('Giao diện & Ngôn ngữ')).toBeTruthy();
+    });
+
+    fireEvent.tap(container.querySelector('.account-palette-row')!);
+    await waitFor(() => {
       expect(getAllByText('Hệ thống').length).toBeGreaterThanOrEqual(1);
       expect(getByText('Tối')).toBeTruthy();
       expect(getByText('Sáng')).toBeTruthy();
+    });
+    fireEvent.tap(container.querySelector('.account-sheet-close')!);
+    await waitFor(() => {
+      expect(container.querySelector('.account-sheet-overlay')).toBeNull();
     });
 
     triggerLynxInput(findInputByPlaceholder(container, 'Tên đăng nhập'), 'hieulm');
@@ -2429,22 +2438,22 @@ describe('CNC Blog Mobile Screens', () => {
       </AppProvider>,
     );
 
-    // My Posts is collapsed by default with count badge
+    // My Posts is closed by default with count badge
     await waitFor(() => {
       expect(getByText('My Posts')).toBeTruthy();
       expect(container.querySelector('.profile-posts-count-text')?.textContent).toBe('1');
     });
     expect(queryByText('My 2024 Old Post')).toBeNull();
 
-    // Tap My Posts disclosure row -> expands list
+    // Tap My Posts row -> opens MyPostsSheet
     fireEvent.tap(getByText('My Posts'));
     await waitFor(() => {
       expect(getByText('My 2024 Old Post')).toBeTruthy();
       expect(getByText('Edit')).toBeTruthy();
     });
 
-    // Collapse and re-expand cleanly
-    fireEvent.tap(getByText('My Posts'));
+    // Close and re-open sheet cleanly
+    fireEvent.tap(container.querySelector('.account-sheet-close')!);
     await waitFor(() => {
       expect(queryByText('My 2024 Old Post')).toBeNull();
     });
@@ -2890,12 +2899,20 @@ describe('CNC Blog Mobile Screens', () => {
         expect(profileView.queryByText('Author Post #6')).toBeNull();
       });
 
-      // 2. Color Theme disclosure: collapsed by default with live mini swatch, expands categorized Signature (6) & Iconic Dev (8) tabs
+      // Close MyPostsSheet before inspecting Appearance & Language sheet
+      fireEvent.tap(profileView.container.querySelector('.account-sheet-close')!);
+      await waitFor(() => {
+        expect(profileView.container.querySelectorAll('.account-post-row').length).toBe(0);
+      });
+
+      // 2. Appearance & Language sheet: summary row with live mini swatch on root, opens categorized Signature (6) & Iconic Dev (8) tabs
+      const paletteRow = profileView.container.querySelector('.account-palette-row');
+      expect(paletteRow).not.toBeNull();
       expect(profileView.container.querySelector('.account-palette-swatch')).not.toBeNull();
       expect(profileView.container.querySelectorAll('.auth-theme-card').length).toBe(0);
-      expect(profileView.getByText('Liquid Glass')).toBeTruthy();
+      expect(paletteRow?.textContent).toContain('Liquid Glass');
 
-      fireEvent.tap(profileView.container.querySelector('.account-palette-row')!);
+      fireEvent.tap(paletteRow!);
       await waitFor(() => {
         expect(profileView.getByText('Signature')).toBeTruthy();
         expect(profileView.getByText('Iconic Dev')).toBeTruthy();
@@ -2927,8 +2944,8 @@ describe('CNC Blog Mobile Screens', () => {
         expect(observedPreset).toBe('geist-mono');
       });
 
-      // Collapse and re-open palette drawer -> auto-focuses Iconic Dev category (8 cards)
-      fireEvent.tap(profileView.container.querySelector('.account-palette-row')!);
+      // Close and re-open AppearanceLanguageSheet -> auto-focuses Iconic Dev category (8 cards)
+      fireEvent.tap(profileView.container.querySelector('.account-sheet-close')!);
       await waitFor(() => {
         expect(profileView.container.querySelectorAll('.auth-theme-card').length).toBe(0);
       });
@@ -2939,8 +2956,8 @@ describe('CNC Blog Mobile Screens', () => {
         expect(profileView.getByText('Dracula')).toBeTruthy();
       });
 
-      // Collapse palette drawer again
-      fireEvent.tap(profileView.container.querySelector('.account-palette-row')!);
+      // Close AppearanceLanguageSheet again
+      fireEvent.tap(profileView.container.querySelector('.account-sheet-close')!);
       await waitFor(() => {
         expect(profileView.container.querySelectorAll('.auth-theme-card').length).toBe(0);
       });
@@ -2958,7 +2975,7 @@ describe('CNC Blog Mobile Screens', () => {
       });
       profileView.unmount();
 
-      // 4. LoginScreen renders compact inset-grouped Preferences + System (without User ID / Sign Out)
+      // 4. LoginScreen renders compact guest utility card (AppearanceLanguageSheet + About, without User ID / Sign Out)
       const loginView = render(
         <AppProvider initialLocale="en" initialRoute={{ name: 'login' }}>
           <LoginScreen />
@@ -2966,15 +2983,19 @@ describe('CNC Blog Mobile Screens', () => {
       );
 
       expect(loginView.getByText('Appearance & Language')).toBeTruthy();
-      expect(loginView.getByText('Appearance')).toBeTruthy();
-      expect(loginView.getAllByText('System').length).toBeGreaterThanOrEqual(2);
-      expect(loginView.getByText('Light')).toBeTruthy();
-      expect(loginView.getByText('Dark')).toBeTruthy();
       expect(loginView.container.querySelector('.account-palette-swatch')).not.toBeNull();
       expect(loginView.container.querySelectorAll('.auth-theme-card').length).toBe(0);
       expect(loginView.getByText('About & System Status')).toBeTruthy();
       expect(loginView.container.querySelector('.account-userid-row')).toBeNull();
       expect(loginView.container.querySelector('.account-logout-card')).toBeNull();
+
+      fireEvent.tap(loginView.container.querySelector('.account-palette-row')!);
+      await waitFor(() => {
+        expect(loginView.getByText('Appearance')).toBeTruthy();
+        expect(loginView.getByText('System')).toBeTruthy();
+        expect(loginView.getByText('Light')).toBeTruthy();
+        expect(loginView.getByText('Dark')).toBeTruthy();
+      });
       loginView.unmount();
     } finally {
       nativeModulesContainer.NativeModules = prevNativeModules;

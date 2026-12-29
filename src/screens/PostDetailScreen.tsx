@@ -12,6 +12,13 @@ import {
   prefetchPostDetail,
 } from '../api/client';
 import { DeletePostSheet } from '../components/DeletePostSheet';
+import { NavIcon } from '../components/NavIcons';
+import {
+  readScreenScrollOffset,
+  restoreScrollViewOffset,
+  saveScreenScrollOffset,
+} from '../lib/homeFeedState';
+import { usePullToRefresh } from '../lib/usePullToRefresh';
 import { useApp } from '../store/AppContext';
 import type { IPostItem } from '../types/models';
 import { resolveLocalizedPost } from '../utils/postLocalization';
@@ -50,6 +57,8 @@ export function PostDetailScreen({
     auth,
     openPost,
     openEditPost,
+    goBack,
+    syncPostRouteSlug,
     finishDeletePost,
     postsVersion,
     openExternalShare,
@@ -93,10 +102,11 @@ export function PostDetailScreen({
   const prevDetailForceRef = useRef({ reloadTick: 0, postsVersion });
   const prevRecentForceRef = useRef({ recentReloadTick: 0, postsVersion });
 
-  // Stabilize activePostRef so comments & SSE do not double-fetch when getPostDetail resolves
+  // Use resolved canonical post.slug so comments, SSE stream, share, and edit adopt canonical
+  // slug when opened via a historical slug while keeping canonical loads free of double-fetch.
   const activePostRef = useMemo(
-    () => initialPost?.slug || slugOrTitle,
-    [initialPost?.slug, slugOrTitle],
+    () => (post?.slug || initialPost?.slug || slugOrTitle).trim(),
+    [post?.slug, initialPost?.slug, slugOrTitle],
   );
 
   const commentsController = usePostComments({ activePostRef, highlightCommentId });
@@ -109,7 +119,12 @@ export function PostDetailScreen({
   useEffect(() => {
     if (initialPost) {
       setPost((current) => {
-        if (current && current.content.trim().length > 0 && !initialPost.content.trim()) {
+        if (
+          current &&
+          current.content.trim().length > 0 &&
+          !initialPost.content.trim() &&
+          (!current.id || !initialPost.id || current.id === initialPost.id)
+        ) {
           return current;
         }
         return initialPost;
@@ -127,10 +142,19 @@ export function PostDetailScreen({
       reloadTick !== prevForce.reloadTick || postsVersion !== prevForce.postsVersion;
     prevDetailForceRef.current = { reloadTick, postsVersion };
 
+    const adoptCanonicalPost = (resolved: IPostItem) => {
+      const merged = mergePostWithSeed(resolved, seedPost, slugOrTitle);
+      setPost(merged);
+      const canonicalSlug = (merged.slug || '').trim();
+      if (canonicalSlug && canonicalSlug !== slugOrTitle.trim()) {
+        syncPostRouteSlug(slugOrTitle, merged);
+      }
+    };
+
     const cached = isExplicitForce ? null : getCachedPostDetail(slugOrTitle, auth.token);
 
     if (cached) {
-      setPost(mergePostWithSeed(cached.data, seedPost, slugOrTitle));
+      adoptCanonicalPost(cached.data);
       setErrorKind(null);
       setErrorDetail(null);
       setLoading(false);
@@ -151,7 +175,7 @@ export function PostDetailScreen({
             if (cancelled || networkResolved || !hydrated) {
               return;
             }
-            setPost(mergePostWithSeed(hydrated.data, seedPost, slugOrTitle));
+            adoptCanonicalPost(hydrated.data);
             setLoading(false);
           })
           .catch(() => {
@@ -168,7 +192,7 @@ export function PostDetailScreen({
           return;
         }
         networkResolved = true;
-        setPost(mergePostWithSeed(fresh, seedPost, slugOrTitle));
+        adoptCanonicalPost(fresh);
         setErrorKind(null);
         setErrorDetail(null);
         setLoading(false);
@@ -191,7 +215,7 @@ export function PostDetailScreen({
     return () => {
       cancelled = true;
     };
-  }, [slugOrTitle, reloadTick, auth.token, postsVersion]);
+  }, [slugOrTitle, reloadTick, auth.token, postsVersion, syncPostRouteSlug]);
 
   useEffect(() => {
     let cancelled = false;
@@ -281,6 +305,33 @@ export function PostDetailScreen({
     setReloadTick((prev) => prev + 1);
   }, []);
 
+  const handlePullRefreshDetail = useCallback(() => {
+    'background only';
+    if (loading) {
+      return;
+    }
+    setReloadTick((prev) => prev + 1);
+    setRecentReloadTick((prev) => prev + 1);
+  }, [loading]);
+
+  const detailScrollKey = `post-detail:${activePostRef}`;
+  const detailPullToRefresh = usePullToRefresh({
+    onRefresh: handlePullRefreshDetail,
+    disabled: loading,
+    onScrollTopChange: (scrollTop) => {
+      'background only';
+      saveScreenScrollOffset(detailScrollKey, scrollTop, goBack);
+    },
+  });
+
+  useEffect(() => {
+    'background only';
+    const saved = readScreenScrollOffset(detailScrollKey, goBack);
+    if (saved > 0 && post && !loading) {
+      restoreScrollViewOffset('post-detail-scroll', saved);
+    }
+  }, [detailScrollKey, goBack, post, loading]);
+
   const handleRetryRecent = useCallback(() => {
     'background only';
     setRecentReloadTick((prev) => prev + 1);
@@ -354,12 +405,13 @@ export function PostDetailScreen({
     if (!postRef) {
       return;
     }
+    const allRefs = [post.slug, post.id, post._id, slugOrTitle];
     setDeletingPost(true);
     setDeletePostError(null);
     try {
-      await deletePost(postRef, auth.token);
+      const deletedRes = await deletePost(postRef, auth.token, { previousRefs: allRefs });
       setDeleteSheetOpen(false);
-      finishDeletePost(postRef);
+      finishDeletePost([deletedRes.slug, deletedRes.postId, ...allRefs]);
     } catch (err: unknown) {
       const errMessage =
         err instanceof ApiError
@@ -400,8 +452,23 @@ export function PostDetailScreen({
         id="post-detail-scroll"
         className="screen-scroll"
         scroll-orientation="vertical"
+        bindscroll={detailPullToRefresh.handleScroll}
+        bindtouchstart={detailPullToRefresh.handleTouchStart}
+        bindtouchmove={detailPullToRefresh.handleTouchMove}
+        bindtouchend={detailPullToRefresh.handleTouchEnd}
+        bindtouchcancel={detailPullToRefresh.handleTouchCancel}
       >
         <view className="screen-container post-detail-screen">
+          {detailPullToRefresh.pullDistancePx > 12 && (
+            <view className="pull-refresh-pill">
+              <NavIcon name="refresh" size={14} color="var(--color-01)" />
+              <text className="pull-refresh-pill-text">
+                {detailPullToRefresh.pullReady
+                  ? t('common.releaseToRefresh')
+                  : t('common.pullToRefresh')}
+              </text>
+            </view>
+          )}
           {!post && loading && <PostDetailSkeleton />}
 
           {!post && !loading && errorKind && (

@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef } from '@lynx-js/react';
+import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
 
 import { getLynxRuntime } from '../../api/client';
-import { VIEWPORT_WIDTH_RESET_THRESHOLD_PX } from '../../lib/keyboardMetrics';
+import {
+  VIEWPORT_WIDTH_RESET_THRESHOLD_PX,
+  type KeyboardMetricsDetail,
+} from '../../lib/keyboardMetrics';
 import {
   extractImeInsetsPayload,
   findChatScrollElement,
@@ -10,7 +13,6 @@ import {
 } from './chatHelpers';
 import {
   CHAT_BOTTOM_THRESHOLD_PX,
-  KEYBOARD_REPIN_DELAYS_MS,
   SHRINK_GUARD_WINDOW_MS,
   type ChatScrollEventLike,
   type ChatViewportWindowLike,
@@ -21,6 +23,8 @@ import {
 } from './chatTypes';
 import { useChatKeyboardMetrics } from './useChatKeyboardMetrics';
 
+const TOP_PAGINATION_THRESHOLD_PX = 80;
+
 export interface UseChatScrollAndKeyboardOptions {
   isThreadOpen: boolean;
   selectedConversationId: string | null;
@@ -28,6 +32,8 @@ export interface UseChatScrollAndKeyboardOptions {
   latestMessageSenderId: string | null;
   currentUserId: string | null;
   onUserScrollStart: () => void;
+  onNearTop?: () => void;
+  onKeyboardMetricsUpdate?: (metrics: KeyboardMetricsDetail) => void;
 }
 
 export function useChatScrollAndKeyboard({
@@ -37,9 +43,14 @@ export function useChatScrollAndKeyboard({
   latestMessageSenderId,
   currentUserId,
   onUserScrollStart,
+  onNearTop,
+  onKeyboardMetricsUpdate,
 }: UseChatScrollAndKeyboardOptions) {
   const {
     measuredKeyboardHeightDp,
+    liveImeHeightDp,
+    imeVisible,
+    imeAnimating,
     threadViewportHeightPx,
     setThreadViewportHeightPx,
     maxThreadViewportHeightRef,
@@ -48,11 +59,17 @@ export function useChatScrollAndKeyboard({
   } = useChatKeyboardMetrics({
     isThreadOpen,
     selectedConversationId,
+    onKeyboardMetricsUpdate,
   });
 
-  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [isScrolledUp, setIsScrolledUp] = useState<boolean>(false);
+  const [unreadWhileScrolledUp, setUnreadWhileScrolledUp] = useState<number>(0);
+
   const repinRafRef = useRef<number | null>(null);
-  const repinTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+  const onNearTopRef = useRef(onNearTop);
+  onNearTopRef.current = onNearTop;
+  const onKeyboardMetricsUpdateRef = useRef(onKeyboardMetricsUpdate);
+  onKeyboardMetricsUpdateRef.current = onKeyboardMetricsUpdate;
 
   // Track whether user is pinned at the latest message without falling into the
   // viewport-shrink race condition when Android IME shrinks clientHeight.
@@ -65,20 +82,21 @@ export function useChatScrollAndKeyboard({
   const lastScrolledConversationIdRef = useRef<string | null>(null);
   const lastRenderedMessageIdRef = useRef<string | null>(null);
 
+  const syncScrolledUpState = useCallback((atBottom: boolean) => {
+    'background only';
+    isAtBottomRef.current = atBottom;
+    setIsScrolledUp((prev) => (prev === !atBottom ? prev : !atBottom));
+    if (atBottom) {
+      setUnreadWhileScrolledUp((prev) => (prev === 0 ? prev : 0));
+    }
+  }, []);
+
   const clearScheduledRepins = useCallback(() => {
     'background only';
-    if (scrollTimerRef.current !== null) {
-      clearTimeout(scrollTimerRef.current);
-      scrollTimerRef.current = null;
-    }
     if (repinRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(repinRafRef.current);
       repinRafRef.current = null;
     }
-    for (const timer of repinTimersRef.current) {
-      clearTimeout(timer);
-    }
-    repinTimersRef.current = [];
   }, []);
 
   const performImmediatePinToBottom = useCallback((smooth = false) => {
@@ -101,6 +119,7 @@ export function useChatScrollAndKeyboard({
     }
   }, []);
 
+  // Deterministic pin: immediate scroll + single rAF post-layout commit (0 blind setTimeout loops).
   const scheduleKeyboardPinToBottom = useCallback(() => {
     'background only';
     if (!isAtBottomRef.current) {
@@ -123,17 +142,6 @@ export function useChatScrollAndKeyboard({
         }
       });
     }
-
-    for (const delay of KEYBOARD_REPIN_DELAYS_MS) {
-      const timer = setTimeout(() => {
-        'background only';
-        repinTimersRef.current = repinTimersRef.current.filter((t) => t !== timer);
-        if (isAtBottomRef.current) {
-          performImmediatePinToBottom(false);
-        }
-      }, delay);
-      repinTimersRef.current.push(timer);
-    }
   }, [clearScheduledRepins, performImmediatePinToBottom]);
 
   const scrollMessagesToBottom = useCallback(
@@ -143,28 +151,63 @@ export function useChatScrollAndKeyboard({
       const immediate = options?.immediate ?? false;
       const smooth = options?.smooth ?? false;
       if (force) {
-        isAtBottomRef.current = true;
+        syncScrolledUpState(true);
       }
       if (!isAtBottomRef.current) {
         return;
       }
-      if (scrollTimerRef.current !== null) {
-        clearTimeout(scrollTimerRef.current);
-        scrollTimerRef.current = null;
+      clearScheduledRepins();
+      performImmediatePinToBottom(smooth);
+      if (!immediate && typeof requestAnimationFrame === 'function') {
+        repinRafRef.current = requestAnimationFrame(() => {
+          'background only';
+          repinRafRef.current = null;
+          if (isAtBottomRef.current) {
+            performImmediatePinToBottom(smooth);
+          }
+        });
       }
-      if (immediate) {
-        performImmediatePinToBottom(smooth);
-        return;
-      }
-      scrollTimerRef.current = setTimeout(() => {
-        'background only';
-        scrollTimerRef.current = null;
-        if (isAtBottomRef.current) {
-          performImmediatePinToBottom(smooth);
-        }
-      }, 60);
     },
-    [performImmediatePinToBottom],
+    [clearScheduledRepins, performImmediatePinToBottom, syncScrolledUpState],
+  );
+
+  const captureScrollAnchor = useCallback(() => {
+    'background only';
+    const el = findChatScrollElement();
+    if (!el) {
+      return {
+        scrollHeight: lastScrollHeightRef.current,
+        scrollTop: lastScrollTopRef.current,
+      };
+    }
+    return {
+      scrollHeight: el.scrollHeight,
+      scrollTop: el.scrollTop,
+    };
+  }, []);
+
+  const restoreScrollAnchorAfterPrepend = useCallback(
+    (anchor: { scrollHeight: number; scrollTop: number }) => {
+      'background only';
+      const apply = () => {
+        'background only';
+        const el = findChatScrollElement();
+        if (!el || el.scrollHeight <= anchor.scrollHeight) {
+          return;
+        }
+        const delta = el.scrollHeight - anchor.scrollHeight;
+        const nextTop = Math.max(0, anchor.scrollTop + delta);
+        el.scrollTop = nextTop;
+        lastScrollHeightRef.current = el.scrollHeight;
+        lastScrollTopRef.current = nextTop;
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(apply);
+      } else {
+        apply();
+      }
+    },
+    [],
   );
 
   const measureScrollContainerHeight = useCallback(() => {
@@ -245,11 +288,11 @@ export function useChatScrollAndKeyboard({
             ? Math.max(0, domEl.scrollTop)
             : lastScrollTopRef.current;
         if (scrollHeight > 0 && scrollHeight - scrollTop - nextHeight <= CHAT_BOTTOM_THRESHOLD_PX) {
-          isAtBottomRef.current = true;
+          syncScrolledUpState(true);
         }
       }
     },
-    [scheduleKeyboardPinToBottom],
+    [scheduleKeyboardPinToBottom, syncScrolledUpState],
   );
 
   const handleThreadLayoutChange = useCallback(
@@ -283,7 +326,12 @@ export function useChatScrollAndKeyboard({
         handleViewportHeightChange(nextHeight);
       }
     },
-    [handleViewportHeightChange, lastThreadWidthRef, maxThreadViewportHeightRef, setThreadViewportHeightPx],
+    [
+      handleViewportHeightChange,
+      lastThreadWidthRef,
+      maxThreadViewportHeightRef,
+      setThreadViewportHeightPx,
+    ],
   );
 
   const handleMessagesScroll = useCallback(
@@ -385,7 +433,7 @@ export function useChatScrollAndKeyboard({
 
       if (effectiveClientHeight <= 0) {
         if (deltaY < -4 && scrollHeight > CHAT_BOTTOM_THRESHOLD_PX) {
-          isAtBottomRef.current = false;
+          syncScrolledUpState(false);
           preShrinkClientHeightRef.current = 0;
           shrinkGuardUntilRef.current = 0;
           clearScheduledRepins();
@@ -412,21 +460,29 @@ export function useChatScrollAndKeyboard({
       }
 
       const nextIsAtBottom = distanceFromBottom <= CHAT_BOTTOM_THRESHOLD_PX;
-      isAtBottomRef.current = nextIsAtBottom;
+      syncScrolledUpState(nextIsAtBottom);
       if (!nextIsAtBottom) {
         preShrinkClientHeightRef.current = 0;
         shrinkGuardUntilRef.current = 0;
         clearScheduledRepins();
       }
+
+      if (
+        userScrolledUp &&
+        scrollTop <= TOP_PAGINATION_THRESHOLD_PX &&
+        scrollHeight > effectiveClientHeight + 40
+      ) {
+        onNearTopRef.current?.();
+      }
     },
-    [clearScheduledRepins, onUserScrollStart, scheduleKeyboardPinToBottom],
+    [clearScheduledRepins, onUserScrollStart, scheduleKeyboardPinToBottom, syncScrolledUpState],
   );
 
   const resetScrollState = useCallback(
     (clearConversationTracking: boolean) => {
       'background only';
       clearScheduledRepins();
-      isAtBottomRef.current = true;
+      syncScrolledUpState(true);
       lastClientHeightRef.current = 0;
       preShrinkClientHeightRef.current = 0;
       lastScrollHeightRef.current = 0;
@@ -437,7 +493,7 @@ export function useChatScrollAndKeyboard({
         lastRenderedMessageIdRef.current = null;
       }
     },
-    [clearScheduledRepins],
+    [clearScheduledRepins, syncScrolledUpState],
   );
 
   useEffect(() => {
@@ -460,8 +516,7 @@ export function useChatScrollAndKeyboard({
     let attachedScrollEl: ScrollContainerElementLike | null = null;
     let domScrollCleanup: (() => void) | null = null;
     let domResizeObserver: ResizeObserver | null = null;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
-    let retryAttempts = 0;
+    let attachRafId: number | null = null;
 
     const cleanups: Array<() => void> = [];
 
@@ -525,45 +580,36 @@ export function useChatScrollAndKeyboard({
       return true;
     };
 
-    const scheduleDomAttachRetry = () => {
-      'background only';
-      if (disposed || attachedScrollEl || retryAttempts >= 8) {
-        return;
-      }
-      retryAttempts += 1;
-      retryTimer = setTimeout(() => {
-        'background only';
-        retryTimer = null;
-        if (disposed || attachedScrollEl) {
-          return;
-        }
-        if (!attachDomObservers()) {
-          scheduleDomAttachRetry();
-        }
-      }, 16);
-    };
-
     measureScrollContainerHeight();
     if (typeof document !== 'undefined' && !attachDomObservers()) {
       const tryAttachSoon = () => {
         'background only';
-        if (!disposed && !attachedScrollEl && !attachDomObservers()) {
-          scheduleDomAttachRetry();
+        if (disposed || attachedScrollEl) {
+          return;
+        }
+        if (!attachDomObservers() && typeof requestAnimationFrame === 'function') {
+          attachRafId = requestAnimationFrame(() => {
+            'background only';
+            attachRafId = null;
+            if (!disposed && !attachedScrollEl) {
+              attachDomObservers();
+            }
+          });
         }
       };
       if (typeof queueMicrotask === 'function') {
         queueMicrotask(tryAttachSoon);
       } else {
-        scheduleDomAttachRetry();
+        tryAttachSoon();
       }
     }
 
     cleanups.push(() => {
       'background only';
       disposed = true;
-      if (retryTimer !== null) {
-        clearTimeout(retryTimer);
-        retryTimer = null;
+      if (attachRafId !== null && typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(attachRafId);
+        attachRafId = null;
       }
       domScrollCleanup?.();
       domScrollCleanup = null;
@@ -587,6 +633,13 @@ export function useChatScrollAndKeyboard({
         maxThreadViewportHeightRef.current = highestKnown;
         setThreadViewportHeightPx(highestKnown);
       }
+      onKeyboardMetricsUpdateRef.current?.({
+        heightDp: payload.imeBottom > 0 ? payload.imeBottom : 0,
+        liveHeightDp: payload.imeVisible ? payload.imeBottom : 0,
+        visible: payload.imeVisible,
+        measured: payload.imeBottom > 0,
+        ...(highestKnown > 0 ? { viewportHeight: highestKnown } : {}),
+      });
       if (
         payload.previousViewportHeight &&
         payload.viewportHeight &&
@@ -742,11 +795,13 @@ export function useChatScrollAndKeyboard({
         }
 
         const previousImeHook = win.__cncImeInsets;
-        const wrappedImeHook = (imeBottomDp: number, imeVisible: boolean) => {
+        const wrappedImeHook = (imeBottomDp: number, nextVisible: boolean) => {
           'background only';
-          handleImeInsetsPayload(extractImeInsetsPayload({ imeBottom: imeBottomDp, imeVisible }));
+          handleImeInsetsPayload(
+            extractImeInsetsPayload({ imeBottom: imeBottomDp, imeVisible: nextVisible }),
+          );
           if (typeof previousImeHook === 'function') {
-            previousImeHook(imeBottomDp, imeVisible);
+            previousImeHook(imeBottomDp, nextVisible);
           }
         };
         win.__cncImeInsets = wrappedImeHook;
@@ -811,6 +866,8 @@ export function useChatScrollAndKeyboard({
       scrollMessagesToBottom({ force: true, smooth: false });
     } else if (isAtBottomRef.current) {
       scrollMessagesToBottom({ smooth: false });
+    } else {
+      setUnreadWhileScrolledUp((prev) => prev + 1);
     }
   }, [
     selectedConversationId,
@@ -822,11 +879,18 @@ export function useChatScrollAndKeyboard({
 
   return {
     measuredKeyboardHeightDp,
+    liveImeHeightDp,
+    imeVisible,
+    imeAnimating,
     threadViewportHeightPx,
     maxThreadViewportHeightRef,
     isAtBottomRef,
+    isScrolledUp,
+    unreadWhileScrolledUp,
     scheduleKeyboardPinToBottom,
     scrollMessagesToBottom,
+    captureScrollAnchor,
+    restoreScrollAnchorAfterPrepend,
     handleThreadLayoutChange,
     handleMessagesScroll,
     resetScrollState,

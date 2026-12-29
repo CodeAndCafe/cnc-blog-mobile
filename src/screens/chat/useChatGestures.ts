@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
 
 import { getLynxRuntime } from '../../api/client';
+import { setConversationDraftQuote } from '../../lib/chatDraftStore';
 import { isOptimisticChatMessageId } from '../../lib/chatStickers';
 import type { IChatConversation, IChatMessage, IChatReplyPreview } from '../../types/models';
 import {
@@ -25,24 +26,33 @@ import {
   type SelectorQueryRuntimeLike,
 } from './chatTypes';
 
+const SWIPE_EDGE_GUARD_PX = 16;
+
 export interface UseChatGesturesOptions {
   safeAreaTop: number;
+  selectedConversationIdRef: { current: string | null };
   activeMessagesRef: { current: IChatMessage[] };
   activeConversationRef: { current: IChatConversation | null };
   onClearSendError: () => void;
+  onLoadAroundMessage?: (targetMessageId: string) => Promise<boolean>;
 }
 
 export function useChatGestures({
   safeAreaTop,
+  selectedConversationIdRef,
   activeMessagesRef,
   activeConversationRef,
   onClearSendError,
+  onLoadAroundMessage,
 }: UseChatGesturesOptions) {
   const [quickReactMessageId, setQuickReactMessageId] = useState<string | null>(null);
   const [quickReactPlacement, setQuickReactPlacement] = useState<'top' | 'bottom'>('top');
   const [replyingTo, setReplyingTo] = useState<IChatReplyPreview | null>(null);
   const [activeSwipe, setActiveSwipe] = useState<ActiveSwipeState | null>(null);
   const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+
+  const onLoadAroundMessageRef = useRef(onLoadAroundMessage);
+  onLoadAroundMessageRef.current = onLoadAroundMessage;
 
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressOriginRef = useRef<{
@@ -100,6 +110,12 @@ export function useChatGestures({
     }
   }, [clearLongPressTimer, clearSwipeGesture]);
 
+  const restoreConversationQuote = useCallback((quote: IChatReplyPreview | null) => {
+    'background only';
+    replyingToRef.current = quote;
+    setReplyingTo(quote);
+  }, []);
+
   const handleStartQuoteMessage = useCallback(
     (msg: IChatMessage) => {
       'background only';
@@ -109,17 +125,25 @@ export function useChatGestures({
       const preview = buildReplyPreviewFromMessage(msg, activeConversationRef.current);
       replyingToRef.current = preview;
       setReplyingTo(preview);
+      const convId = selectedConversationIdRef.current;
+      if (convId) {
+        setConversationDraftQuote(convId, preview);
+      }
       setQuickReactMessageId(null);
       onClearSendError();
     },
-    [activeConversationRef, onClearSendError],
+    [activeConversationRef, onClearSendError, selectedConversationIdRef],
   );
 
   const handleCancelQuote = useCallback(() => {
     'background only';
     replyingToRef.current = null;
     setReplyingTo(null);
-  }, []);
+    const convId = selectedConversationIdRef.current;
+    if (convId) {
+      setConversationDraftQuote(convId, null);
+    }
+  }, [selectedConversationIdRef]);
 
   const startMessageSwipe = useCallback((msgId: string, event?: MessagePressEventLike) => {
     'background only';
@@ -128,6 +152,10 @@ export function useChatGestures({
     }
     const point = extractPressPoint(event);
     if (point.x === null || point.y === null) {
+      return;
+    }
+    // Avoid colliding with Android edge-swipe Back gesture near x=0.
+    if (point.x < SWIPE_EDGE_GUARD_PX) {
       return;
     }
     swipeStateRef.current = {
@@ -240,29 +268,21 @@ export function useChatGestures({
     [activeMessagesRef, handleStartQuoteMessage],
   );
 
-  const handleJumpToQuotedMessage = useCallback(
-    (targetMessageId: string) => {
+  const scrollAndHighlightMessage = useCallback((cleanId: string) => {
+    'background only';
+    if (highlightTimerRef.current !== null) {
+      clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = null;
+    }
+    setHighlightedMessageId(cleanId);
+    highlightTimerRef.current = setTimeout(() => {
       'background only';
-      const cleanId = targetMessageId.trim();
-      if (!cleanId) {
-        return;
-      }
-      const existsInThread = activeMessagesRef.current.some((item) => item.id === cleanId);
-      if (!existsInThread) {
-        return;
-      }
+      highlightTimerRef.current = null;
+      setHighlightedMessageId((prev) => (prev === cleanId ? null : prev));
+    }, QUOTED_HIGHLIGHT_DURATION_MS);
 
-      if (highlightTimerRef.current !== null) {
-        clearTimeout(highlightTimerRef.current);
-        highlightTimerRef.current = null;
-      }
-      setHighlightedMessageId(cleanId);
-      highlightTimerRef.current = setTimeout(() => {
-        'background only';
-        highlightTimerRef.current = null;
-        setHighlightedMessageId((prev) => (prev === cleanId ? null : prev));
-      }, QUOTED_HIGHLIGHT_DURATION_MS);
-
+    const runScroll = () => {
+      'background only';
       try {
         const targetEl = findDomElementByIdOrSelector(`#chat-msg-${cleanId}`);
         if (targetEl) {
@@ -308,8 +328,44 @@ export function useChatGestures({
       } catch {
         // Ignore when SelectorQuery is unavailable
       }
+    };
+
+    runScroll();
+  }, []);
+
+  const handleJumpToQuotedMessage = useCallback(
+    (targetMessageId: string) => {
+      'background only';
+      const cleanId = targetMessageId.trim();
+      if (!cleanId) {
+        return;
+      }
+      const existsInThread = activeMessagesRef.current.some((item) => item.id === cleanId);
+      if (existsInThread) {
+        scrollAndHighlightMessage(cleanId);
+        return;
+      }
+      // Target is older than the currently loaded 50-message window: fetch ?around=<id>.
+      const loadAround = onLoadAroundMessageRef.current;
+      if (!loadAround) {
+        return;
+      }
+      void loadAround(cleanId).then((loaded) => {
+        'background only';
+        if (!loaded) {
+          return;
+        }
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            'background only';
+            scrollAndHighlightMessage(cleanId);
+          });
+        } else {
+          scrollAndHighlightMessage(cleanId);
+        }
+      });
     },
-    [activeMessagesRef],
+    [activeMessagesRef, scrollAndHighlightMessage],
   );
 
   const resolveQuickReactPlacement = useCallback(
@@ -458,20 +514,25 @@ export function useChatGestures({
     );
   }, []);
 
-  const resetGestureState = useCallback(() => {
-    'background only';
-    setQuickReactMessageId(null);
-    setQuickReactPlacement('top');
-    clearLongPressTimer();
-    clearSwipeGesture();
-    replyingToRef.current = null;
-    setReplyingTo(null);
-    setHighlightedMessageId(null);
-    if (highlightTimerRef.current !== null) {
-      clearTimeout(highlightTimerRef.current);
-      highlightTimerRef.current = null;
-    }
-  }, [clearLongPressTimer, clearSwipeGesture]);
+  const resetGestureState = useCallback(
+    (clearQuote = true) => {
+      'background only';
+      setQuickReactMessageId(null);
+      setQuickReactPlacement('top');
+      clearLongPressTimer();
+      clearSwipeGesture();
+      if (clearQuote) {
+        replyingToRef.current = null;
+        setReplyingTo(null);
+      }
+      setHighlightedMessageId(null);
+      if (highlightTimerRef.current !== null) {
+        clearTimeout(highlightTimerRef.current);
+        highlightTimerRef.current = null;
+      }
+    },
+    [clearLongPressTimer, clearSwipeGesture],
+  );
 
   useEffect(() => {
     'background only';
@@ -498,8 +559,7 @@ export function useChatGestures({
             if (quickReactMessageIdRef.current) {
               setQuickReactMessageId(null);
             } else if (replyingToRef.current) {
-              replyingToRef.current = null;
-              setReplyingTo(null);
+              handleCancelQuote();
             }
           }
         };
@@ -513,7 +573,7 @@ export function useChatGestures({
       // Ignore keyboard listener errors in worker-only runtimes
     }
     return undefined;
-  }, [quickReactMessageId, replyingTo]);
+  }, [quickReactMessageId, replyingTo, handleCancelQuote]);
 
   return {
     quickReactMessageId,
@@ -527,6 +587,7 @@ export function useChatGestures({
     clearLongPressTimer,
     clearSwipeGesture,
     handleContainerScrollCancelGestures,
+    restoreConversationQuote,
     handleStartQuoteMessage,
     handleCancelQuote,
     startMessageSwipe,

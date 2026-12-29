@@ -1,13 +1,15 @@
 import { useCallback, useState } from '@lynx-js/react';
 
 import { ApiError, requestPasswordReset } from '../../api/client';
-import { BrandLogo } from '../../components/BrandLogo';
 import { LynxInput } from '../../components/LynxInput';
 import { useApp } from '../../store/AppContext';
+import { AccountScrollFrame, useSuppressSnowfallOnSurface } from './AccountPrimitives';
 import { RAUTHY_RECOVERY_URL } from './authValidation';
 
 export function ForgotPasswordScreen() {
   if (__MAIN_THREAD__) return null;
+  useSuppressSnowfallOnSurface('auth');
+
   const { t, locale, auth, navigateReplace, openExternalUrl } = useApp();
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState('');
@@ -70,11 +72,10 @@ export function ForgotPasswordScreen() {
   }, [auth, openExternalUrl, t]);
 
   return (
-    <scroll-view className="screen-scroll" scroll-orientation="vertical">
-      <view className="screen-container auth-screen auth-screen--centered">
+    <AccountScrollFrame>
+      <view className="screen-container auth-screen auth-screen--centered account-screen">
         <view className="card-surface auth-card">
           <view className="auth-brand-header">
-            <BrandLogo variant="auth" />
             <text className="auth-card-title">{t('pages.forgotPassword.title')}</text>
             <text className="auth-card-subtitle">{t('pages.forgotPassword.subtitle')}</text>
           </view>
@@ -121,22 +122,22 @@ export function ForgotPasswordScreen() {
             </view>
           </view>
 
-          <view className="status-banner auth-info-banner">
-            <text className="status-banner-text auth-info-banner-text">
-              {t('pages.forgotPassword.infoNote')}
-            </text>
+          <view className="auth-divider">
+            <view className="auth-divider-line" />
+            <text className="auth-divider-text">{t('pages.forgotPassword.recoveryUrlLabel')}</text>
+            <view className="auth-divider-line" />
           </view>
 
           <view
             className="auth-recovery-url-box"
+            accessibility-element={true}
+            accessibility-label={RAUTHY_RECOVERY_URL}
+            accessibility-traits="button"
             bindtap={() => {
               'background only';
               openExternalUrl(RAUTHY_RECOVERY_URL);
             }}
           >
-            <text className="auth-recovery-url-label">
-              {t('pages.forgotPassword.recoveryUrlLabel')}
-            </text>
             <text className="auth-recovery-url-value">{RAUTHY_RECOVERY_URL}</text>
           </view>
 
@@ -171,6 +172,6 @@ export function ForgotPasswordScreen() {
           </view>
         </view>
       </view>
-    </scroll-view>
+    </AccountScrollFrame>
   );
 }

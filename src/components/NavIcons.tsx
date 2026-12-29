@@ -1,4 +1,6 @@
-import { useOptionalApp } from '../store/AppContext';
+import { memo } from '@lynx-js/react';
+
+import { useOptionalThemeLocale } from '../store/AppContext';
 import { DEFAULT_THEME_PRESET, getPresetPaletteColors } from '../styles/themePresets';
 import type { ThemeMode, ThemePresetId } from '../types/models';
 
@@ -59,7 +61,8 @@ export type NavIconName =
   | 'quote'
   | 'photo-video'
   | 'mail'
-  | 'alert-circle';
+  | 'alert-circle'
+  | 'backspace';
 
 export interface NavIconProps {
   name: NavIconName;
@@ -182,6 +185,7 @@ const EXTRA_ICONS: Partial<Record<NavIconName, string>> =
         'photo-video': '<rect x="2.75" y="6.25" width="14.5" height="13.5" rx="2.25" ~S/><circle cx="7.5" cy="10.75" r="1.25" fill="~C"/><path d="M17.25 15.75l-3.6-3.6-5.4 5.4" ~S/><path d="M6.75 6.25V5a2 2 0 0 1 2-2h10.5a2 2 0 0 1 2 2v9.5a2 2 0 0 1-2 2h-2" ~S/>',
         mail: '<rect x="2.75" y="4.75" width="18.5" height="14.5" rx="2.5" ~S/><path d="M3.75 6.5L12 12.75l8.25-6.25" ~S/>',
         'alert-circle': '<circle cx="12" cy="12" r="9.25" ~S/><path d="M12 8v4.5" ~S/><circle cx="12" cy="16.25" r="0.95" fill="~C"/>',
+        backspace: '<path d="M20.5 5.5H9.25a2 2 0 0 0-1.56.75L3 12l4.69 5.75a2 2 0 0 0 1.56.75H20.5a1.5 1.5 0 0 0 1.5-1.5V7a1.5 1.5 0 0 0-1.5-1.5Z" ~S/><path d="M12 9.5l5 5M17 9.5l-5 5" ~S/>',
       };
 
 const FILLED_COLD_ICONS: Partial<Record<NavIconName, string>> = {
@@ -231,16 +235,16 @@ export function buildNavIconDataUri(name: NavIconName, color: string, filled = f
   return uri;
 }
 
-export function NavIcon({
+export const NavIcon = memo(function NavIcon({
   name,
   size = 20,
   color,
   filled = false,
   className,
 }: NavIconProps) {
-  const app = useOptionalApp();
-  const theme: ThemeMode = app?.theme ?? 'dark';
-  const themePreset: ThemePresetId = app?.themePreset ?? DEFAULT_THEME_PRESET;
+  const themeLocale = useOptionalThemeLocale();
+  const theme: ThemeMode = themeLocale?.theme ?? 'dark';
+  const themePreset: ThemePresetId = themeLocale?.themePreset ?? DEFAULT_THEME_PRESET;
   const resolvedColor = resolveIconColor(color, theme, themePreset);
   const src = buildNavIconDataUri(name, resolvedColor, filled);
 
@@ -256,4 +260,4 @@ export function NavIcon({
       }}
     />
   );
-}
+});

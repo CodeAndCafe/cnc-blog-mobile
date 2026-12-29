@@ -510,10 +510,18 @@ describe('Mobile Image Optimizer, SWR Post Cache, and Reload Layout Stability (v
       path.join(PROJECT_ROOT, 'src/components/HtmlRichContent.scss'),
       'utf8',
     );
-    const androidShellApp = fs.readFileSync(
-      path.join(PROJECT_ROOT, 'android-web-shell/src/App.tsx'),
+    const sharedHostBridge = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell/src/shell/useLynxHostBridge.ts'),
       'utf8',
     );
+    const bootLifecycleTs = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell/src/shell/useAndroidBootLifecycle.ts'),
+      'utf8',
+    );
+    const androidShellApp = `${fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell/src/App.tsx'),
+      'utf8',
+    )}\n${sharedHostBridge}\n${bootLifecycleTs}`;
     const androidIndexHtml = fs.readFileSync(
       path.join(PROJECT_ROOT, 'android-web-shell/index.html'),
       'utf8',
@@ -538,7 +546,7 @@ describe('Mobile Image Optimizer, SWR Post Cache, and Reload Layout Stability (v
     expect(htmlRichScss).toContain('.rich-image-frame--loading');
     expect(htmlRichScss).not.toMatch(/\.rich-image\s*\{[^}]*\bdisplay\s*:/);
     expect(androidShellApp).toContain("case 'cache.get':");
-    expect(androidShellApp).toContain('hasCompiledStyles');
+    expect(androidShellApp).toMatch(/has(?:Shadow)?CompiledStyles/);
     expect(androidShellApp).toContain('activeSurfaceStyle');
     expect(androidIndexHtml).toContain('AndroidBridge.getInitialPropsJson');
     expect(lightThemesXml).toContain('#F2F2F7');
@@ -696,10 +704,18 @@ describe('Mobile Image Optimizer, SWR Post Cache, and Reload Layout Stability (v
       path.join(PROJECT_ROOT, 'android-web-shell/src/App.css'),
       'utf8',
     );
-    const androidShellApp = fs.readFileSync(
-      path.join(PROJECT_ROOT, 'android-web-shell/src/App.tsx'),
+    const sharedHostBridge = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell/src/shell/useLynxHostBridge.ts'),
       'utf8',
     );
+    const bootLifecycleTs = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell/src/shell/useAndroidBootLifecycle.ts'),
+      'utf8',
+    );
+    const androidShellApp = `${fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell/src/App.tsx'),
+      'utf8',
+    )}\n${sharedHostBridge}\n${bootLifecycleTs}`;
     const mainActivityKt = fs.readFileSync(
       path.join(PROJECT_ROOT, 'android/app/src/main/java/com/codeandcafe/blog/MainActivity.kt'),
       'utf8',

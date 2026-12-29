@@ -21,6 +21,14 @@ import type {
 } from '../../types/models';
 
 export type BackHandler = () => boolean;
+export type PostRefInput = string | readonly (string | null | undefined)[];
+export interface FinishDeletePostOptions {
+  navigateHome?: boolean;
+}
+export interface RefreshChatConversationsOptions {
+  force?: boolean;
+  maxAgeMs?: number;
+}
 
 export interface AuthState {
   token: string | null;
@@ -63,8 +71,9 @@ export interface AppContextValue {
   registerBackHandler: (id: string, priority: number, handler: BackHandler) => () => void;
   openPost: (slugOrTitle: string, post?: IPostItem, highlightCommentId?: string) => void;
   openEditPost: (post: IPostItem) => void;
-  finishEditPost: (updatedPost: IPostItem) => void;
-  finishDeletePost: (deletedIdOrSlug?: string) => void;
+  finishEditPost: (updatedPost: IPostItem, previousRefs?: PostRefInput) => void;
+  syncPostRouteSlug: (currentSlugOrTitle: string, canonicalPost: IPostItem) => void;
+  finishDeletePost: (deletedIdOrSlug?: PostRefInput, options?: FinishDeletePostOptions) => void;
   openChat: (conversationId?: string) => void;
   clearChatRouteConversation: () => void;
   openAbout: () => void;
@@ -99,7 +108,7 @@ export interface AppContextValue {
   chatListError: string | null;
   chatMessagesByConversation: Record<string, IChatMessage[]>;
   presenceByUserId: Record<string, IChatUserPresence>;
-  refreshChatConversations: () => Promise<void>;
+  refreshChatConversations: (options?: RefreshChatConversationsOptions) => Promise<void>;
   upsertChatConversation: (conversation: IChatConversation) => void;
   appendChatMessage: (conversationId: string, message: IChatMessage) => void;
   replaceOptimisticChatMessage: (
@@ -149,6 +158,7 @@ export interface AppProviderProps {
   initialSnowfallEnabled?: boolean;
   initialLocale?: LanguageCode;
   initialRoute?: ScreenRoute;
+  deferColdStartup?: boolean;
 }
 
 export interface NativeBridgeLike {
@@ -188,4 +198,122 @@ export interface SystemThemeWindowLike {
 
 export const NOTIFICATION_TOAST_DURATION_MS = 5_000;
 export const PRESENCE_HEARTBEAT_INTERVAL_MS = 20_000;
+export const COLD_STARTUP_DEFER_MS = 220;
+export const CHAT_CONVERSATIONS_DEDUPE_MS = 15_000;
 export const FALLBACK_STORAGE_PREFIX = 'codeandcafe_mobile_';
+
+export type ThemeLocaleContextValue = Pick<
+  AppContextValue,
+  | 'theme'
+  | 'themePreference'
+  | 'themePreset'
+  | 'setThemePreference'
+  | 'setThemePreset'
+  | 'setTheme'
+  | 'toggleTheme'
+  | 'isWinterSeason'
+  | 'snowfallEnabled'
+  | 'setSnowfallEnabled'
+  | 'toggleSnowfall'
+  | 'locale'
+  | 'setLocale'
+  | 'cycleLocale'
+  | 't'
+>;
+
+export type NavigationContextValue = Pick<
+  AppContextValue,
+  | 'activeTab'
+  | 'route'
+  | 'canGoBack'
+  | 'canHandleBack'
+  | 'safeAreaTop'
+  | 'safeAreaBottom'
+  | 'navigateTab'
+  | 'navigateReplace'
+  | 'registerBackHandler'
+  | 'openPost'
+  | 'openEditPost'
+  | 'finishEditPost'
+  | 'syncPostRouteSlug'
+  | 'finishDeletePost'
+  | 'openChat'
+  | 'clearChatRouteConversation'
+  | 'openAbout'
+  | 'navigateAuth'
+  | 'goBack'
+  | 'isChatThreadActive'
+  | 'isBubbleMode'
+  | 'chatNavigationNonce'
+  | 'postsVersion'
+  | 'bumpPostsVersion'
+  | 'openExternalUrl'
+  | 'shareNative'
+  | 'copyTextToClipboard'
+>;
+
+export type NotificationsContextValue = Pick<
+  AppContextValue,
+  | 'notifications'
+  | 'unreadNotifications'
+  | 'notificationsLoading'
+  | 'notificationsOpen'
+  | 'openNotifications'
+  | 'closeNotifications'
+  | 'toggleNotifications'
+  | 'notificationsConnected'
+  | 'isMarkingAllNotifications'
+  | 'latestNotificationToast'
+  | 'dismissNotificationToast'
+  | 'refreshNotifications'
+  | 'markNotificationAsRead'
+  | 'markAllNotificationsAsRead'
+>;
+
+export type ChatStoreContextValue = Pick<
+  AppContextValue,
+  | 'chatConversations'
+  | 'totalUnreadChat'
+  | 'chatConnected'
+  | 'chatLoading'
+  | 'chatListError'
+  | 'chatMessagesByConversation'
+  | 'presenceByUserId'
+  | 'setChatThreadActive'
+  | 'activeChatConversationId'
+  | 'setActiveChatConversationId'
+  | 'refreshChatConversations'
+  | 'upsertChatConversation'
+  | 'appendChatMessage'
+  | 'replaceOptimisticChatMessage'
+  | 'removeChatMessage'
+  | 'updateChatMessageReactions'
+  | 'setConversationMessages'
+  | 'forwardModalPost'
+  | 'forwardModalHint'
+  | 'openForwardPost'
+  | 'closeForwardPost'
+  | 'externalSharePost'
+  | 'openExternalShare'
+  | 'closeExternalShare'
+  | 'dmPostAuthor'
+  | 'markChatRead'
+  | 'subscribeCallEvents'
+  | 'subscribeCallResync'
+  | 'openDirectChatByUsername'
+  | 'uploadGroupAvatar'
+  | 'removeGroupAvatar'
+  | 'updateGroupMemberNickname'
+>;
+
+export interface AppOverlayStateValue {
+  notificationsOpen: boolean;
+  hasNotificationToast: boolean;
+  hasForwardModalPost: boolean;
+  hasExternalSharePost: boolean;
+}
+
+export type CallBridgeCallbacksValue = Pick<
+  AppContextValue,
+  'subscribeCallEvents' | 'subscribeCallResync'
+>;

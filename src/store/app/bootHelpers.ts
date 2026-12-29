@@ -542,14 +542,18 @@ export function createInitialTabStacks(
   initialRoute: ScreenRoute,
   loggedIn: boolean,
 ): Record<TabKey, ScreenRoute[]> {
-  const initialTab = routeToTab(initialRoute);
+  const normalizedInitial: ScreenRoute =
+    initialRoute.name === 'post-detail' && !initialRoute.routeKey
+      ? { ...initialRoute, routeKey: 'pd-init-0' }
+      : initialRoute;
+  const initialTab = routeToTab(normalizedInitial);
   return {
-    home: initialTab === 'home' ? [initialRoute] : [{ name: 'home' }],
-    chat: initialTab === 'chat' ? [initialRoute] : [{ name: 'chat' }],
-    write: initialTab === 'write' ? [initialRoute] : [{ name: 'write' }],
+    home: initialTab === 'home' ? [normalizedInitial] : [{ name: 'home' }],
+    chat: initialTab === 'chat' ? [normalizedInitial] : [{ name: 'chat' }],
+    write: initialTab === 'write' ? [normalizedInitial] : [{ name: 'write' }],
     account:
       initialTab === 'account'
-        ? [initialRoute]
+        ? [normalizedInitial]
         : [rootRouteForTab('account', loggedIn)],
   };
 }
@@ -675,6 +679,7 @@ export function createMainThreadAppContext(
     openPost: NOOP,
     openEditPost: NOOP,
     finishEditPost: NOOP,
+    syncPostRouteSlug: NOOP,
     finishDeletePost: NOOP,
     openChat: NOOP,
     clearChatRouteConversation: NOOP,

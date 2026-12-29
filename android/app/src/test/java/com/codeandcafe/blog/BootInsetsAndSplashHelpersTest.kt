@@ -100,4 +100,68 @@ class BootInsetsAndSplashHelpersTest {
         assertFalse(MobileWebViewHost.shouldClearWebViewFocusOnKeyboardHide(keepCaretFocus = true))
         assertTrue(MobileWebViewHost.shouldClearWebViewFocusOnKeyboardHide(keepCaretFocus = false))
     }
+
+    @Test
+    fun shouldShowSplashOnPageStarted_matchesMobileAppOriginsOnly() {
+        assertTrue(WebViewThemeAndIntentsHelper.shouldShowSplashOnPageStarted(MobileWebViewHost.ENTRY_URL))
+        assertTrue(
+            WebViewThemeAndIntentsHelper.shouldShowSplashOnPageStarted(
+                "https://codeandcafe.com/_mobile/index.html?bubble=1",
+            ),
+        )
+        assertTrue(
+            WebViewThemeAndIntentsHelper.shouldShowSplashOnPageStarted(
+                "HTTPS://CODEANDCAFE.COM/_MOBILE/index.html",
+            ),
+        )
+        assertFalse(WebViewThemeAndIntentsHelper.shouldShowSplashOnPageStarted(null))
+        assertFalse(WebViewThemeAndIntentsHelper.shouldShowSplashOnPageStarted(""))
+        assertFalse(WebViewThemeAndIntentsHelper.shouldShowSplashOnPageStarted("about:blank"))
+        assertFalse(
+            WebViewThemeAndIntentsHelper.shouldShowSplashOnPageStarted("https://example.com/_mobile/index.html"),
+        )
+    }
+
+    @Test
+    fun resolvePresetCanvasColor_returnsExactCanvasColorForAll14PresetsInLightAndDarkModes() {
+        val expected = mapOf(
+            "apple-glass" to (0xFFF2F2F7.toInt() to 0xFF07080C.toInt()),
+            "espresso-roast" to (0xFFF6F1EA.toInt() to 0xFF110D0B.toInt()),
+            "cyber-indigo" to (0xFFF4F5FB.toInt() to 0xFF090D1F.toInt()),
+            "matcha-zen" to (0xFFF2F5F0.toInt() to 0xFF0B120E.toInt()),
+            "nordic-aurora" to (0xFFEEF3F8.toInt() to 0xFF0C131D.toInt()),
+            "rose-noir" to (0xFFFAF2F4.toInt() to 0xFF141019.toInt()),
+            "catppuccin" to (0xFFEFF1F5.toInt() to 0xFF181825.toInt()),
+            "tokyo-night" to (0xFFECEEF5.toInt() to 0xFF1A1B26.toInt()),
+            "dracula" to (0xFFF5F0DC.toInt() to 0xFF21222C.toInt()),
+            "gruvbox" to (0xFFF5EDCC.toInt() to 0xFF1D2021.toInt()),
+            "solarized" to (0xFFFDF6E3.toInt() to 0xFF002B36.toInt()),
+            "kanagawa" to (0xFFF2ECBC.toInt() to 0xFF1F1F28.toInt()),
+            "monokai-pro" to (0xFFF5EFEC.toInt() to 0xFF2D2A2E.toInt()),
+            "geist-mono" to (0xFFFAFAFA.toInt() to 0xFF000000.toInt()),
+        )
+
+        assertEquals(14, expected.size)
+        for ((preset, pair) in expected) {
+            assertEquals(
+                "Light canvas mismatch for $preset",
+                pair.first,
+                WebViewThemeAndIntentsHelper.resolvePresetCanvasColor(isLight = true, preset = preset),
+            )
+            assertEquals(
+                "Dark canvas mismatch for $preset",
+                pair.second,
+                WebViewThemeAndIntentsHelper.resolvePresetCanvasColor(isLight = false, preset = preset),
+            )
+        }
+        // Unknown preset falls back cleanly to apple-glass canvas colors (never pure white #FFFFFFFF)
+        assertEquals(
+            MobileWebViewHost.COLOR_BG_LIGHT,
+            WebViewThemeAndIntentsHelper.resolvePresetCanvasColor(isLight = true, preset = "unknown"),
+        )
+        assertEquals(
+            MobileWebViewHost.COLOR_BG_DARK,
+            WebViewThemeAndIntentsHelper.resolvePresetCanvasColor(isLight = false, preset = "unknown"),
+        )
+    }
 }

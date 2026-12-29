@@ -19,6 +19,7 @@ import type {
   LanguageCode,
 } from '../../types/models';
 import { POST_LOCALE_ORDER, isSupportedPostLocale } from '../../utils/postLocalization';
+import { previewDraftPostSlug } from '../../utils/postSlug';
 import { ComposerEditorBody } from './ComposerEditorBody';
 import { ComposerFooterBar } from './ComposerFooterBar';
 import {
@@ -118,6 +119,10 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     () => POST_LOCALE_ORDER.filter((loc) => getDraftStatus(drafts[loc]) === 'complete').length,
     [drafts],
   );
+  const slugPreview = useMemo(
+    () => (isEditMode ? previewDraftPostSlug(editingPost, drafts, defaultLocale, activeLocale) : null),
+    [isEditMode, editingPost, drafts, defaultLocale, activeLocale],
+  );
 
   useEffect(() => {
     if (!isEditMode && !hasUserEditedRef.current && !hasUserSwitchedTabRef.current) {
@@ -209,7 +214,7 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
       content: formattedContent,
       image: coverPreviewError ? '' : resolvedCoverPreview,
       categories,
-      slug: editingPost?.slug || 'draft-preview',
+      slug: slugPreview?.nextSlug || editingPost?.slug || 'draft-preview',
       createdAt: editingPost?.createdAt || new Date().toISOString(),
       updatedAt: editingPost?.updatedAt,
       user_id: editingPost?.user_id ?? auth.userId ?? undefined,
@@ -218,6 +223,7 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     }),
     [
       editingPost,
+      slugPreview?.nextSlug,
       title,
       description,
       formattedContent,
@@ -449,12 +455,20 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     if (!targetRef) {
       return;
     }
+    const allRefs = [
+      editingPost?.slug,
+      editingPost?.id,
+      editingPost?._id,
+      initialPostRef.current?.slug,
+      initialPostRef.current?.id,
+      editingSlugOrId,
+    ];
     setDeletingPost(true);
     setDeletePostError(null);
     try {
-      await deletePost(targetRef, auth.token);
+      const deletedRes = await deletePost(targetRef, auth.token, { previousRefs: allRefs });
       setDeleteSheetOpen(false);
-      finishDeletePost(targetRef);
+      finishDeletePost([deletedRes.slug, deletedRes.postId, ...allRefs]);
     } catch (err: unknown) {
       const errMessage =
         err instanceof ApiError
@@ -514,6 +528,14 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
     try {
       if (isEditMode && editingSlugOrId) {
         const targetRef = editingPost?.id || editingPost?.slug || editingSlugOrId;
+        const previousRefs = [
+          editingPost?.slug,
+          editingPost?.id,
+          editingPost?._id,
+          initialPostRef.current?.slug,
+          initialPostRef.current?.id,
+          editingSlugOrId,
+        ];
         const updatePayload: IUpdatePostPayload = {
           title: validated.cleanTitle,
           description: validated.cleanDescription,
@@ -523,8 +545,10 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
           defaultLocale: validated.effectiveDefaultLocale,
           translations: validated.normalizedTranslations,
         };
-        const res = await updatePost(targetRef, updatePayload, auth.token ?? undefined);
-        finishEditPost(res.post);
+        const res = await updatePost(targetRef, updatePayload, auth.token ?? undefined, {
+          previousRefs,
+        });
+        finishEditPost(res.post, previousRefs);
       } else {
         const createPayload: ICreatePostPayload = {
           title: validated.cleanTitle,
@@ -619,6 +643,7 @@ export function NewPostScreen({ editingSlugOrId, initialPost }: NewPostScreenPro
         isEditMode={isEditMode}
         isAuthorizedToEdit={isAuthorizedToEdit}
         editingPostSlug={editingPost?.slug}
+        slugPreview={slugPreview}
         mode={mode}
         drafts={drafts}
         activeLocale={activeLocale}

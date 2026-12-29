@@ -3,10 +3,8 @@ package com.codeandcafe.blog
 import android.Manifest
 import android.content.Intent
 import android.content.res.Configuration
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.webkit.ValueCallback
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -24,6 +22,7 @@ class BubbleChatActivity : AppCompatActivity() {
     private lateinit var vault: SecurePrefsVault
     private lateinit var bubbleManager: ChatBubbleManager
     private lateinit var webViewHost: MobileWebViewHost
+    private lateinit var filePickerController: ActivityFilePickerController
 
     @Volatile
     private var currentConversationId: String? = null
@@ -33,9 +32,6 @@ class BubbleChatActivity : AppCompatActivity() {
 
     @Volatile
     private var hasRequestedNotificationOnce: Boolean = false
-
-    private var pendingFileUploadRequest: NativeFileBridgeHelper.FilePickAndUploadRequest? = null
-    private var pendingWebViewFileCallback: ValueCallback<Array<Uri>>? = null
 
     private val backPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
@@ -55,13 +51,17 @@ class BubbleChatActivity : AppCompatActivity() {
     private val bridgeFilePickerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        handleBridgeFilesPicked(result.resultCode, result.data)
+        if (::filePickerController.isInitialized) {
+            filePickerController.handleBridgeFilesPicked(result.resultCode, result.data)
+        }
     }
 
     private val webViewFileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        handleWebViewFileChooserResult(uri)
+        if (::filePickerController.isInitialized) {
+            filePickerController.handleWebViewFileChooserResult(uri)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,6 +71,14 @@ class BubbleChatActivity : AppCompatActivity() {
         currentConversationId = ChatBubbleManager.extractConversationId(intent)
         vault = SecurePrefsVault(this)
         bubbleManager = ChatBubbleManager(this).apply { ensureChannel() }
+
+        filePickerController = ActivityFilePickerController(
+            activity = this,
+            vaultProvider = { vault },
+            webViewHostProvider = { webViewHost },
+            bridgeFilePickerLauncher = bridgeFilePickerLauncher,
+            webViewFileChooserLauncher = webViewFileChooserLauncher,
+        )
 
         webViewHost = MobileWebViewHost(
             activity = this,
@@ -132,10 +140,22 @@ class BubbleChatActivity : AppCompatActivity() {
                 }
             },
             onPickAndUploadFile = { requestJson ->
-                startPickAndUploadFile(requestJson)
+                filePickerController.startPickAndUploadFile(requestJson)
+            },
+            onStageMediaPick = { requestJson ->
+                filePickerController.startStageMediaPick(requestJson)
+            },
+            onUploadStagedMedia = { requestJson ->
+                filePickerController.startUploadStagedMedia(requestJson)
+            },
+            onCancelUpload = { requestJson ->
+                filePickerController.cancelUpload(requestJson)
+            },
+            onDiscardStagedMedia = { requestJson ->
+                filePickerController.discardStagedMedia(requestJson)
             },
             onShowFileChooser = { callback, mimeTypes ->
-                launchWebViewFileChooser(callback, mimeTypes)
+                filePickerController.launchWebViewFileChooser(callback, mimeTypes)
             },
         )
 
@@ -195,133 +215,11 @@ class BubbleChatActivity : AppCompatActivity() {
             ChatBubbleSseService.removeActiveBubbleConversation(convId)
         }
         MainActivity.notifyActiveBubblesChanged()
-        clearPendingFilePickers()
+        if (::filePickerController.isInitialized) {
+            filePickerController.clearPending()
+        }
         webViewHost.onDestroy()
         super.onDestroy()
-    }
-
-    private fun startPickAndUploadFile(requestJson: String): Boolean {
-        if (isFinishing || isDestroyed) return false
-        val request = NativeFileBridgeHelper.parsePickAndUploadRequest(requestJson) ?: return false
-        if (!NativeFileBridgeHelper.isTrustedUploadUrl(request.uploadUrl)) {
-            webViewHost.dispatchFileUploadResult(
-                NativeFileBridgeHelper.FilePickAndUploadResult
-                    .failure(request.requestId, "invalid_url")
-                    .toJsonString(),
-            )
-            return true
-        }
-        runOnUiThread {
-            if (isFinishing || isDestroyed) return@runOnUiThread
-            pendingFileUploadRequest?.let { previous ->
-                webViewHost.dispatchFileUploadResult(
-                    NativeFileBridgeHelper.FilePickAndUploadResult
-                        .cancelled(previous.requestId)
-                        .toJsonString(),
-                )
-            }
-            pendingFileUploadRequest = request
-            val pickerIntent = NativeFileBridgeHelper.buildPickerIntent(this, request)
-            try {
-                bridgeFilePickerLauncher.launch(pickerIntent)
-            } catch (_: Throwable) {
-                try {
-                    val fallbackIntent =
-                        NativeFileBridgeHelper.buildOpenDocumentFallbackIntent(request)
-                    bridgeFilePickerLauncher.launch(fallbackIntent)
-                } catch (_: Throwable) {
-                    pendingFileUploadRequest = null
-                    webViewHost.dispatchFileUploadResult(
-                        NativeFileBridgeHelper.FilePickAndUploadResult
-                            .failure(request.requestId, "picker_unavailable")
-                            .toJsonString(),
-                    )
-                }
-            }
-        }
-        return true
-    }
-
-    private fun handleBridgeFilesPicked(resultCode: Int, data: Intent?) {
-        val request = pendingFileUploadRequest ?: return
-        pendingFileUploadRequest = null
-        if (resultCode != RESULT_OK) {
-            webViewHost.dispatchFileUploadResult(
-                NativeFileBridgeHelper.FilePickAndUploadResult
-                    .cancelled(request.requestId)
-                    .toJsonString(),
-            )
-            return
-        }
-        val uris = NativeFileBridgeHelper.extractPickedUris(
-            data,
-            NativeFileBridgeHelper.MAX_MULTI_UPLOAD_FILES,
-        )
-        if (uris.isEmpty()) {
-            webViewHost.dispatchFileUploadResult(
-                NativeFileBridgeHelper.FilePickAndUploadResult
-                    .cancelled(request.requestId)
-                    .toJsonString(),
-            )
-            return
-        }
-        NativeFileBridgeHelper.uploadDocumentsAsync(
-            context = applicationContext,
-            uris = uris,
-            request = request,
-            fallbackApiToken = vault.getToken(),
-        ) { result ->
-            if (!isDestroyed) {
-                webViewHost.dispatchFileUploadResult(result.toJsonString())
-            }
-        }
-    }
-
-    private fun launchWebViewFileChooser(
-        callback: ValueCallback<Array<Uri>>,
-        mimeTypes: Array<String>,
-    ): Boolean {
-        if (isFinishing || isDestroyed) return false
-        val previous = pendingWebViewFileCallback
-        pendingWebViewFileCallback = null
-        if (previous != null) {
-            try {
-                previous.onReceiveValue(null)
-            } catch (_: Throwable) {
-                // Ignore stale WebView chooser callback errors.
-            }
-        }
-        pendingWebViewFileCallback = callback
-        return try {
-            webViewFileChooserLauncher.launch(mimeTypes)
-            true
-        } catch (_: Throwable) {
-            pendingWebViewFileCallback = null
-            false
-        }
-    }
-
-    private fun handleWebViewFileChooserResult(uri: Uri?) {
-        val callback = pendingWebViewFileCallback ?: return
-        pendingWebViewFileCallback = null
-        try {
-            callback.onReceiveValue(if (uri != null) arrayOf(uri) else null)
-        } catch (_: Throwable) {
-            // Ignore stale WebView chooser callback errors.
-        }
-    }
-
-    private fun clearPendingFilePickers() {
-        pendingFileUploadRequest = null
-        val callback = pendingWebViewFileCallback
-        pendingWebViewFileCallback = null
-        if (callback != null) {
-            try {
-                callback.onReceiveValue(null)
-            } catch (_: Throwable) {
-                // Ignore teardown callback errors.
-            }
-        }
     }
 
     private fun requestPostNotificationsPermission(): Boolean {

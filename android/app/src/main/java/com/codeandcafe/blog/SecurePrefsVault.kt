@@ -29,6 +29,8 @@ class SecurePrefsVault(context: Context) {
         appContext.getSharedPreferences(SECURE_PREFS_NAME, Context.MODE_PRIVATE)
     private val uiPrefs: SharedPreferences =
         appContext.getSharedPreferences(UI_PREFS_NAME, Context.MODE_PRIVATE)
+    private val kvPrefs: SharedPreferences =
+        appContext.getSharedPreferences(KV_PREFS_NAME, Context.MODE_PRIVATE)
 
     fun getToken(): String? = synchronized(vaultLock) { readEncrypted(KEY_TOKEN) }
 
@@ -152,14 +154,63 @@ class SecurePrefsVault(context: Context) {
         !token.isNullOrBlank() && !userId.isNullOrBlank()
     }
 
-    fun setValue(key: String, value: String) = synchronized(vaultLock) {
-        when (key) {
+    /**
+     * Pre-loads SharedPreferences XML files and warms the in-memory Keystore cache
+     * on a background thread during Application startup so `MainActivity.onCreate()`
+     * and `AndroidBridge.getInitialPropsJson()` hit cached values without Binder IPC stalls.
+     */
+    fun warmUp() = synchronized(vaultLock) {
+        uiPrefs.getString(KEY_THEME, DEFAULT_THEME)
+        uiPrefs.getString(KEY_THEME_PRESET, DEFAULT_THEME_PRESET)
+        uiPrefs.getString(KEY_LOCALE, DEFAULT_LOCALE)
+        readEncrypted(KEY_TOKEN)
+        readEncrypted(KEY_USER_ID)
+    }
+
+    fun getValue(key: String): String? = synchronized(vaultLock) {
+        val cleanKey = key.trim()
+        if (cleanKey.isEmpty()) return@synchronized null
+        when (cleanKey) {
+            // Never expose encrypted session secrets through general KV storage.get
+            KEY_TOKEN,
+            KEY_USER_ID,
+            -> null
+            KEY_THEME -> uiPrefs.getString(KEY_THEME, null)
+            KEY_THEME_PRESET -> uiPrefs.getString(KEY_THEME_PRESET, null)
+            KEY_LOCALE -> uiPrefs.getString(KEY_LOCALE, null)
+            KEY_CHAT_BUBBLE_PREFS -> uiPrefs.getString(KEY_CHAT_BUBBLE_PREFS, null)
+            KEY_SYSTEM_BUBBLE_ENABLED ->
+                if (uiPrefs.contains(KEY_SYSTEM_BUBBLE_ENABLED)) {
+                    uiPrefs.getBoolean(KEY_SYSTEM_BUBBLE_ENABLED, DEFAULT_SYSTEM_BUBBLE_ENABLED)
+                        .toString()
+                } else {
+                    null
+                }
+            KEY_LAST_KEYBOARD_HEIGHT_DP,
+            KEY_MOBILE_KEYBOARD_HEIGHT_DP,
+            -> {
+                val stored = getLastKeyboardHeightDp()
+                if (stored > 0) stored.toString() else kvPrefs.getString(cleanKey, null)
+            }
+            else -> if (isValidAppStorageKey(cleanKey)) {
+                kvPrefs.getString(cleanKey, null)
+            } else {
+                null
+            }
+        }
+    }
+
+    fun setValue(key: String, value: String): Boolean = synchronized(vaultLock) {
+        val cleanKey = key.trim()
+        if (cleanKey.isEmpty()) return@synchronized false
+        when (cleanKey) {
             KEY_TOKEN -> {
                 if (value.isBlank()) {
                     removeTokenLocked()
                 } else {
                     writeEncrypted(KEY_TOKEN, value)
                 }
+                true
             }
             KEY_USER_ID -> {
                 if (value.isBlank()) {
@@ -167,11 +218,51 @@ class SecurePrefsVault(context: Context) {
                 } else {
                     writeEncrypted(KEY_USER_ID, value)
                 }
+                true
             }
-            KEY_THEME -> uiPrefs.edit().putString(KEY_THEME, normalizeThemePreference(value)).apply()
-            KEY_THEME_PRESET -> uiPrefs.edit().putString(KEY_THEME_PRESET, normalizeThemePreset(value)).apply()
-            KEY_LOCALE -> uiPrefs.edit().putString(KEY_LOCALE, normalizeLocale(value)).apply()
-            KEY_CHAT_BUBBLE_PREFS -> saveChatBubblePrefsLocked(value)
+            KEY_THEME -> {
+                uiPrefs.edit().putString(KEY_THEME, normalizeThemePreference(value)).apply()
+                true
+            }
+            KEY_THEME_PRESET -> {
+                uiPrefs.edit().putString(KEY_THEME_PRESET, normalizeThemePreset(value)).apply()
+                true
+            }
+            KEY_LOCALE -> {
+                uiPrefs.edit().putString(KEY_LOCALE, normalizeLocale(value)).apply()
+                true
+            }
+            KEY_CHAT_BUBBLE_PREFS -> {
+                saveChatBubblePrefsLocked(value)
+                true
+            }
+            KEY_LAST_KEYBOARD_HEIGHT_DP,
+            KEY_MOBILE_KEYBOARD_HEIGHT_DP,
+            -> {
+                val parsed = value.trim().toDoubleOrNull()?.toInt()
+                if (parsed != null && parsed in MIN_PERSISTED_KEYBOARD_HEIGHT_DP..MAX_PERSISTED_KEYBOARD_HEIGHT_DP) {
+                    uiPrefs.edit().putInt(KEY_LAST_KEYBOARD_HEIGHT_DP, parsed).apply()
+                }
+                kvPrefs.edit().putString(cleanKey, value.take(64)).apply()
+                true
+            }
+            else -> {
+                if (!isValidAppStorageKey(cleanKey) || value.length > MAX_KV_VALUE_LENGTH) {
+                    return@synchronized false
+                }
+                val allKeys = kvPrefs.all.keys
+                if (!allKeys.contains(cleanKey) && allKeys.size >= MAX_KV_KEYS) {
+                    val evictKey = allKeys.firstOrNull()
+                    if (evictKey != null) {
+                        kvPrefs.edit().remove(evictKey).putString(cleanKey, value).apply()
+                    } else {
+                        kvPrefs.edit().putString(cleanKey, value).apply()
+                    }
+                } else {
+                    kvPrefs.edit().putString(cleanKey, value).apply()
+                }
+                true
+            }
         }
     }
 
@@ -189,47 +280,96 @@ class SecurePrefsVault(context: Context) {
         }
     }
 
-    fun removeValue(key: String) = synchronized(vaultLock) {
-        when (key) {
-            KEY_TOKEN -> removeTokenLocked()
-            KEY_USER_ID -> removeUserIdLocked()
-            KEY_THEME -> uiPrefs.edit().remove(KEY_THEME).apply()
-            KEY_THEME_PRESET -> uiPrefs.edit().remove(KEY_THEME_PRESET).apply()
-            KEY_LOCALE -> uiPrefs.edit().remove(KEY_LOCALE).apply()
-            KEY_CHAT_BUBBLE_PREFS -> uiPrefs.edit().remove(KEY_CHAT_BUBBLE_PREFS).apply()
+    fun removeValue(key: String): Boolean = synchronized(vaultLock) {
+        val cleanKey = key.trim()
+        if (cleanKey.isEmpty()) return@synchronized false
+        when (cleanKey) {
+            KEY_TOKEN -> {
+                removeTokenLocked()
+                true
+            }
+            KEY_USER_ID -> {
+                removeUserIdLocked()
+                true
+            }
+            KEY_THEME -> {
+                uiPrefs.edit().remove(KEY_THEME).apply()
+                true
+            }
+            KEY_THEME_PRESET -> {
+                uiPrefs.edit().remove(KEY_THEME_PRESET).apply()
+                true
+            }
+            KEY_LOCALE -> {
+                uiPrefs.edit().remove(KEY_LOCALE).apply()
+                true
+            }
+            KEY_CHAT_BUBBLE_PREFS -> {
+                uiPrefs.edit().remove(KEY_CHAT_BUBBLE_PREFS).apply()
+                true
+            }
+            KEY_LAST_KEYBOARD_HEIGHT_DP,
+            KEY_MOBILE_KEYBOARD_HEIGHT_DP,
+            -> {
+                uiPrefs.edit().remove(KEY_LAST_KEYBOARD_HEIGHT_DP).apply()
+                kvPrefs.edit().remove(cleanKey).apply()
+                true
+            }
+            else -> {
+                if (!isValidAppStorageKey(cleanKey)) return@synchronized false
+                kvPrefs.edit().remove(cleanKey).apply()
+                true
+            }
         }
     }
 
     private fun removeTokenLocked() {
         volatileFallback.remove(KEY_TOKEN)
+        secretCache.put(KEY_TOKEN, null)
         securePrefs.edit().remove(KEY_TOKEN).apply()
     }
 
     private fun removeUserIdLocked() {
         volatileFallback.remove(KEY_USER_ID)
+        secretCache.put(KEY_USER_ID, null)
         securePrefs.edit().remove(KEY_USER_ID).apply()
     }
 
     private fun readEncrypted(key: String): String? {
         volatileFallback[key]?.let { return it }
+        if (secretCache.contains(key)) {
+            return secretCache.get(key)
+        }
 
-        val encoded = securePrefs.getString(key, null) ?: return null
+        val encoded = securePrefs.getString(key, null)
+        if (encoded == null) {
+            secretCache.put(key, null)
+            return null
+        }
         return try {
             val combined = Base64.decode(encoded, Base64.NO_WRAP)
             if (combined.size <= GCM_IV_LENGTH_BYTES) {
                 securePrefs.edit().remove(key).apply()
+                secretCache.put(key, null)
                 return null
             }
             val iv = combined.copyOfRange(0, GCM_IV_LENGTH_BYTES)
             val ciphertext = combined.copyOfRange(GCM_IV_LENGTH_BYTES, combined.size)
-            val secretKey = getOrCreateSecretKey(allowRegenerate = false) ?: return null
+            val secretKey = getOrCreateSecretKey(allowRegenerate = false)
+            if (secretKey == null) {
+                secretCache.put(key, null)
+                return null
+            }
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_LENGTH_BITS, iv))
             val plaintext = cipher.doFinal(ciphertext)
-            String(plaintext, StandardCharsets.UTF_8)
+            val decoded = String(plaintext, StandardCharsets.UTF_8)
+            secretCache.put(key, decoded)
+            decoded
         } catch (ex: Exception) {
             Log.w(TAG, "Encrypted entry invalidated or unreadable; clearing entry for $key")
             securePrefs.edit().remove(key).apply()
+            secretCache.put(key, null)
             if (ex is GeneralSecurityException) {
                 resetKeystoreEntry()
             }
@@ -242,6 +382,7 @@ class SecurePrefsVault(context: Context) {
             val secretKey = getOrCreateSecretKey(allowRegenerate = true)
             if (secretKey == null) {
                 volatileFallback[key] = plaintext
+                secretCache.put(key, plaintext)
                 return
             }
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -253,29 +394,36 @@ class SecurePrefsVault(context: Context) {
             System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
             val encoded = Base64.encodeToString(combined, Base64.NO_WRAP)
             volatileFallback.remove(key)
+            secretCache.put(key, plaintext)
             securePrefs.edit().putString(key, encoded).apply()
         } catch (_: Exception) {
             Log.w(TAG, "Keystore encryption failed for $key; holding session in volatile memory only")
             volatileFallback[key] = plaintext
+            secretCache.put(key, plaintext)
         }
     }
 
     private fun getOrCreateSecretKey(allowRegenerate: Boolean): SecretKey? {
+        cachedSecretKey?.let { return it }
         return try {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             val existing = keyStore.getEntry(KEYSTORE_ALIAS, null)
-            if (existing is KeyStore.SecretKeyEntry) {
+            val resolved = if (existing is KeyStore.SecretKeyEntry) {
                 existing.secretKey
             } else if (allowRegenerate) {
                 generateSecretKey()
             } else {
                 null
             }
+            if (resolved != null) {
+                cachedSecretKey = resolved
+            }
+            resolved
         } catch (_: Exception) {
             if (!allowRegenerate) return null
             resetKeystoreEntry()
             try {
-                generateSecretKey()
+                generateSecretKey().also { cachedSecretKey = it }
             } catch (_: Exception) {
                 null
             }
@@ -298,6 +446,8 @@ class SecurePrefsVault(context: Context) {
     }
 
     private fun resetKeystoreEntry() {
+        cachedSecretKey = null
+        secretCache.clear()
         try {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             if (keyStore.containsAlias(KEYSTORE_ALIAS)) {
@@ -305,6 +455,40 @@ class SecurePrefsVault(context: Context) {
             }
         } catch (_: Exception) {
             // Ignore cleanup failure.
+        }
+    }
+
+    /**
+     * Thread-safe read-through cache for decrypted session entries (including negative `null`
+     * caching for signed-out sessions) invalidated immediately on write, remove, or Keystore reset.
+     */
+    internal class SecretValueCache {
+        private val lock = Any()
+        private val entries = HashMap<String, String?>()
+
+        fun contains(key: String): Boolean = synchronized(lock) { entries.containsKey(key) }
+
+        fun get(key: String): String? = synchronized(lock) { entries[key] }
+
+        fun getOrLoad(key: String, loader: () -> String?): String? = synchronized(lock) {
+            if (entries.containsKey(key)) {
+                return@synchronized entries[key]
+            }
+            val loaded = loader()
+            entries[key] = loaded
+            loaded
+        }
+
+        fun put(key: String, value: String?) = synchronized(lock) {
+            entries[key] = value
+        }
+
+        fun invalidate(key: String) = synchronized(lock) {
+            entries.remove(key)
+        }
+
+        fun clear() = synchronized(lock) {
+            entries.clear()
         }
     }
 
@@ -319,10 +503,26 @@ class SecurePrefsVault(context: Context) {
 
         private const val SECURE_PREFS_NAME = "codeandcafe_secure_prefs"
         private const val UI_PREFS_NAME = "codeandcafe_ui_prefs"
+        private const val KV_PREFS_NAME = "codeandcafe_kv_prefs"
 
-        // Process-wide lock & volatile fallback shared across MainActivity and BubbleChatActivity.
+        const val MAX_KV_VALUE_LENGTH = 131_072
+        const val MAX_KV_KEYS = 64
+        private val APP_STORAGE_KEY_REGEX = Regex("^[a-zA-Z0-9_.:-]{1,128}$")
+
+        // Process-wide lock, in-memory decrypted cache, cached Keystore handle, and volatile
+        // fallback shared across MainActivity, BubbleChatActivity, and ChatBubbleSseService.
         private val vaultLock = Any()
         private val volatileFallback = mutableMapOf<String, String>()
+        internal val secretCache = SecretValueCache()
+
+        @Volatile
+        private var cachedSecretKey: SecretKey? = null
+
+        internal fun clearInMemoryCacheForTests() = synchronized(vaultLock) {
+            cachedSecretKey = null
+            volatileFallback.clear()
+            secretCache.clear()
+        }
 
         const val KEY_TOKEN = "token"
         const val KEY_USER_ID = "userId"
@@ -332,6 +532,7 @@ class SecurePrefsVault(context: Context) {
         const val KEY_CHAT_BUBBLE_PREFS = "chatBubblePrefs"
         const val KEY_SYSTEM_BUBBLE_ENABLED = "systemBubbleEnabled"
         const val KEY_LAST_KEYBOARD_HEIGHT_DP = "last_keyboard_height_dp"
+        const val KEY_MOBILE_KEYBOARD_HEIGHT_DP = "cnc_mobile_keyboard_height_dp"
 
         const val MIN_PERSISTED_KEYBOARD_HEIGHT_DP = 180
         const val MAX_PERSISTED_KEYBOARD_HEIGHT_DP = 520
@@ -406,6 +607,37 @@ class SecurePrefsVault(context: Context) {
             KEY_CHAT_BUBBLE_PREFS,
             -> true
             else -> false
+        }
+
+        private val ALLOWED_APP_STORAGE_PREFIXES = listOf(
+            "cnc_",
+            "chat_",
+            "home_",
+            "new_post_",
+        )
+
+        private val ALLOWED_APP_STORAGE_EXACT_KEYS = setOf(
+            KEY_THEME,
+            KEY_THEME_PRESET,
+            KEY_LOCALE,
+            KEY_CHAT_BUBBLE_PREFS,
+            KEY_SYSTEM_BUBBLE_ENABLED,
+            KEY_LAST_KEYBOARD_HEIGHT_DP,
+            "snowfallEnabled",
+        )
+
+        fun isValidAppStorageKey(key: String): Boolean {
+            val clean = key.trim()
+            if (clean.isEmpty() || clean == KEY_TOKEN || clean == KEY_USER_ID) {
+                return false
+            }
+            if (!APP_STORAGE_KEY_REGEX.matches(clean)) {
+                return false
+            }
+            if (clean in ALLOWED_APP_STORAGE_EXACT_KEYS) {
+                return true
+            }
+            return ALLOWED_APP_STORAGE_PREFIXES.any { prefix -> clean.startsWith(prefix) }
         }
 
         fun normalizeThemePreference(raw: String?): String = when (raw) {

@@ -1,5 +1,10 @@
 import { getLynxRuntime, getNativeModulesRuntime } from '../api/client';
 import { setInputCaretMode } from './inputCaret';
+import {
+  getNativeStorageItem,
+  hydrateNativeStorageKey,
+  setNativeStorageItem,
+} from './nativeStorage';
 
 export const KEYBOARD_HEIGHT_STORAGE_KEY = 'cnc_mobile_keyboard_height_dp';
 export const KEYBOARD_METRICS_EVENT = 'cnc-keyboard-metrics';
@@ -15,10 +20,24 @@ export const VIEWPORT_WIDTH_RESET_THRESHOLD_PX = 40;
 
 export interface KeyboardMetricsDetail {
   heightDp: number;
+  liveHeightDp?: number;
   visible: boolean;
+  animating?: boolean;
+  progress?: number;
   measured: boolean;
   viewportHeight?: number;
   viewportWidth?: number;
+}
+
+export interface HostKeyboardSlotStatePayload {
+  state: 'idle' | 'keyboard' | 'tray_emoji' | 'tray_sticker' | 'tray_search' | 'composing';
+  trayHeightDp: number;
+  bottomSlotHeightDp: number;
+}
+
+export interface HostChatSurfaceStatePayload {
+  inChatThread: boolean;
+  trayOpen: boolean;
 }
 
 interface AndroidKeyboardBridgeLike {
@@ -39,8 +58,8 @@ interface KeyboardWindowLike {
   };
 }
 
-function parsePositivePx(raw: unknown): number | null {
-  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+function parseNonNegativePx(raw: unknown): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw >= 0) {
     return Math.round(raw);
   }
   if (typeof raw === 'string') {
@@ -49,11 +68,16 @@ function parsePositivePx(raw: unknown): number | null {
       return null;
     }
     const parsed = Number.parseFloat(trimmed.replace(/px$/i, ''));
-    if (Number.isFinite(parsed) && parsed > 0) {
+    if (Number.isFinite(parsed) && parsed >= 0) {
       return Math.round(parsed);
     }
   }
   return null;
+}
+
+function parsePositivePx(raw: unknown): number | null {
+  const val = parseNonNegativePx(raw);
+  return val !== null && val > 0 ? val : null;
 }
 
 export function normalizeMeasuredKeyboardHeight(raw: unknown): number | null {
@@ -88,14 +112,8 @@ export function clampKeyboardTrayHeight(
 
 export function readPersistedKeyboardHeight(): number | null {
   'background only';
-  try {
-    const win =
-      typeof window !== 'undefined' ? (window as unknown as KeyboardWindowLike) : undefined;
-    const saved = win?.localStorage?.getItem(KEYBOARD_HEIGHT_STORAGE_KEY);
-    return normalizeMeasuredKeyboardHeight(saved);
-  } catch {
-    return null;
-  }
+  const saved = getNativeStorageItem(KEYBOARD_HEIGHT_STORAGE_KEY);
+  return normalizeMeasuredKeyboardHeight(saved);
 }
 
 export function persistKeyboardHeight(heightPx: number): number | null {
@@ -104,14 +122,14 @@ export function persistKeyboardHeight(heightPx: number): number | null {
   if (normalized === null) {
     return null;
   }
-  try {
-    const win =
-      typeof window !== 'undefined' ? (window as unknown as KeyboardWindowLike) : undefined;
-    win?.localStorage?.setItem(KEYBOARD_HEIGHT_STORAGE_KEY, String(normalized));
-  } catch {
-    // Ignore storage restrictions in private or worker contexts.
-  }
+  setNativeStorageItem(KEYBOARD_HEIGHT_STORAGE_KEY, String(normalized));
   return normalized;
+}
+
+export async function hydratePersistedKeyboardHeight(): Promise<number | null> {
+  'background only';
+  const raw = await hydrateNativeStorageKey(KEYBOARD_HEIGHT_STORAGE_KEY);
+  return normalizeMeasuredKeyboardHeight(raw);
 }
 
 export function readCssVarKeyboardHeight(): number | null {
@@ -141,7 +159,7 @@ export function readCssVarKeyboardHeight(): number | null {
 
 export function readInitialKeyboardMetrics(): KeyboardMetricsDetail {
   if (typeof __MAIN_THREAD__ !== 'undefined' && __MAIN_THREAD__) {
-    return { heightDp: 0, visible: false, measured: false };
+    return { heightDp: 0, liveHeightDp: 0, visible: false, measured: false };
   }
   const win =
     typeof window !== 'undefined' ? (window as unknown as KeyboardWindowLike) : undefined;
@@ -180,10 +198,12 @@ export function readInitialKeyboardMetrics(): KeyboardMetricsDetail {
 
   const resolved =
     nativeHeight ?? fromWindowGlobal ?? fromCssVar ?? fromGlobalProps ?? fromStorage ?? 0;
+  const effectiveVisible = visible || propsVisible;
 
   return {
     heightDp: resolved,
-    visible: visible || propsVisible,
+    liveHeightDp: effectiveVisible ? resolved : 0,
+    visible: effectiveVisible,
     measured: resolved > 0,
   };
 }
@@ -199,11 +219,22 @@ export function parseKeyboardMetricsPayload(raw: unknown): KeyboardMetricsDetail
   const normalized = normalizeMeasuredKeyboardHeight(rawHeight) ?? 0;
   const visible = Boolean(rec.visible);
   const measured = typeof rec.measured === 'boolean' ? rec.measured : normalized > 0;
+  const parsedLive = parseNonNegativePx(rec.liveHeightDp ?? rec.imeBottom ?? rec.imeBottomDp);
+  const liveHeightDp =
+    parsedLive !== null ? Math.min(MAX_MEASURED_KEYBOARD_HEIGHT_PX, parsedLive) : undefined;
+  const animating = typeof rec.animating === 'boolean' ? rec.animating : undefined;
+  const progress =
+    typeof rec.progress === 'number' && Number.isFinite(rec.progress)
+      ? Math.max(0, Math.min(1, rec.progress))
+      : undefined;
   const viewportHeight = parsePositivePx(rec.viewportHeight) ?? undefined;
   const viewportWidth = parsePositivePx(rec.viewportWidth) ?? undefined;
   return {
     heightDp: normalized,
+    ...(liveHeightDp !== undefined ? { liveHeightDp } : {}),
     visible,
+    ...(animating !== undefined ? { animating } : {}),
+    ...(progress !== undefined ? { progress } : {}),
     measured,
     ...(viewportHeight ? { viewportHeight } : {}),
     ...(viewportWidth ? { viewportWidth } : {}),
@@ -337,7 +368,7 @@ export function dismissSoftKeyboard(
     }
   }
 
-  // 2. Blur active DOM element when running in DOM / jsdom runtime (skip permanent blur when keeping live caret)
+  // 2. Blur active DOM element when running in DOM / jsdom runtime
   if (!keepCaretFocus) {
     try {
       if (typeof document !== 'undefined') {
@@ -406,6 +437,45 @@ export function requestHostKeyboardMetrics(
           onResult(parsed);
         }
       });
+    }
+  } catch {
+    // Ignore when NativeModules bridge is unavailable.
+  }
+}
+
+export function notifyHostKeyboardSlotState(payload: HostKeyboardSlotStatePayload): void {
+  'background only';
+  try {
+    const nm = getNativeModulesRuntime();
+    if (nm?.bridge && typeof nm.bridge.call === 'function') {
+      nm.bridge.call(
+        'keyboard.setSlotState',
+        {
+          state: payload.state,
+          trayHeightDp: Math.max(0, Math.round(payload.trayHeightDp)),
+          bottomSlotHeightDp: Math.max(0, Math.round(payload.bottomSlotHeightDp)),
+        },
+        () => {},
+      );
+    }
+  } catch {
+    // Ignore when NativeModules bridge is unavailable.
+  }
+}
+
+export function notifyHostChatSurfaceState(payload: HostChatSurfaceStatePayload): void {
+  'background only';
+  try {
+    const nm = getNativeModulesRuntime();
+    if (nm?.bridge && typeof nm.bridge.call === 'function') {
+      nm.bridge.call(
+        'chat.setSurfaceState',
+        {
+          inChatThread: Boolean(payload.inChatThread),
+          trayOpen: Boolean(payload.trayOpen),
+        },
+        () => {},
+      );
     }
   } catch {
     // Ignore when NativeModules bridge is unavailable.

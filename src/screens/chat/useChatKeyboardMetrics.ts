@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from '@lynx-js/react';
 import {
   KEYBOARD_METRICS_EVENT,
   VIEWPORT_WIDTH_RESET_THRESHOLD_PX,
+  hydratePersistedKeyboardHeight,
   isEditableElementFocused,
   normalizeMeasuredKeyboardHeight,
   parseKeyboardMetricsPayload,
@@ -16,11 +17,13 @@ import { getChatGlobalEventEmitter } from './chatHelpers';
 export interface UseChatKeyboardMetricsOptions {
   isThreadOpen: boolean;
   selectedConversationId: string | null;
+  onKeyboardMetricsUpdate?: (metrics: KeyboardMetricsDetail) => void;
 }
 
 export function useChatKeyboardMetrics({
   isThreadOpen,
   selectedConversationId,
+  onKeyboardMetricsUpdate,
 }: UseChatKeyboardMetricsOptions) {
   const initialKeyboardMetricsRef = useRef<KeyboardMetricsDetail | null>(null);
   if (initialKeyboardMetricsRef.current === null) {
@@ -29,6 +32,13 @@ export function useChatKeyboardMetrics({
   const [measuredKeyboardHeightDp, setMeasuredKeyboardHeightDp] = useState<number>(
     () => initialKeyboardMetricsRef.current?.heightDp ?? 0,
   );
+  const [liveImeHeightDp, setLiveImeHeightDp] = useState<number>(
+    () => initialKeyboardMetricsRef.current?.liveHeightDp ?? 0,
+  );
+  const [imeVisible, setImeVisible] = useState<boolean>(
+    () => Boolean(initialKeyboardMetricsRef.current?.visible),
+  );
+  const [imeAnimating, setImeAnimating] = useState<boolean>(false);
   const [threadViewportHeightPx, setThreadViewportHeightPx] = useState<number>(() => {
     try {
       if (typeof window !== 'undefined') {
@@ -59,27 +69,47 @@ export function useChatKeyboardMetrics({
     })(),
   );
   const imeVisibleRef = useRef<boolean>(Boolean(initialKeyboardMetricsRef.current?.visible));
+  const onUpdateRef = useRef(onKeyboardMetricsUpdate);
+  onUpdateRef.current = onKeyboardMetricsUpdate;
 
-  // Sync real device keyboard height from AndroidBridge, CSS var, CustomEvent, GlobalEventEmitter,
-  // and visualViewport delta fallback so the inline Emoji/Sticker tray matches system keyboard height.
+  // Sync real device keyboard height from AndroidBridge, NativeStorage, CSS var, CustomEvent,
+  // GlobalEventEmitter, and visualViewport delta fallback so inline tray matches system keyboard.
   useEffect(() => {
     'background only';
     if (!isThreadOpen || !selectedConversationId) {
       return;
     }
 
+    let disposed = false;
+
     const applyKeyboardMetrics = (metrics: KeyboardMetricsDetail | null) => {
       'background only';
-      if (!metrics) {
+      if (!metrics || disposed) {
         return;
       }
       imeVisibleRef.current = metrics.visible;
+      setImeVisible((prev) => (prev === metrics.visible ? prev : metrics.visible));
+      if (typeof metrics.animating === 'boolean') {
+        setImeAnimating((prev) => (prev === metrics.animating ? prev : Boolean(metrics.animating)));
+      } else {
+        setImeAnimating(false);
+      }
+
       if (metrics.heightDp > 0) {
         persistKeyboardHeight(metrics.heightDp);
         setMeasuredKeyboardHeightDp((prev) =>
           prev === metrics.heightDp ? prev : metrics.heightDp,
         );
       }
+
+      const resolvedLive =
+        typeof metrics.liveHeightDp === 'number' && Number.isFinite(metrics.liveHeightDp)
+          ? Math.max(0, Math.round(metrics.liveHeightDp))
+          : metrics.visible
+            ? metrics.heightDp
+            : 0;
+      setLiveImeHeightDp((prev) => (prev === resolvedLive ? prev : resolvedLive));
+
       const nextWidth =
         metrics.viewportWidth && metrics.viewportWidth > 0
           ? Math.round(metrics.viewportWidth)
@@ -107,11 +137,30 @@ export function useChatKeyboardMetrics({
       } else if (widthChanged) {
         lastThreadWidthRef.current = nextWidth;
       }
+
+      const resolvedViewportHeight =
+        maxThreadViewportHeightRef.current > 0
+          ? maxThreadViewportHeightRef.current
+          : metrics.viewportHeight;
+
+      onUpdateRef.current?.({
+        ...metrics,
+        liveHeightDp: resolvedLive,
+        ...(resolvedViewportHeight && resolvedViewportHeight > 0
+          ? { viewportHeight: resolvedViewportHeight }
+          : {}),
+      });
     };
 
     const initial = readInitialKeyboardMetrics();
     applyKeyboardMetrics(initial);
     requestHostKeyboardMetrics(applyKeyboardMetrics);
+    void hydratePersistedKeyboardHeight().then((hydratedDp) => {
+      'background only';
+      if (!disposed && hydratedDp && hydratedDp > 0) {
+        setMeasuredKeyboardHeightDp((prev) => (prev > 0 ? prev : hydratedDp));
+      }
+    });
 
     const cleanups: Array<() => void> = [];
 
@@ -218,6 +267,16 @@ export function useChatKeyboardMetrics({
             maxThreadViewportHeightRef.current = currentHeight;
             setThreadViewportHeightPx(currentHeight);
             imeVisibleRef.current = false;
+            setImeVisible(false);
+            setLiveImeHeightDp(0);
+            onUpdateRef.current?.({
+              heightDp: 0,
+              liveHeightDp: 0,
+              visible: false,
+              measured: false,
+              viewportHeight: currentHeight,
+              viewportWidth: currentWidth,
+            });
             return;
           }
           if (currentWidth > 0 && baselineWidth <= 0) {
@@ -246,12 +305,15 @@ export function useChatKeyboardMetrics({
             if (measured) {
               applyKeyboardMetrics({
                 heightDp: measured,
+                liveHeightDp: measured,
                 visible: true,
                 measured: true,
               });
             }
           } else if (delta < 80) {
             imeVisibleRef.current = false;
+            setImeVisible(false);
+            setLiveImeHeightDp(0);
             if (currentHeight > maxThreadViewportHeightRef.current) {
               maxThreadViewportHeightRef.current = currentHeight;
               setThreadViewportHeightPx(currentHeight);
@@ -273,6 +335,7 @@ export function useChatKeyboardMetrics({
 
     return () => {
       'background only';
+      disposed = true;
       for (const cleanup of cleanups) {
         try {
           cleanup();
@@ -285,6 +348,9 @@ export function useChatKeyboardMetrics({
 
   return {
     measuredKeyboardHeightDp,
+    liveImeHeightDp,
+    imeVisible,
+    imeAnimating,
     threadViewportHeightPx,
     setThreadViewportHeightPx,
     maxThreadViewportHeightRef,

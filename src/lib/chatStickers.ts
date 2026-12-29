@@ -1,5 +1,17 @@
 import { getChatStickers } from '../api/client';
 import type { IChatSticker, IChatStickerPack, LanguageCode } from '../types/models';
+import {
+  getNativeStorageItem,
+  hydrateNativeStorageKey,
+  removeNativeStorageItem,
+  resetNativeStorageForTest,
+  setNativeStorageItem,
+} from './nativeStorage';
+import {
+  buildNormalizedHaystack,
+  matchesNormalizedSearch,
+  tokenizeSearchQuery,
+} from './searchNormalize';
 
 export const STICKER_CDN_ROOT = 'https://s3.codeandcafe.com/cnc-blog/stickers';
 
@@ -190,7 +202,8 @@ export const FALLBACK_STICKER_PACKS: readonly IChatStickerPack[] = [
   FALLBACK_FAT_DRAGON_PACK,
 ];
 
-const RECENT_STICKERS_STORAGE_KEY = 'codeandcafe_mobile_recent_stickers';
+export const RECENT_STICKERS_STORAGE_KEY = 'chat_recent_stickers';
+const LEGACY_RECENT_STICKERS_STORAGE_KEY = 'codeandcafe_mobile_recent_stickers';
 const MAX_RECENT_STICKERS = 12;
 
 let cachedPacks: IChatStickerPack[] | null = null;
@@ -239,43 +252,96 @@ export async function loadChatStickerPacks(): Promise<IChatStickerPack[]> {
   return inFlightLoad;
 }
 
-function readRecentStickersFromStorage(): string[] {
-  'background only';
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const raw = window.localStorage.getItem(RECENT_STICKERS_STORAGE_KEY);
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          return parsed
-            .filter(
-              (item): item is string =>
-                typeof item === 'string' && item.includes(':') && item.trim().length >= 3,
-            )
-            .slice(0, MAX_RECENT_STICKERS);
-        }
+export function searchStickers(
+  packs: readonly IChatStickerPack[],
+  query: string,
+): IChatSticker[] {
+  const tokens = tokenizeSearchQuery(query);
+  if (tokens.length === 0) {
+    return packs.flatMap((pack) => pack.stickers);
+  }
+  const matches: IChatSticker[] = [];
+  for (let p = 0; p < packs.length; p += 1) {
+    const pack = packs[p];
+    for (let s = 0; s < pack.stickers.length; s += 1) {
+      const sticker = pack.stickers[s];
+      const haystack = buildNormalizedHaystack([
+        pack.id,
+        pack.name,
+        sticker.id,
+        sticker.label?.vi,
+        sticker.label?.en,
+        sticker.label?.ja,
+        ...(sticker.keywords ?? []),
+      ]);
+      if (matchesNormalizedSearch(haystack, tokens)) {
+        matches.push(sticker);
       }
     }
+  }
+  return matches;
+}
+
+function parseRecentStickersJson(raw: string | null): string[] {
+  if (!raw) {
+    return [];
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed
+        .filter(
+          (item): item is string =>
+            typeof item === 'string' && item.includes(':') && item.trim().length >= 3,
+        )
+        .slice(0, MAX_RECENT_STICKERS);
+    }
   } catch {
-    // Ignore storage unavailability in Web Worker / Lynx runtime
+    // Ignore invalid JSON
   }
   return [];
 }
 
+function readRecentStickersFromStorage(): string[] {
+  'background only';
+  const raw = getNativeStorageItem(
+    RECENT_STICKERS_STORAGE_KEY,
+    LEGACY_RECENT_STICKERS_STORAGE_KEY,
+  );
+  return parseRecentStickersJson(raw);
+}
+
 function writeRecentStickersToStorage(keys: string[]): void {
   'background only';
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(RECENT_STICKERS_STORAGE_KEY, JSON.stringify(keys));
-    }
-  } catch {
-    // Ignore storage quota or Web Worker unavailability
-  }
+  setNativeStorageItem(
+    RECENT_STICKERS_STORAGE_KEY,
+    JSON.stringify(keys),
+    LEGACY_RECENT_STICKERS_STORAGE_KEY,
+  );
 }
 
 export function getRecentStickerKeys(): string[] {
   if (inMemoryRecentStickers === null) {
     inMemoryRecentStickers = readRecentStickersFromStorage();
+  }
+  return [...inMemoryRecentStickers];
+}
+
+export async function hydrateRecentStickers(): Promise<string[]> {
+  'background only';
+  const raw = await hydrateNativeStorageKey(
+    RECENT_STICKERS_STORAGE_KEY,
+    LEGACY_RECENT_STICKERS_STORAGE_KEY,
+  );
+  const parsed = parseRecentStickersJson(raw);
+  if (parsed.length > 0) {
+    const merged = Array.from(new Set([...(inMemoryRecentStickers ?? []), ...parsed])).slice(
+      0,
+      MAX_RECENT_STICKERS,
+    );
+    inMemoryRecentStickers = merged;
+  } else if (inMemoryRecentStickers === null) {
+    inMemoryRecentStickers = [];
   }
   return [...inMemoryRecentStickers];
 }
@@ -293,6 +359,13 @@ export function recordRecentSticker(packId: string, stickerId: string): string[]
   inMemoryRecentStickers = next;
   writeRecentStickersToStorage(next);
   return [...next];
+}
+
+export function clearRecentStickers(): string[] {
+  'background only';
+  inMemoryRecentStickers = [];
+  removeNativeStorageItem(RECENT_STICKERS_STORAGE_KEY, LEGACY_RECENT_STICKERS_STORAGE_KEY);
+  return [];
 }
 
 export function resolveRecentStickers(
@@ -355,11 +428,5 @@ export function resetChatStickerStateForTest(): void {
   cachedPacks = null;
   inFlightLoad = null;
   inMemoryRecentStickers = null;
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem(RECENT_STICKERS_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore
-  }
+  resetNativeStorageForTest([RECENT_STICKERS_STORAGE_KEY, LEGACY_RECENT_STICKERS_STORAGE_KEY]);
 }

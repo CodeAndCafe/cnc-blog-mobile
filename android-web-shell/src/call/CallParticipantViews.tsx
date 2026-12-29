@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, type ComponentType } from 'react';
-import { Participant, RemoteParticipant, Room, Track, type AudioTrack, type VideoTrack } from 'livekit-client';
+import {
+  CoreRoom,
+  Participant,
+  RemoteParticipant,
+  Track,
+  type AudioTrack,
+  type VideoTrack,
+} from 'livekit-client/core';
 import type { CallJoinSessionPayload, ChatCallDto } from './callBridgeTypes';
 import { MicOffIcon } from './CallIcons';
 import { getInitials, parseParticipantMetadata } from './callStrings';
@@ -92,7 +99,7 @@ export function extractParticipantModel(
 }
 
 export function buildCallParticipantModels(
-  room: Room | null,
+  room: CoreRoom | null,
   session: CallJoinSessionPayload | null,
   activeSpeakerIds: Set<string>,
   youLabel: string,

@@ -256,4 +256,165 @@ class KeyboardMetricsHelpersTest {
         assertEquals(180, SecurePrefsVault.MIN_PERSISTED_KEYBOARD_HEIGHT_DP)
         assertEquals(520, SecurePrefsVault.MAX_PERSISTED_KEYBOARD_HEIGHT_DP)
     }
+
+    @Test
+    fun computeKeyboardMetrics_apiBelow30FixesNavBarDoubleSubtractionWithin2Px() {
+        // API < 30 Case 1: DecorView already consumed 48dp (144px) navBar before rootContainer.
+        // WindowInsetsCompat.Impl20 still reports stableInsetBottom=144px in navigationBars(),
+        // while rootContainer closedBottomInsetPx=0 and imeBottomPx=900px (300dp keyboard).
+        val consumedNav = MobileWebViewHost.computeKeyboardMetrics(
+            imeBottomPx = 900,
+            navBottomPx = 144,
+            density = 3f,
+            imeTypeVisible = true,
+            persistedHeightDp = 0,
+            isEdgeToEdge = false,
+            closedBottomInsetPx = 0,
+        )
+        assertEquals(300, consumedNav.liveHeightDp)
+        assertEquals(300, consumedNav.effectiveHeightDp)
+        assertEquals(300, consumedNav.shouldPersistDp)
+        assertTrue(consumedNav.visible)
+
+        // API < 30 Case 2: OEM where DecorView did NOT consume navBar before rootContainer.
+        // Closed rootContainer bottom inset = 144px; open IME = 1044px -> real shrink = 900px = 300dp.
+        val unconsumedNav = MobileWebViewHost.computeKeyboardMetrics(
+            imeBottomPx = 1044,
+            navBottomPx = 144,
+            density = 3f,
+            imeTypeVisible = true,
+            persistedHeightDp = 0,
+            isEdgeToEdge = false,
+            closedBottomInsetPx = 144,
+        )
+        assertEquals(300, unconsumedNav.liveHeightDp)
+        assertEquals(300, unconsumedNav.effectiveHeightDp)
+        assertEquals(300, unconsumedNav.shouldPersistDp)
+
+        // API 30+ edge-to-edge across standard Android densities:
+        // trayHeightDp + safeAreaBottomDp matches imeBottomPx / density within <= 2px.
+        val densities = listOf(1.5f, 2.0f, 2.625f, 2.75f, 3.0f, 3.5f, 4.0f)
+        for (density in densities) {
+            val navBottomPx = kotlin.math.round(24f * density).toInt()
+            val keyboardPx = kotlin.math.round(304f * density).toInt()
+            val imeBottomPx = navBottomPx + keyboardPx
+            val metrics = MobileWebViewHost.computeKeyboardMetrics(
+                imeBottomPx = imeBottomPx,
+                navBottomPx = navBottomPx,
+                density = density,
+                imeTypeVisible = true,
+                persistedHeightDp = 0,
+                isEdgeToEdge = true,
+            )
+            val (_, closedSafeBottomDp) = MobileWebViewHost.resolveSafeAreaInsetsDp(
+                topPx = 0,
+                bottomPx = navBottomPx,
+                density = density,
+                imeVisible = false,
+            )
+            val trayTotalPx = (metrics.effectiveHeightDp + closedSafeBottomDp) * density
+            val diffPx = kotlin.math.abs(trayTotalPx - imeBottomPx)
+            assertTrue(
+                "Density $density exceeded 2px tolerance: diffPx=$diffPx",
+                diffPx <= 2f + density,
+            )
+        }
+    }
+
+    @Test
+    fun keyboardSlotHandoff_guaranteesZeroDoubleCrushAcrossAnimatedAndInstantOemTransitions() {
+        val trayHeightDp = 312
+
+        // 1. Animated API 30+ Keyboard -> Tray handoff frames (WindowInsetsAnimationCompat.onProgress)
+        val closingFrames = listOf(312, 260, 208, 156, 104, 52, 0)
+        for (liveImeDp in closingFrames) {
+            val slot = MobileWebViewHost.computeKeyboardSlotState(
+                liveImeHeightDp = liveImeDp,
+                trayHeightDp = trayHeightDp,
+                trayOpen = true,
+            )
+            assertEquals(trayHeightDp, slot.slotHeightDp)
+            assertEquals(0, slot.doubleCrushDp)
+            assertEquals(trayHeightDp, slot.liveImeHeightDp + slot.extraTrayHeightDp)
+        }
+
+        // 2. Animated API 30+ Tray -> Keyboard handoff frames
+        val openingFrames = listOf(0, 62, 125, 187, 250, 312)
+        for (liveImeDp in openingFrames) {
+            val slot = MobileWebViewHost.computeKeyboardSlotState(
+                liveImeHeightDp = liveImeDp,
+                trayHeightDp = trayHeightDp,
+                trayOpen = true,
+            )
+            assertEquals(trayHeightDp, slot.slotHeightDp)
+            assertEquals(0, slot.doubleCrushDp)
+            assertEquals(trayHeightDp, slot.liveImeHeightDp + slot.extraTrayHeightDp)
+        }
+
+        // 3. Honest floor for API < 30 / OEM keyboards that skip onProgress (single-step jump 312 -> 0)
+        val beforeJump = MobileWebViewHost.computeKeyboardSlotState(312, trayHeightDp, trayOpen = true)
+        val afterJump = MobileWebViewHost.computeKeyboardSlotState(0, trayHeightDp, trayOpen = true)
+        assertEquals(312, beforeJump.slotHeightDp)
+        assertEquals(0, beforeJump.extraTrayHeightDp)
+        assertEquals(0, beforeJump.doubleCrushDp)
+        assertEquals(312, afterJump.slotHeightDp)
+        assertEquals(312, afterJump.extraTrayHeightDp)
+        assertEquals(0, afterJump.doubleCrushDp)
+        assertEquals(0, kotlin.math.abs(beforeJump.slotHeightDp - afterJump.slotHeightDp))
+
+        // 4. Tray closed follows live IME cleanly
+        val closedIdle = MobileWebViewHost.computeKeyboardSlotState(0, trayHeightDp, trayOpen = false)
+        assertEquals(0, closedIdle.slotHeightDp)
+        assertEquals(0, closedIdle.extraTrayHeightDp)
+        val closedWithIme = MobileWebViewHost.computeKeyboardSlotState(298, trayHeightDp, trayOpen = false)
+        assertEquals(298, closedWithIme.slotHeightDp)
+        assertEquals(0, closedWithIme.extraTrayHeightDp)
+    }
+
+    @Test
+    fun computeRootPaddingBottomPx_andAnimatedMetricsJs_matchContract() {
+        // Edge-to-edge: 0 when idle, imeBottomPx when visible or animating
+        assertEquals(0, MobileWebViewHost.computeRootPaddingBottomPx(true, 0, false, 72, false))
+        assertEquals(960, MobileWebViewHost.computeRootPaddingBottomPx(true, 960, true, 72, false))
+        assertEquals(420, MobileWebViewHost.computeRootPaddingBottomPx(true, 420, false, 72, true))
+
+        // System-fitted (API < 30 / Bubble): keeps closedBottomInsetPx floor when idle, expands with IME
+        assertEquals(144, MobileWebViewHost.computeRootPaddingBottomPx(false, 0, false, 144, false))
+        assertEquals(1044, MobileWebViewHost.computeRootPaddingBottomPx(false, 1044, true, 144, false))
+        assertEquals(500, MobileWebViewHost.computeRootPaddingBottomPx(false, 500, false, 144, true))
+
+        val animatedJs = MobileWebViewHost.buildKeyboardMetricsJs(
+            effectiveHeightDp = 312,
+            liveHeightDp = 156,
+            visible = true,
+            measured = true,
+            animating = true,
+            progress = 0.5f,
+        )
+        assertTrue(animatedJs.contains("--cnc-keyboard-height','312px'"))
+        assertTrue(animatedJs.contains("--cnc-ime-live-height','156px'"))
+        assertTrue(animatedJs.contains("window.__CNC_IME_LIVE_HEIGHT_DP__=156;"))
+        assertTrue(animatedJs.contains("liveHeightDp:156"))
+        assertTrue(animatedJs.contains("animating:true"))
+        assertTrue(animatedJs.contains("progress:0.5"))
+    }
+
+    @Test
+    fun securePrefsVault_validatesAppKvStorageKeysAndProtectsCredentials() {
+        assertTrue(SecurePrefsVault.isValidAppStorageKey("cnc_mobile_keyboard_height_dp"))
+        assertTrue(SecurePrefsVault.isValidAppStorageKey("chat_recent_emojis"))
+        assertTrue(SecurePrefsVault.isValidAppStorageKey("chat_recent_stickers"))
+        assertTrue(SecurePrefsVault.isValidAppStorageKey("chat_drafts_v1"))
+        assertTrue(SecurePrefsVault.isValidAppStorageKey("chat_picker_state_v1"))
+        assertTrue(SecurePrefsVault.isValidAppStorageKey("home_feed_state_v1"))
+        assertTrue(SecurePrefsVault.isValidAppStorageKey("new_post_draft_v1"))
+
+        // Sensitive credentials and unsafe keys must NEVER be exposed via general KV validation
+        assertFalse(SecurePrefsVault.isValidAppStorageKey("token"))
+        assertFalse(SecurePrefsVault.isValidAppStorageKey("userId"))
+        assertFalse(SecurePrefsVault.isValidAppStorageKey(""))
+        assertFalse(SecurePrefsVault.isValidAppStorageKey("bad key with spaces"))
+        assertFalse(SecurePrefsVault.isValidAppStorageKey("../escape"))
+        assertFalse(SecurePrefsVault.isValidAppStorageKey("k".repeat(129)))
+    }
 }

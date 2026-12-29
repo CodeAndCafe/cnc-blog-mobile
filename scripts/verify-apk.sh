@@ -58,8 +58,8 @@ else
   fail "Expected package name='com.codeandcafe.blog' in aapt2 badging"
 fi
 
-EXPECTED_VERSION_CODE="${EXPECTED_VERSION_CODE:-15}"
-EXPECTED_VERSION_NAME="${EXPECTED_VERSION_NAME:-1.2.9}"
+EXPECTED_VERSION_CODE="${EXPECTED_VERSION_CODE:-16}"
+EXPECTED_VERSION_NAME="${EXPECTED_VERSION_NAME:-1.2.10}"
 if grep -q "versionCode='${EXPECTED_VERSION_CODE}'" <<<"$BADGING" && grep -q "versionName='${EXPECTED_VERSION_NAME}'" <<<"$BADGING"; then
   pass "Version is ${EXPECTED_VERSION_NAME} (versionCode=${EXPECTED_VERSION_CODE})"
 else
@@ -162,7 +162,7 @@ grep -E "Signer #1 certificate (DN|SHA-256)" <<<"$SIGN_OUT_26" || true
 ZIP_LIST="$(unzip -l "$APK_PATH")"
 
 if grep -q "assets/mobile/index.html" <<<"$ZIP_LIST" && \
-   grep -q "assets/mobile/main.web.bundle" <<<"$ZIP_LIST" && \
+   grep -qE "assets/mobile/(main\.web\.bundle|static/bundle/main\.[a-f0-9]+\.web\.bundle)" <<<"$ZIP_LIST" && \
    grep -qE "assets/mobile/.*\.wasm" <<<"$ZIP_LIST" && \
    grep -qE "assets/mobile/.*\.js" <<<"$ZIP_LIST"; then
   pass "Offline mobile web assets present (index.html, main.web.bundle, .wasm, .js)"
@@ -187,10 +187,11 @@ TMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TMP_DIR"' EXIT
 unzip -q "$APK_PATH" -d "$TMP_DIR"
 
-if grep -aFq "https://api.codeandcafe.com" "$TMP_DIR/assets/mobile/main.web.bundle"; then
-  pass "Production API URL https://api.codeandcafe.com wired in assets/mobile/main.web.bundle"
+WEB_BUNDLE_FILE="$(find "$TMP_DIR/assets/mobile" -maxdepth 3 -type f \( -name 'main.web.bundle' -o -name 'main.*.web.bundle' \) | head -n 1)"
+if [[ -n "$WEB_BUNDLE_FILE" ]] && grep -aFq "https://api.codeandcafe.com" "$WEB_BUNDLE_FILE"; then
+  pass "Production API URL https://api.codeandcafe.com wired in ${WEB_BUNDLE_FILE#"$TMP_DIR/"}"
 else
-  fail "Missing https://api.codeandcafe.com in assets/mobile/main.web.bundle"
+  fail "Missing https://api.codeandcafe.com in offline mobile web bundle"
 fi
 
 if grep -aFq "https://api.codeandcafe.com" "$TMP_DIR"/classes*.dex; then

@@ -39,12 +39,18 @@ internal class WebViewOverlaysController(
     private var splashWordmarkView: TextView? = null
     private var splashTaglineView: TextView? = null
     private var errorOverlay: LinearLayout? = null
+    private var errorTitleView: TextView? = null
     private var errorMessageView: TextView? = null
 
     @Volatile
     private var splashDismissed: Boolean = false
 
     private var splashFailsafeRunnable: Runnable? = null
+
+    fun isSplashVisible(): Boolean {
+        val overlay = splashOverlay ?: return false
+        return !splashDismissed && overlay.visibility == View.VISIBLE
+    }
 
     fun installOverlays(root: FrameLayout) {
         rootContainer = root
@@ -59,6 +65,14 @@ internal class WebViewOverlaysController(
     fun updateSplashTheme(isLight: Boolean, bgColor: Int) {
         val overlay = splashOverlay ?: return
         overlay.setBackgroundColor(bgColor)
+        val fgColor = if (isLight) Color.parseColor("#1C1C1E") else Color.parseColor("#F5F5F7")
+        val ampColor = if (isLight) Color.parseColor("#A85218") else MobileWebViewHost.COLOR_AMBER
+        val mutedColor = if (isLight) Color.parseColor("#636366") else Color.parseColor("#A1A1A6")
+
+        errorOverlay?.setBackgroundColor(bgColor)
+        errorTitleView?.setTextColor(fgColor)
+        errorMessageView?.setTextColor(mutedColor)
+
         if (isBubble) return
 
         val badgeBg = GradientDrawable().apply {
@@ -75,10 +89,6 @@ internal class WebViewOverlaysController(
         splashIconView?.setImageResource(
             if (isLight) R.drawable.ic_splash_brand_light else R.drawable.ic_splash_brand_dark,
         )
-
-        val fgColor = if (isLight) Color.parseColor("#1C1C1E") else Color.parseColor("#F5F5F7")
-        val ampColor = if (isLight) Color.parseColor("#A85218") else MobileWebViewHost.COLOR_AMBER
-        val mutedColor = if (isLight) Color.parseColor("#636366") else Color.parseColor("#A1A1A6")
 
         val brandText = activity.getString(R.string.app_name)
         val spannable = SpannableString(brandText)
@@ -303,6 +313,7 @@ internal class WebViewOverlaysController(
             gravity = Gravity.CENTER
             setPadding(0, dp(12), 0, dp(8))
         }
+        errorTitleView = titleView
 
         val messageView = TextView(activity).apply {
             text = activity.getString(R.string.error_page_failed)

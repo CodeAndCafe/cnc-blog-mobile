@@ -6,8 +6,116 @@ import {
   POST_LIST_PAGE_SIZE,
   POST_LIST_STALE_MS,
   STORAGE_PREFIX,
+  type ExtendedAndroidBridge,
   type InitialPostListCachePayload,
 } from './shellTypes';
+
+const APP_KV_KEY_REGEX = /^[a-zA-Z0-9_.:-]{1,128}$/;
+const APP_KV_MAX_CHARS = 131_072;
+const ALLOWED_APP_KV_PREFIXES = ['cnc_', 'chat_', 'home_', 'new_post_'] as const;
+const ALLOWED_APP_KV_EXACT = new Set([
+  'theme',
+  'themePreset',
+  'locale',
+  'chatBubblePrefs',
+  'systemBubbleEnabled',
+  'last_keyboard_height_dp',
+  'snowfallEnabled',
+]);
+
+export function isValidAppStorageKey(key: string): boolean {
+  const trimmed = key.trim();
+  if (!trimmed || trimmed === 'token' || trimmed === 'userId') return false;
+  if (!APP_KV_KEY_REGEX.test(trimmed)) return false;
+  if (ALLOWED_APP_KV_EXACT.has(trimmed)) return true;
+  return ALLOWED_APP_KV_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
+}
+
+export function appStorageGet(
+  bridge: ExtendedAndroidBridge | undefined,
+  rawKey: string,
+): { ok: boolean; value: string | null } {
+  const key = rawKey.trim();
+  if (!key || !isValidAppStorageKey(key)) {
+    return { ok: false, value: null };
+  }
+  if (bridge && typeof bridge.getStorage === 'function') {
+    try {
+      const nativeVal = bridge.getStorage(key);
+      if (typeof nativeVal === 'string') {
+        return { ok: true, value: nativeVal };
+      }
+    } catch {
+      // Fall back to localStorage below.
+    }
+  }
+  try {
+    const prefixed = window.localStorage.getItem(`${STORAGE_PREFIX}${key}`);
+    if (prefixed !== null) {
+      return { ok: true, value: prefixed };
+    }
+    const direct = window.localStorage.getItem(key);
+    return { ok: true, value: direct };
+  } catch {
+    return { ok: true, value: null };
+  }
+}
+
+export function appStorageSet(
+  bridge: ExtendedAndroidBridge | undefined,
+  rawKey: string,
+  value: string,
+): boolean {
+  const key = rawKey.trim();
+  if (!key) return false;
+  const isCore = ALLOWED_STORAGE_KEYS.has(key);
+  if (!isCore && (!isValidAppStorageKey(key) || value.length > APP_KV_MAX_CHARS)) {
+    return false;
+  }
+  let wroteNative = false;
+  if (bridge && typeof bridge.setStorage === 'function') {
+    try {
+      bridge.setStorage(key, value);
+      wroteNative = true;
+    } catch {
+      wroteNative = false;
+    }
+  }
+  // Never mirror sensitive tokens into unencrypted localStorage when native Keystore handled them.
+  if (!(wroteNative && (key === 'token' || key === 'userId'))) {
+    try {
+      window.localStorage.setItem(`${STORAGE_PREFIX}${key}`, value);
+    } catch {
+      // Ignore WebView storage restrictions.
+    }
+  }
+  return true;
+}
+
+export function appStorageRemove(
+  bridge: ExtendedAndroidBridge | undefined,
+  rawKey: string,
+): boolean {
+  const key = rawKey.trim();
+  if (!key) return false;
+  if (!ALLOWED_STORAGE_KEYS.has(key) && !isValidAppStorageKey(key)) {
+    return false;
+  }
+  if (bridge && typeof bridge.removeStorage === 'function') {
+    try {
+      bridge.removeStorage(key);
+    } catch {
+      // Ignore bridge errors.
+    }
+  }
+  try {
+    window.localStorage.removeItem(`${STORAGE_PREFIX}${key}`);
+    window.localStorage.removeItem(key);
+  } catch {
+    // Ignore WebView storage restrictions.
+  }
+  return true;
+}
 
 export function fallbackStorageGet(key: string): string | undefined {
   if (!ALLOWED_STORAGE_KEYS.has(key)) return undefined;
@@ -128,7 +236,7 @@ export function fnv1aHash(input: string): string {
 export function readPreloadedPostListCache(
   apiBaseUrl?: string,
   token?: string,
-): string | undefined {
+): InitialPostListCachePayload | undefined {
   const normalizedBase = (apiBaseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
   const baseScope = normalizedBase ? fnv1aHash(normalizedBase) : 'rel';
   const trimmedToken = typeof token === 'string' ? token.trim() : '';
@@ -163,7 +271,7 @@ export function readPreloadedPostListCache(
     if (age < 0 || age > POST_LIST_STALE_MS) {
       return undefined;
     }
-    const payload: InitialPostListCachePayload = {
+    return {
       persistKey,
       savedAt: parsed.savedAt,
       data: {
@@ -182,7 +290,6 @@ export function readPreloadedPostListCache(
             : 1,
       },
     };
-    return JSON.stringify(payload);
   } catch {
     return undefined;
   }

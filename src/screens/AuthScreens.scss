@@ -1,4 +1,3 @@
+@use './auth/account-primitives';
+@use './auth/account-hub';
 @use './auth/auth-forms';
-@use './auth/auth-preferences';
-@use './auth/auth-profile';
-@use './auth/auth-profile-sections';

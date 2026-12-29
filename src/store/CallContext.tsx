@@ -29,7 +29,13 @@ import type {
   ChatStreamPayload,
   IChatCall,
 } from '../types/models';
-import { useApp } from './AppContext';
+import {
+  useAuth,
+  useCallBridgeCallbacks,
+  useNavigation,
+  useStartupServicesReady,
+  useThemeLocale,
+} from './AppContext';
 import {
   INCOMING_RING_TIMEOUT_MS,
   MAIN_THREAD_CALL_CONTEXT,
@@ -59,18 +65,11 @@ export function CallProvider({ children }: CallProviderProps) {
     );
   }
 
-  const {
-    auth,
-    theme,
-    themePreset,
-    locale,
-    t,
-    isBubbleMode,
-    openChat,
-    navigateAuth,
-    subscribeCallEvents,
-    subscribeCallResync,
-  } = useApp();
+  const auth = useAuth();
+  const { theme, themePreset, locale, t } = useThemeLocale();
+  const { isBubbleMode, openChat, navigateAuth } = useNavigation();
+  const { subscribeCallEvents, subscribeCallResync } = useCallBridgeCallbacks();
+  const startupServicesReady = useStartupServicesReady();
 
   const [callConfigured, setCallConfigured] = useState<boolean | null>(null);
   const [activeCallsByConversation, setActiveCallsByConversation] = useState<
@@ -679,6 +678,10 @@ export function CallProvider({ children }: CallProviderProps) {
       return;
     }
 
+    if (!startupServicesReady && !pendingDeepLinkRef.current) {
+      return;
+    }
+
     let cancelled = false;
     getCallConfig(auth.token)
       .then((cfg) => {
@@ -699,7 +702,13 @@ export function CallProvider({ children }: CallProviderProps) {
     return () => {
       cancelled = true;
     };
-  }, [auth.token, handleDeepLinkAction, refreshActiveCalls, stopIncomingAlertNow]);
+  }, [
+    auth.token,
+    startupServicesReady,
+    handleDeepLinkAction,
+    refreshActiveCalls,
+    stopIncomingAlertNow,
+  ]);
 
   const hasIncomingAlert = Boolean(!isBubbleMode && incomingCall && !activeCall);
   useEffect(() => {

@@ -91,10 +91,10 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
-  min-width: 38px;
-  min-height: 38px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   border-radius: var(--radius-capsule, 999px);
   background-color: transparent;
@@ -131,8 +131,8 @@
   display: flex;
   flex-direction: row;
   align-items: center;
-  height: 38px;
-  min-height: 38px;
+  height: 44px;
+  min-height: 44px;
   border-radius: var(--radius-capsule, 999px);
   background-color: transparent;
   background-image: var(--glass-gradient);
@@ -230,17 +230,17 @@
 }
 
 .chat-composer-icon-btn {
-  width: 40px;
-  height: 40px;
-  min-width: 40px;
-  min-height: 40px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 .chat-composer-expand-btn {
-  width: 36px;
-  height: 40px;
-  min-width: 36px;
-  min-height: 40px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
 }
 
 /* Overlapping Reaction Pills */
@@ -274,10 +274,11 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  min-height: 24px;
-  height: 24px;
-  padding: 0 7px;
+  gap: 4px;
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 12px;
   border-radius: var(--radius-capsule, 999px);
   border: 2px solid var(--canvas-bg);
   background-color: var(--surface-elevated);
@@ -310,10 +311,10 @@
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  width: 42px;
-  height: 42px;
-  min-width: 42px;
-  min-height: 42px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   border-radius: var(--radius-capsule, 999px);
   border: none;

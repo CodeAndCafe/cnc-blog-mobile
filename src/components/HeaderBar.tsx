@@ -1,6 +1,11 @@
-import { useCallback } from '@lynx-js/react';
+import { memo, useCallback } from '@lynx-js/react';
 
-import { useApp } from '../store/AppContext';
+import {
+  useAuth,
+  useNavigation,
+  useNotifications,
+  useThemeLocale,
+} from '../store/AppContext';
 import type { ScreenRoute } from '../types/models';
 import type { TranslateFn } from '../utils/time';
 import { BrandLogo } from './BrandLogo';
@@ -37,20 +42,16 @@ function getSectionHeaderTitle(routeName: ScreenRoute['name'], t: TranslateFn): 
   }
 }
 
-export function HeaderBar() {
+export const HeaderBar = memo(function HeaderBar() {
+  const { t } = useThemeLocale();
+  const auth = useAuth();
+  const { route, canGoBack, goBack, navigateTab, navigateAuth } = useNavigation();
   const {
-    t,
-    auth,
-    route,
-    canGoBack,
-    goBack,
-    navigateTab,
-    navigateAuth,
     unreadNotifications,
     notificationsOpen,
     toggleNotifications,
     closeNotifications,
-  } = useApp();
+  } = useNotifications();
 
   const handleBrandTap = useCallback(() => {
     closeNotifications();
@@ -177,4 +178,4 @@ export function HeaderBar() {
       </view>
     </view>
   );
-}
+});

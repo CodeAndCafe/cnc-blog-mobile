@@ -19,6 +19,7 @@ import {
   setAuthToken,
 } from '../api/client';
 import { NavIcon } from '../components/NavIcons';
+import { resetChatDraftStoreForTest } from '../lib/chatDraftStore';
 import { resetChatStickerStateForTest } from '../lib/chatStickers';
 import { resetRecentEmojisForTest } from '../lib/emojiCatalog';
 import { ChatScreen } from '../screens/ChatScreen';
@@ -156,6 +157,7 @@ describe('Teams-Style Quote, Compact Collapsible Composer, and Dedicated Photo &
     setAuthToken('jwt-teams-quote');
     resetRecentEmojisForTest();
     resetChatStickerStateForTest();
+    resetChatDraftStoreForTest();
     class StubEventSource {
       addEventListener() {}
       removeEventListener() {}
@@ -178,6 +180,7 @@ describe('Teams-Style Quote, Compact Collapsible Composer, and Dedicated Photo &
     setAuthToken(null);
     resetRecentEmojisForTest();
     resetChatStickerStateForTest();
+    resetChatDraftStoreForTest();
     vi.restoreAllMocks();
   });
 

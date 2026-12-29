@@ -1,3 +1,5 @@
+import { memo } from '@lynx-js/react';
+
 import {
   isChatImageAttachment,
   isChatVideoAttachment,
@@ -16,6 +18,7 @@ import type {
   IChatAttachment,
   IChatConversation,
   IChatMessage,
+  IChatParticipant,
   ISharedPostPreview,
   LanguageCode,
 } from '../../types/models';
@@ -25,11 +28,11 @@ import {
   formatFileSize,
   getFileExtensionLabel,
   resolveGroupMemberDisplayName,
+  resolveGroupMemberDisplayNameFromMap,
   resolveReplyPreviewSummary,
 } from './chatHelpers';
 import {
   SWIPE_QUOTE_TRIGGER_PX,
-  type ActiveSwipeState,
   type MessagePressEventLike,
 } from './chatTypes';
 
@@ -130,15 +133,17 @@ export interface ChatMessageItemProps {
   primaryIconColor: string;
   mutedIconColor: string;
   isGroup: boolean;
-  activeConversation: IChatConversation | null;
+  membersById?: ReadonlyMap<string, IChatParticipant>;
+  activeConversation?: IChatConversation | null;
   msg: IChatMessage;
   prevMsg: IChatMessage | undefined;
   nextMsg: IChatMessage | undefined;
   index: number;
-  quickReactMessageId: string | null;
+  isQuickReactOpen: boolean;
   quickReactPlacement: 'top' | 'bottom';
-  highlightedMessageId: string | null;
-  activeSwipe: ActiveSwipeState | null;
+  isHighlighted: boolean;
+  swipeOffsetPx: number;
+  swipeReady: boolean;
   threadMediaAttachments: IChatAttachment[];
   memberNameMap: Map<string, string>;
   failedImages: Record<string, boolean>;
@@ -163,9 +168,13 @@ export interface ChatMessageItemProps {
   onOpenMediaViewer: (gallery: IChatAttachment[], activeId: string) => void;
   onDownloadAttachment: (att: IChatAttachment) => void;
   onOpenSharedPost: (sharedPost: ISharedPostPreview) => void;
+  isSending?: boolean;
+  failedError?: string | null;
+  onRetryFailed?: (messageId: string) => void;
+  onDismissFailed?: (messageId: string) => void;
 }
 
-export function ChatMessageItem({
+export const ChatMessageItem = memo(function ChatMessageItem({
   t,
   locale,
   authToken,
@@ -173,15 +182,17 @@ export function ChatMessageItem({
   primaryIconColor,
   mutedIconColor,
   isGroup,
+  membersById,
   activeConversation,
   msg,
   prevMsg,
   nextMsg,
   index,
-  quickReactMessageId,
+  isQuickReactOpen,
   quickReactPlacement,
-  highlightedMessageId,
-  activeSwipe,
+  isHighlighted,
+  swipeOffsetPx,
+  swipeReady,
   threadMediaAttachments,
   memberNameMap,
   failedImages,
@@ -201,12 +212,20 @@ export function ChatMessageItem({
   onOpenMediaViewer,
   onDownloadAttachment,
   onOpenSharedPost,
+  isSending = false,
+  failedError = null,
+  onRetryFailed,
+  onDismissFailed,
 }: ChatMessageItemProps) {
   const isOwn = Boolean(authUserId && msg.sender.id === authUserId);
   const isFirstInGroup = !areMessagesInSameBurst(prevMsg, msg);
   const isLastInGroup = !areMessagesInSameBurst(msg, nextMsg);
-  const senderName = resolveGroupMemberDisplayName(activeConversation, msg.sender);
-  const liveSenderMember = activeConversation?.members.find((m) => m.id === msg.sender.id);
+  const senderName = membersById
+    ? resolveGroupMemberDisplayNameFromMap(isGroup, membersById, msg.sender)
+    : resolveGroupMemberDisplayName(activeConversation, msg.sender);
+  const liveSenderMember = membersById
+    ? membersById.get(msg.sender.id)
+    : activeConversation?.members.find((m) => m.id === msg.sender.id);
   const senderInitials = getAuthorInitials(
     liveSenderMember?.fullName || msg.sender.fullName,
     liveSenderMember?.username || msg.sender.username,
@@ -223,13 +242,8 @@ export function ChatMessageItem({
   const stickerImgKey = `msg-sticker-${msg.id}`;
   const isOptimisticSticker = isOptimisticStickerMessageId(msg.id);
   const isOptimisticAny = isOptimisticChatMessageId(msg.id);
-  const isQuickReactOpen = !isOptimisticAny && quickReactMessageId === msg.id;
-  const isHighlighted = highlightedMessageId === msg.id;
-  const isSwipingThis = Boolean(
-    activeSwipe && activeSwipe.msgId === msg.id && activeSwipe.offsetX > 0,
-  );
-  const swipeOffsetPx = isSwipingThis ? (activeSwipe?.offsetX ?? 0) : 0;
-  const swipeReady = Boolean(isSwipingThis && activeSwipe?.ready);
+  const showQuickReact = !isOptimisticAny && isQuickReactOpen;
+  const isSwipingThis = swipeOffsetPx > 0;
   const swipeProgress = Math.min(1, swipeOffsetPx / SWIPE_QUOTE_TRIGGER_PX);
   const swipeRowStyle = isSwipingThis
     ? `transform:translateX(${swipeOffsetPx}px);transition:none;`
@@ -239,7 +253,9 @@ export function ChatMessageItem({
     : undefined;
   const replyTo = msg.replyTo ?? null;
   const replySenderName = replyTo
-    ? resolveGroupMemberDisplayName(activeConversation, replyTo.sender)
+    ? membersById
+      ? resolveGroupMemberDisplayNameFromMap(isGroup, membersById, replyTo.sender)
+      : resolveGroupMemberDisplayName(activeConversation, replyTo.sender)
     : '';
   const replySummary = replyTo
     ? resolveReplyPreviewSummary(replyTo, t, locale, authToken)
@@ -293,7 +309,7 @@ export function ChatMessageItem({
   const rowClassName = [
     'chat-msg-row',
     isOwn ? 'chat-msg-row--own' : 'chat-msg-row--peer',
-    isQuickReactOpen ? 'chat-msg-row--selected' : '',
+    showQuickReact ? 'chat-msg-row--selected' : '',
     isHighlighted ? 'chat-msg-row--highlighted' : '',
     reactions.length > 0 ? 'chat-msg-row--has-reactions' : '',
     index > 0
@@ -309,6 +325,8 @@ export function ChatMessageItem({
     'chat-bubble',
     isOwn ? 'chat-bubble--own' : 'chat-bubble--peer',
     isLastInGroup ? 'chat-bubble--tail' : '',
+    isSending ? 'chat-bubble--sending' : '',
+    failedError ? 'chat-bubble--failed' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -458,7 +476,7 @@ export function ChatMessageItem({
                   : 'chat-msg-body-wrap chat-msg-body-wrap--peer chat-msg-pressable'
               }
             >
-              {isQuickReactOpen && (
+              {showQuickReact && (
                 <ChatQuickReactBar
                   t={t}
                   primaryIconColor={primaryIconColor}
@@ -770,7 +788,44 @@ export function ChatMessageItem({
         </view>
       </view>
 
-      {isLastInGroup && !!timeLabel && (
+      {isOwn && isSending && !failedError && (
+        <text className="chat-msg-status chat-msg-status--sending">{t('chat.sending')}</text>
+      )}
+
+      {isOwn && !!failedError && (
+        <view className="chat-msg-failed-bar">
+          <text className="chat-msg-status chat-msg-status--failed" text-maxline="1">
+            {t('chat.sendFailedShort')}
+          </text>
+          <view
+            className="chat-msg-retry-btn"
+            accessibility-element={true}
+            accessibility-label={t('common.retry')}
+            accessibility-traits="button"
+            bindtap={() => {
+              'background only';
+              onRetryFailed?.(msg.id);
+            }}
+          >
+            <NavIcon name="refresh" size={14} color="var(--danger-ink)" />
+            <text className="chat-msg-retry-text">{t('common.retry')}</text>
+          </view>
+          <view
+            className="chat-msg-dismiss-btn"
+            accessibility-element={true}
+            accessibility-label={t('common.remove')}
+            accessibility-traits="button"
+            bindtap={() => {
+              'background only';
+              onDismissFailed?.(msg.id);
+            }}
+          >
+            <NavIcon name="close" size={14} color="var(--ink-muted)" />
+          </view>
+        </view>
+      )}
+
+      {isLastInGroup && !!timeLabel && !isSending && !failedError && (
         <text
           className={
             isOwn ? 'chat-msg-time chat-msg-time--own' : 'chat-msg-time chat-msg-time--peer'
@@ -781,4 +836,4 @@ export function ChatMessageItem({
       )}
     </view>
   );
-}
+});

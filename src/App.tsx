@@ -1,8 +1,9 @@
-import { useEffect, useState } from '@lynx-js/react';
+import { memo, useEffect, useState } from '@lynx-js/react';
 
 import './styles/app.scss';
 
 import { getLynxRuntime, getNativeModulesRuntime } from './api/client';
+import { notifyHostChatSurfaceState } from './lib/keyboardMetrics';
 import { BottomTabBar } from './components/BottomTabBar';
 import { ChatBubbleManagerSheet } from './components/ChatBubbleManagerSheet';
 import { ExternalShareSheet } from './components/ExternalShareSheet';
@@ -21,9 +22,15 @@ import { ChatScreen } from './screens/ChatScreen';
 import { HomeScreen } from './screens/HomeScreen';
 import { AboutScreen, NewPostScreen } from './screens/NewPostAndAboutScreens';
 import { PostDetailScreen } from './screens/PostDetailScreen';
-import { AppProvider, useApp } from './store/AppContext';
-import { CallProvider } from './store/CallContext';
-import { ChatBubbleProvider } from './store/ChatBubbleContext';
+import {
+  AppProvider,
+  useAppOverlayState,
+  useAuth,
+  useNavigation,
+  useThemeLocale,
+} from './store/AppContext';
+import { CallProvider, useOptionalCall } from './store/CallContext';
+import { ChatBubbleProvider, useOptionalChatBubble } from './store/ChatBubbleContext';
 
 interface MediaQueryListLike {
   matches: boolean;
@@ -216,16 +223,45 @@ function useAccessibilityPreferences(): A11yPreferences {
   return prefs;
 }
 
-function AppShell() {
+const AppOverlays = memo(function AppOverlays() {
+  if (__MAIN_THREAD__) {
+    return null;
+  }
+  const { isLoggedIn } = useAuth();
+  const { isBubbleMode } = useNavigation();
   const {
-    theme,
-    themePreset,
+    notificationsOpen,
+    hasNotificationToast,
+    hasForwardModalPost,
+    hasExternalSharePost,
+  } = useAppOverlayState();
+  const callCtx = useOptionalCall();
+  const chatBubble = useOptionalChatBubble();
+
+  const hasIncomingCall = !isBubbleMode && Boolean(callCtx?.incomingCall);
+  const isBubbleManagerOpen = !isBubbleMode && Boolean(chatBubble?.bubbleManagerOpen);
+
+  return (
+    <>
+      {isLoggedIn && notificationsOpen && <NotificationsSheet />}
+      {isLoggedIn && hasForwardModalPost && <ForwardPostSheet />}
+      {hasExternalSharePost && <ExternalShareSheet />}
+      {hasIncomingCall && <IncomingCallSheet />}
+      {isBubbleManagerOpen && <ChatBubbleManagerSheet />}
+      {isLoggedIn && hasNotificationToast && !notificationsOpen && <NotificationToast />}
+    </>
+  );
+});
+
+function AppShell() {
+  const { theme, themePreset } = useThemeLocale();
+  const {
     route,
     isChatThreadActive,
     isBubbleMode,
     safeAreaTop,
     safeAreaBottom,
-  } = useApp();
+  } = useNavigation();
   const { reduceTransparency, reduceMotion, moreContrast } = useAccessibilityPreferences();
 
   // Notify host shell once background thread (BTS) has committed its initial mount
@@ -258,7 +294,7 @@ function AppShell() {
       case 'post-detail':
         return (
           <PostDetailScreen
-            key={route.slugOrTitle}
+            key={route.routeKey ?? route.slugOrTitle}
             slugOrTitle={route.slugOrTitle}
             initialPost={route.initialPost}
             highlightCommentId={route.highlightCommentId}
@@ -290,6 +326,13 @@ function AppShell() {
   };
 
   const hideShellChrome = isBubbleMode || (route.name === 'chat' && isChatThreadActive);
+
+  useEffect(() => {
+    'background only';
+    if (route.name !== 'chat' || !isChatThreadActive) {
+      notifyHostChatSurfaceState({ inChatThread: false, trayOpen: false });
+    }
+  }, [route.name, isChatThreadActive]);
   const hideBottomTabBar =
     isBubbleMode ||
     hideShellChrome ||
@@ -325,19 +368,14 @@ function AppShell() {
       {!hideShellChrome && <HeaderBar />}
       <view className="app-main">{renderScreen()}</view>
       {!hideBottomTabBar && <BottomTabBar />}
-      <NotificationsSheet />
-      <ForwardPostSheet />
-      <ExternalShareSheet />
-      <IncomingCallSheet />
-      <ChatBubbleManagerSheet />
-      <NotificationToast />
+      <AppOverlays />
     </view>
   );
 }
 
 export function App() {
   return (
-    <AppProvider>
+    <AppProvider deferColdStartup>
       <ChatBubbleProvider>
         <CallProvider>
           <AppShell />

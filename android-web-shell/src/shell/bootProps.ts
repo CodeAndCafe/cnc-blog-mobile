@@ -200,8 +200,16 @@ export function extractLynxError(evt: Event): string {
 export function readInitialGlobalProps(): AndroidGlobalProps {
   let raw: Record<string, unknown> = {};
   const bridge = getAndroidBridge();
+  const cachedBootProps = window.__cncBootProps;
+  const cachedSplashVisible = window.__cncBootNativeSplashVisible;
+  let usedCachedBootProps = false;
 
-  if (bridge && typeof bridge.getInitialPropsJson === 'function') {
+  if (cachedBootProps && typeof cachedBootProps === 'object') {
+    raw = cachedBootProps;
+    window.__cncBootProps = null;
+    window.__cncBootNativeSplashVisible = null;
+    usedCachedBootProps = true;
+  } else if (bridge && typeof bridge.getInitialPropsJson === 'function') {
     try {
       const json = bridge.getInitialPropsJson();
       if (json) {
@@ -250,7 +258,17 @@ export function readInitialGlobalProps(): AndroidGlobalProps {
   if (pendingSafeArea) {
     window.__cncPendingSafeArea = null;
   }
-  const liveNativeSafeArea = readLiveNativeSafeAreaInsets();
+  const hasRawSafeArea =
+    typeof raw.safeAreaTop === 'number' &&
+    Number.isFinite(raw.safeAreaTop) &&
+    raw.safeAreaTop >= 0 &&
+    typeof raw.safeAreaBottom === 'number' &&
+    Number.isFinite(raw.safeAreaBottom) &&
+    raw.safeAreaBottom >= 0;
+  // Avoid redundant sync AndroidBridge.getSafeAreaInsetsJson() when getInitialPropsJson() already
+  // supplied safeAreaTop/safeAreaBottom (live updates arrive via window.__cncSafeAreaInsets).
+  const liveNativeSafeArea =
+    pendingSafeArea !== null || hasRawSafeArea ? null : readLiveNativeSafeAreaInsets();
   const rawSafeTop =
     typeof raw.safeAreaTop === 'number' && Number.isFinite(raw.safeAreaTop) && raw.safeAreaTop >= 0
       ? raw.safeAreaTop
@@ -274,7 +292,13 @@ export function readInitialGlobalProps(): AndroidGlobalProps {
           (liveNativeSafeArea.safeAreaBottom > 0 || rawSafeBottom === 0)
         ? liveNativeSafeArea.safeAreaBottom
         : rawSafeBottom;
-  const nativeSplash = raw.nativeSplash === true;
+  const nativeSplash =
+    usedCachedBootProps && typeof cachedSplashVisible === 'boolean'
+      ? cachedSplashVisible
+      : raw.nativeSplash === true &&
+        (!bridge ||
+          typeof bridge.isNativeSplashVisible !== 'function' ||
+          bridge.isNativeSplashVisible() === true);
   const initialPostListCache = readPreloadedPostListCache(apiBaseUrl, token);
   const isBubble =
     typeof raw.isBubble === 'boolean' ? raw.isBubble : Boolean(queryBubble.isBubble);
@@ -282,8 +306,18 @@ export function readInitialGlobalProps(): AndroidGlobalProps {
     typeof raw.initialConversationId === 'string' && raw.initialConversationId.trim().length > 0
       ? raw.initialConversationId.trim()
       : queryBubble.initialConversationId;
+
+  const hasRawBubbleStatus =
+    typeof raw.bubblesSupported === 'boolean' &&
+    typeof raw.notificationsEnabled === 'boolean' &&
+    typeof raw.bubblePreference === 'string' &&
+    typeof raw.globalBubblesEnabled === 'boolean' &&
+    typeof raw.bubblesAllowed === 'boolean' &&
+    typeof raw.permissionGranted === 'boolean' &&
+    typeof raw.serviceRunning === 'boolean';
+
   let liveStatus: NativeChatBubbleStatus | null = null;
-  if (bridge && typeof bridge.getBubbleStatus === 'function') {
+  if (!hasRawBubbleStatus && bridge && typeof bridge.getBubbleStatus === 'function') {
     try {
       liveStatus = parseBubbleStatus(bridge.getBubbleStatus());
     } catch {
@@ -350,7 +384,7 @@ export function readInitialGlobalProps(): AndroidGlobalProps {
     savedSnowfallRaw !== undefined
       ? parseSnowfallEnabled(savedSnowfallRaw)
       : parseSnowfallEnabled(raw.snowfallEnabled);
-  const keyboardMetrics = readEffectiveKeyboardMetrics(bridge, raw);
+  const keyboardMetrics = readEffectiveKeyboardMetrics(bridge, raw, true);
 
   return {
     apiBaseUrl,

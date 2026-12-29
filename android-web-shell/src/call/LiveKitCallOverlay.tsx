@@ -1,13 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
+  CoreRoom,
+  createRoom,
   DisconnectReason,
   Participant,
-  Room,
   RoomEvent,
+  video,
   VideoPresets,
+  type ExtensionApis,
   type RoomConnectOptions,
   type VideoCaptureOptions,
-} from 'livekit-client';
+} from 'livekit-client/core';
+
+type CallRoom = CoreRoom & ExtensionApis<typeof video>;
 
 import type {
   AndroidCallBridgeLike,
@@ -117,7 +122,7 @@ function isMediaPermissionError(err: unknown): boolean {
 }
 
 async function enableCameraWithFallback(
-  room: Room,
+  room: CallRoom,
   facingMode: 'user' | 'environment',
 ): Promise<{ ok: boolean; permissionDenied: boolean }> {
   const attempts = getCameraCaptureFallbackChain(facingMode);
@@ -308,7 +313,7 @@ export function LiveKitCallOverlay({
   const [renderTick, setRenderTick] = useState<number>(0);
   const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(() => new Set());
 
-  const roomRef = useRef<Room | null>(null);
+  const roomRef = useRef<CallRoom | null>(null);
   const phaseRef = useRef<OverlayPhase>(phase);
   const minimizedRef = useRef<boolean>(minimized);
   minimizedRef.current = minimized;
@@ -429,31 +434,34 @@ export function LiveKitCallOverlay({
         // Ignore if native wake-lock bridge unavailable
       }
 
-      const room = new Room({
-        adaptiveStream: {
-          pixelDensity: 'screen',
-        },
-        dynacast: true,
-        audioCaptureDefaults: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        videoCaptureDefaults: getOptimalCameraCaptureOptions('user'),
-        publishDefaults: {
-          videoCodec: 'h264',
-          backupCodec: true,
-          simulcast: true,
-          videoEncoding: {
-            maxBitrate: MAX_VIDEO_BITRATE_BPS,
-            maxFramerate: TARGET_VIDEO_FPS,
+      const room = createRoom(
+        {
+          adaptiveStream: {
+            pixelDensity: 'screen',
           },
-          videoSimulcastLayers: [VideoPresets.h180, VideoPresets.h360],
-          dtx: true,
-          red: true,
-          degradationPreference: 'balanced',
+          dynacast: true,
+          audioCaptureDefaults: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          videoCaptureDefaults: getOptimalCameraCaptureOptions('user'),
+          publishDefaults: {
+            videoCodec: 'h264',
+            backupCodec: true,
+            simulcast: true,
+            videoEncoding: {
+              maxBitrate: MAX_VIDEO_BITRATE_BPS,
+              maxFramerate: TARGET_VIDEO_FPS,
+            },
+            videoSimulcastLayers: [VideoPresets.h180, VideoPresets.h360],
+            dtx: true,
+            red: true,
+            degradationPreference: 'balanced',
+          },
         },
-      });
+        [video],
+      );
       roomRef.current = room;
       let hasConnected = false;
 

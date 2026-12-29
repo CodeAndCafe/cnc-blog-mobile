@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from '@lynx-js/react';
 
 import {
   getNotifications,
@@ -17,6 +17,8 @@ export interface UseAppNotificationsParams {
   token: string | null;
   tokenRef: { current: string | null };
   isBubbleMode: boolean;
+  startupReady: boolean;
+  onForceStartupReady: () => void;
   setForwardModalPost: (post: IPostItem | null) => void;
   setForwardModalHint: (hint: string | null) => void;
 }
@@ -25,6 +27,8 @@ export function useAppNotifications({
   token,
   tokenRef,
   isBubbleMode,
+  startupReady,
+  onForceStartupReady,
   setForwardModalPost,
   setForwardModalHint,
 }: UseAppNotificationsParams) {
@@ -99,12 +103,20 @@ export function useAppNotifications({
     if (!tokenRef.current) {
       return;
     }
+    onForceStartupReady();
     setForwardModalPost(null);
     setForwardModalHint(null);
     dismissNotificationToast();
     setNotificationsOpen(true);
     void refreshNotifications();
-  }, [dismissNotificationToast, refreshNotifications, setForwardModalHint, setForwardModalPost, tokenRef]);
+  }, [
+    dismissNotificationToast,
+    onForceStartupReady,
+    refreshNotifications,
+    setForwardModalHint,
+    setForwardModalPost,
+    tokenRef,
+  ]);
 
   const closeNotifications = useCallback(() => {
     setNotificationsOpen(false);
@@ -169,6 +181,9 @@ export function useAppNotifications({
   useEffect(() => {
     if (!token || isBubbleMode) {
       resetNotificationsState();
+      return;
+    }
+    if (!startupReady) {
       return;
     }
 
@@ -256,24 +271,43 @@ export function useAppNotifications({
       cancelled = true;
       unsubscribe();
     };
-  }, [token, isBubbleMode, clearToastTimer, resetNotificationsState]);
+  }, [token, isBubbleMode, startupReady, clearToastTimer, resetNotificationsState]);
 
-  return {
-    notifications,
-    unreadNotifications,
-    notificationsLoading,
-    notificationsOpen,
-    setNotificationsOpen,
-    notificationsConnected,
-    isMarkingAllNotifications,
-    latestNotificationToast,
-    dismissNotificationToast,
-    refreshNotifications,
-    openNotifications,
-    closeNotifications,
-    toggleNotifications,
-    markNotificationAsRead,
-    markAllNotificationsAsRead,
-    resetNotificationsState,
-  };
+  return useMemo(
+    () => ({
+      notifications,
+      unreadNotifications,
+      notificationsLoading,
+      notificationsOpen,
+      setNotificationsOpen,
+      notificationsConnected,
+      isMarkingAllNotifications,
+      latestNotificationToast,
+      dismissNotificationToast,
+      refreshNotifications,
+      openNotifications,
+      closeNotifications,
+      toggleNotifications,
+      markNotificationAsRead,
+      markAllNotificationsAsRead,
+      resetNotificationsState,
+    }),
+    [
+      notifications,
+      unreadNotifications,
+      notificationsLoading,
+      notificationsOpen,
+      notificationsConnected,
+      isMarkingAllNotifications,
+      latestNotificationToast,
+      dismissNotificationToast,
+      refreshNotifications,
+      openNotifications,
+      closeNotifications,
+      toggleNotifications,
+      markNotificationAsRead,
+      markAllNotificationsAsRead,
+      resetNotificationsState,
+    ],
+  );
 }

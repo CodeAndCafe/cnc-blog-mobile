@@ -1328,8 +1328,9 @@ describe('3. Runtime Behavior & Component Contracts', () => {
   });
 
   it('bridges detectA11yFlags, __cncSafeAreaInsets, and GlobalEventEmitter events in web-preview and android-web-shell hosts', () => {
-    const webPreviewApp = readProjectFile('web-preview', 'src', 'App.tsx');
-    const androidWebShellApp = readProjectFile('android-web-shell', 'src', 'App.tsx');
+    const sharedHostBridge = readProjectFile('android-web-shell', 'src', 'shell', 'useLynxHostBridge.ts');
+    const webPreviewApp = `${readProjectFile('web-preview', 'src', 'App.tsx')}\n${sharedHostBridge}`;
+    const androidWebShellApp = `${readProjectFile('android-web-shell', 'src', 'App.tsx')}\n${sharedHostBridge}`;
 
     for (const hostTsx of [webPreviewApp, androidWebShellApp]) {
       expect(hostTsx).toContain('detectA11yFlags');

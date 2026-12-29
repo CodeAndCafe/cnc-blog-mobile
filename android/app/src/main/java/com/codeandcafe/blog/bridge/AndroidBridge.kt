@@ -57,12 +57,19 @@ class AndroidBridge(
     private val onSetIncomingCallAlert: (Boolean) -> Boolean = { false },
     private val onOpenCallInMainApp: (String) -> Boolean = { false },
     private val onPickAndUploadFile: (String) -> Boolean = { false },
+    private val onStageMediaPick: (String) -> Boolean = { false },
+    private val onUploadStagedMedia: (String) -> Boolean = { false },
+    private val onCancelUpload: (String) -> Boolean = { false },
+    private val onDiscardStagedMedia: (String) -> Boolean = { false },
     private val onDownloadFile: (String) -> Boolean = { false },
     private val readKeyboardHeightDp: () -> Int = { 0 },
+    private val readLiveKeyboardHeightDp: () -> Int = { 0 },
     private val readKeyboardVisible: () -> Boolean = { false },
+    private val onSetKeyboardSlotState: (String) -> Boolean = { false },
     private val onHideKeyboard: () -> Boolean = { false },
     private val onHideKeyboardKeepingFocus: () -> Boolean = onHideKeyboard,
     private val hasNativeSplash: Boolean = false,
+    private val readNativeSplashVisible: () -> Boolean = { hasNativeSplash },
     private val onWebReady: () -> Unit = {},
 ) {
 
@@ -93,7 +100,7 @@ class AndroidBridge(
         json.put("ssoSupported", true)
         json.put("safeAreaTop", getSafeAreaTop().coerceAtLeast(0))
         json.put("safeAreaBottom", getSafeAreaBottom().coerceAtLeast(0))
-        json.put("nativeSplash", hasNativeSplash)
+        json.put("nativeSplash", readNativeSplashVisible())
         json.put("keyboardHeightDp", readKeyboardHeightDp().coerceAtLeast(0))
         json.put("keyboardVisible", readKeyboardVisible())
         json.put("isBubble", isBubble)
@@ -111,6 +118,13 @@ class AndroidBridge(
         json.put("serviceRunning", bubbleStatus.serviceRunning)
         json.put("activeBubbleIds", JSONArray(readActiveBubbleIds()))
         return json.toString()
+    }
+
+    @JavascriptInterface
+    fun getStorage(key: String?): String? {
+        val cleanKey = key?.trim().orEmpty()
+        if (cleanKey.isEmpty()) return null
+        return vault.getValue(cleanKey)
     }
 
     @JavascriptInterface
@@ -343,6 +357,42 @@ class AndroidBridge(
     }
 
     @JavascriptInterface
+    fun stageMediaPick(requestJson: String?): Boolean {
+        val trimmed = requestJson?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > MAX_FILE_PAYLOAD_LENGTH) {
+            return false
+        }
+        return onStageMediaPick(trimmed)
+    }
+
+    @JavascriptInterface
+    fun uploadStagedMedia(requestJson: String?): Boolean {
+        val trimmed = requestJson?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > MAX_FILE_PAYLOAD_LENGTH) {
+            return false
+        }
+        return onUploadStagedMedia(trimmed)
+    }
+
+    @JavascriptInterface
+    fun cancelUpload(requestJson: String?): Boolean {
+        val trimmed = requestJson?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > MAX_CONVERSATION_ID_LENGTH) {
+            return false
+        }
+        return onCancelUpload(trimmed)
+    }
+
+    @JavascriptInterface
+    fun discardStagedMedia(requestJson: String?): Boolean {
+        val trimmed = requestJson?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > MAX_FILE_PAYLOAD_LENGTH) {
+            return false
+        }
+        return onDiscardStagedMedia(trimmed)
+    }
+
+    @JavascriptInterface
     fun downloadFile(requestJson: String?): Boolean {
         val trimmed = requestJson?.trim().orEmpty()
         if (trimmed.isEmpty() || trimmed.length > MAX_FILE_PAYLOAD_LENGTH) {
@@ -354,6 +404,20 @@ class AndroidBridge(
     @JavascriptInterface
     fun getKeyboardHeightDp(): Int {
         return readKeyboardHeightDp().coerceAtLeast(0)
+    }
+
+    @JavascriptInterface
+    fun getLiveKeyboardHeightDp(): Int {
+        return readLiveKeyboardHeightDp().coerceAtLeast(0)
+    }
+
+    @JavascriptInterface
+    fun setKeyboardSlotState(payloadJson: String?): Boolean {
+        val trimmed = payloadJson?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed.length > MAX_CONVERSATION_ID_LENGTH) {
+            return false
+        }
+        return onSetKeyboardSlotState(trimmed)
     }
 
     @JavascriptInterface
@@ -377,6 +441,11 @@ class AndroidBridge(
         json.put("safeAreaTop", getSafeAreaTop().coerceAtLeast(0))
         json.put("safeAreaBottom", getSafeAreaBottom().coerceAtLeast(0))
         return json.toString()
+    }
+
+    @JavascriptInterface
+    fun isNativeSplashVisible(): Boolean {
+        return readNativeSplashVisible()
     }
 
     @JavascriptInterface

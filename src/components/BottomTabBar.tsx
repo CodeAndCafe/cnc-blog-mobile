@@ -1,4 +1,11 @@
-import { useApp } from '../store/AppContext';
+import { memo } from '@lynx-js/react';
+
+import {
+  useAuth,
+  useChatUnreadCount,
+  useNavigation,
+  useThemeLocale,
+} from '../store/AppContext';
 import type { TabKey } from '../types/models';
 import { NavIcon } from './NavIcons';
 import './BottomTabBar.scss';
@@ -15,8 +22,11 @@ const TAB_ITEMS: readonly TabItemConfig[] = [
   { key: 'account', labelKey: 'tabs.account' },
 ];
 
-export function BottomTabBar() {
-  const { activeTab, navigateTab, t, auth, totalUnreadChat } = useApp();
+export const BottomTabBar = memo(function BottomTabBar() {
+  const { t } = useThemeLocale();
+  const auth = useAuth();
+  const { activeTab, navigateTab } = useNavigation();
+  const totalUnreadChat = useChatUnreadCount();
   const showChatBadge = auth.isLoggedIn && totalUnreadChat > 0;
   const unreadChatLabel = totalUnreadChat > 99 ? '99+' : String(totalUnreadChat);
 
@@ -69,4 +79,4 @@ export function BottomTabBar() {
       </view>
     </view>
   );
-}
+});
