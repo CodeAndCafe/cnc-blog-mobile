@@ -34,6 +34,12 @@ const MonopolyGameOverlay = lazy(() => import('./components/monopoly/MonopolyGam
 const GunnyGameOverlay = lazy(
   () => import(/* webpackChunkName: "gunny-game" */ './components/gunny/GunnyGameOverlay'),
 );
+const UnoGameOverlay = lazy(
+  () => import(/* webpackChunkName: "uno-game" */ './components/uno/UnoGameOverlay'),
+);
+const KittensGameOverlay = lazy(
+  () => import(/* webpackChunkName: "kittens-game" */ './components/kittens/KittensGameOverlay'),
+);
 const WinterSnowfallOverlay = lazy(() => import('./winter/WinterSnowfallOverlay'));
 
 export function App() {
@@ -451,6 +457,34 @@ export function App() {
             backHandlerRef={host.gunnyBackHandlerRef}
             onScoreUpdated={host.handleGunnyScoreUpdated}
             onClose={host.handleCloseGunny}
+          />
+        </Suspense>
+      )}
+
+      {host.unoConfig && (
+        <Suspense fallback={null}>
+          <UnoGameOverlay
+            config={host.unoConfig}
+            containerMode="viewport"
+            safeAreaTop={host.safeAreaInsets.safeAreaTop}
+            safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
+            backHandlerRef={host.unoBackHandlerRef}
+            onScoreUpdated={host.handleUnoScoreUpdated}
+            onClose={host.handleCloseUno}
+          />
+        </Suspense>
+      )}
+
+      {host.kittensConfig && (
+        <Suspense fallback={null}>
+          <KittensGameOverlay
+            config={host.kittensConfig}
+            containerMode="viewport"
+            safeAreaTop={host.safeAreaInsets.safeAreaTop}
+            safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
+            backHandlerRef={host.kittensBackHandlerRef}
+            onScoreUpdated={host.handleKittensScoreUpdated}
+            onClose={host.handleCloseKittens}
           />
         </Suspense>
       )}

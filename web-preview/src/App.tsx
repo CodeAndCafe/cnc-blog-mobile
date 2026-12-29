@@ -44,6 +44,18 @@ const GunnyGameOverlay = lazy(
       /* webpackChunkName: "gunny-game" */ '../../android-web-shell/src/components/gunny/GunnyGameOverlay'
     ),
 );
+const UnoGameOverlay = lazy(
+  () =>
+    import(
+      /* webpackChunkName: "uno-game" */ '../../android-web-shell/src/components/uno/UnoGameOverlay'
+    ),
+);
+const KittensGameOverlay = lazy(
+  () =>
+    import(
+      /* webpackChunkName: "kittens-game" */ '../../android-web-shell/src/components/kittens/KittensGameOverlay'
+    ),
+);
 const WinterSnowfallOverlay = lazy(
   () => import('../../android-web-shell/src/winter/WinterSnowfallOverlay'),
 );
@@ -352,6 +364,30 @@ export function App() {
                   backHandlerRef={host.gunnyBackHandlerRef}
                   onScoreUpdated={host.handleGunnyScoreUpdated}
                   onClose={host.handleCloseGunny}
+                />
+              </Suspense>
+            )}
+
+            {host.unoConfig && (
+              <Suspense fallback={null}>
+                <UnoGameOverlay
+                  config={host.unoConfig}
+                  containerMode="contained"
+                  backHandlerRef={host.unoBackHandlerRef}
+                  onScoreUpdated={host.handleUnoScoreUpdated}
+                  onClose={host.handleCloseUno}
+                />
+              </Suspense>
+            )}
+
+            {host.kittensConfig && (
+              <Suspense fallback={null}>
+                <KittensGameOverlay
+                  config={host.kittensConfig}
+                  containerMode="contained"
+                  backHandlerRef={host.kittensBackHandlerRef}
+                  onScoreUpdated={host.handleKittensScoreUpdated}
+                  onClose={host.handleCloseKittens}
                 />
               </Suspense>
             )}

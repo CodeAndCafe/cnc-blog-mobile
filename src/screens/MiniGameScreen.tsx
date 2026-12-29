@@ -30,29 +30,68 @@ import {
   type MonopolyTokenId,
   type MonopolyTurnLimit,
 } from '../api/minigames';
-import { LynxInput } from '../components/LynxInput';
 import { NavIcon } from '../components/NavIcons';
 import { useSuppressSnowfallOnSurface } from '../lib/snowfallSurface';
 import { useAuth, useNavigation, useThemeLocale } from '../store/AppContext';
 import { GunnyHubCard } from './minigame/GunnyHubCard';
 import { GunnyLeaderboardSection } from './minigame/GunnyLeaderboardSection';
 import { GunnyLobbySheet } from './minigame/GunnyLobbySheet';
+import { KittensHubCard } from './minigame/KittensHubCard';
+import { KittensLeaderboardSection } from './minigame/KittensLeaderboardSection';
+import { KittensLobbySheet } from './minigame/KittensLobbySheet';
 import { LeaderboardSection } from './minigame/LeaderboardSection';
 import { MiniGameHubCard } from './minigame/MiniGameHubCard';
+import { MiniGameIdentityBar } from './minigame/MiniGameIdentityBar';
 import { RoomLobbySheet, type RoomLobbyMode } from './minigame/RoomLobbySheet';
+import { UnoHubCard } from './minigame/UnoHubCard';
+import { UnoLeaderboardSection } from './minigame/UnoLeaderboardSection';
+import { UnoLobbySheet } from './minigame/UnoLobbySheet';
 import { useGunnyHubState } from './minigame/useGunnyHubState';
+import { useKittensHubState } from './minigame/useKittensHubState';
+import { useUnoHubState } from './minigame/useUnoHubState';
 import './minigame/MiniGameScreen.scss';
 import './minigame/GunnyHub.scss';
+import './minigame/UnoHub.scss';
+import './minigame/KittensHub.scss';
 
-function getAvatarInitials(name: string): string {
-  const clean = name.trim();
-  if (!clean) return 'TP';
-  const parts = clean.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) {
-    return `${parts[0][0] ?? ''}${parts[1][0] ?? ''}`.toUpperCase();
-  }
-  return clean.slice(0, 2).toUpperCase();
-}
+const GAME_SWITCHER_TABS = [
+  {
+    id: 'monopoly' as const,
+    labelKey: 'minigame.switchMonopoly',
+    icon: 'dice' as const,
+    activeTabCls: 'minigame-game-tab minigame-game-tab--active',
+    activeTextCls: 'minigame-game-tab-text minigame-game-tab-text--active',
+    activeIconColor: 'var(--color-01)',
+    filled: false,
+  },
+  {
+    id: 'gunny' as const,
+    labelKey: 'minigame.switchGunny',
+    icon: 'star' as const,
+    activeTabCls: 'minigame-game-tab minigame-game-tab--gunny',
+    activeTextCls: 'minigame-game-tab-text minigame-game-tab-text--gunny',
+    activeIconColor: '#fef08a',
+    filled: true,
+  },
+  {
+    id: 'uno' as const,
+    labelKey: 'minigame.switchUno',
+    icon: 'crown' as const,
+    activeTabCls: 'minigame-game-tab minigame-game-tab--uno',
+    activeTextCls: 'minigame-game-tab-text minigame-game-tab-text--uno',
+    activeIconColor: '#fde047',
+    filled: true,
+  },
+  {
+    id: 'kittens' as const,
+    labelKey: 'minigame.switchKittens',
+    icon: 'alert-circle' as const,
+    activeTabCls: 'minigame-game-tab minigame-game-tab--kittens',
+    activeTextCls: 'minigame-game-tab-text minigame-game-tab-text--kittens',
+    activeIconColor: '#fef08a',
+    filled: false,
+  },
+];
 
 export function MiniGameScreen() {
   if (__MAIN_THREAD__) return null;
@@ -94,7 +133,7 @@ export function MiniGameScreen() {
 
   const [lobbyOpen, setLobbyOpen] = useState(false);
   const [lobbyMode, setLobbyMode] = useState<RoomLobbyMode>('create');
-  const [activeGame, setActiveGame] = useState<'monopoly' | 'gunny'>('monopoly');
+  const [activeGame, setActiveGame] = useState<'monopoly' | 'gunny' | 'uno' | 'kittens'>('monopoly');
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -139,8 +178,7 @@ export function MiniGameScreen() {
     ? auth.userId || auth.user?.id || 'member-self'
     : guestProfile?.id || 'guest-self';
 
-  const gunny = useGunnyHubState({
-    active: activeGame === 'gunny',
+  const sharedHubArgs = {
     mountedRef,
     isLoggedIn: auth.isLoggedIn,
     authToken: auth.token,
@@ -154,7 +192,10 @@ export function MiniGameScreen() {
     themePreset,
     t,
     setStatusNote,
-  });
+  };
+  const gunny = useGunnyHubState({ ...sharedHubArgs, active: activeGame === 'gunny' });
+  const uno = useUnoHubState({ ...sharedHubArgs, active: activeGame === 'uno' });
+  const kittens = useKittensHubState({ ...sharedHubArgs, active: activeGame === 'kittens' });
 
   const fetchLeaderboard = useCallback(async () => {
     'background only';
@@ -186,13 +227,21 @@ export function MiniGameScreen() {
     void fetchLeaderboard();
   }, [fetchLeaderboard]);
 
-  // Listen for Monopoly & Gunny overlay close / match completion events from host shell
+  // Listen for Monopoly, Gunny, UNO & Exploding Kittens overlay close / match completion events
   useEffect(() => {
     'background only';
     return subscribeMinigameHostEvents({
       onClosed: (payload) => {
         if (payload?.game === 'gunny') {
           gunny.handleClosedEvent();
+          return;
+        }
+        if (payload?.game === 'uno') {
+          uno.handleClosedEvent();
+          return;
+        }
+        if (payload?.game === 'kittens') {
+          kittens.handleClosedEvent();
           return;
         }
         setLocalStats(readLocalMonopolyStats());
@@ -203,22 +252,49 @@ export function MiniGameScreen() {
           gunny.handleScoreEvent(evt);
           return;
         }
+        if (evt.game === 'uno') {
+          uno.handleScoreEvent(evt);
+          return;
+        }
+        if (evt.game === 'kittens') {
+          kittens.handleScoreEvent(evt);
+          return;
+        }
         const updated = recordLocalMonopolyResult(evt);
         setLocalStats(updated);
         void fetchLeaderboard();
       },
     });
-  }, [fetchLeaderboard, gunny.handleClosedEvent, gunny.handleScoreEvent]);
+  }, [
+    fetchLeaderboard,
+    gunny.handleClosedEvent,
+    gunny.handleScoreEvent,
+    uno.handleClosedEvent,
+    uno.handleScoreEvent,
+    kittens.handleClosedEvent,
+    kittens.handleScoreEvent,
+  ]);
 
   // Register Android back button when lobby sheet is open
   useEffect(() => {
-    if (!lobbyOpen && !gunny.lobbyOpen) return;
+    if (!lobbyOpen && !gunny.lobbyOpen && !uno.lobbyOpen && !kittens.lobbyOpen) return;
     return registerBackHandler('minigame-lobby-sheet', 45, () => {
       setLobbyOpen(false);
       gunny.setLobbyOpen(false);
+      uno.setLobbyOpen(false);
+      kittens.setLobbyOpen(false);
       return true;
     });
-  }, [lobbyOpen, gunny.lobbyOpen, gunny.setLobbyOpen, registerBackHandler]);
+  }, [
+    lobbyOpen,
+    gunny.lobbyOpen,
+    gunny.setLobbyOpen,
+    uno.lobbyOpen,
+    uno.setLobbyOpen,
+    kittens.lobbyOpen,
+    kittens.setLobbyOpen,
+    registerBackHandler,
+  ]);
 
   const activeRules: MonopolyRulesConfig =
     ruleMode === 'official'
@@ -434,205 +510,76 @@ export function MiniGameScreen() {
     ],
   );
 
+  const commonLbProps = { t, selfDisplayName, selfIsGuest: !auth.isLoggedIn };
+  const commonSheetProps = {
+    t,
+    locale,
+    authToken: auth.token,
+    guestToken: effectiveGuestToken,
+    selfPlayerId,
+    onCopyCode: copyTextToClipboard,
+  };
+
   return (
     <>
       <scroll-view className="screen-scroll" scroll-orientation="vertical">
         <view className="screen-container minigame-screen">
           {/* Player Identity Pill (Registered Member OR Guest with inline rename) */}
-          <view className="card-surface minigame-identity-card">
-            <view className="minigame-identity-top">
-              <view className="minigame-identity-left">
-                <view className="minigame-avatar-circle">
-                  {auth.isLoggedIn && auth.user?.avatarImageUrl ? (
-                    <image
-                      className="minigame-avatar-img"
-                      src={auth.user.avatarImageUrl}
-                      mode="aspectFill"
-                    />
-                  ) : (
-                    <text className="minigame-avatar-initials">
-                      {getAvatarInitials(selfDisplayName)}
-                    </text>
-                  )}
-                </view>
-                <view className="minigame-identity-meta">
-                  <view className="minigame-identity-name-row">
-                    <text className="minigame-identity-name" text-maxline="1">
-                      {selfDisplayName}
-                    </text>
-                    <view
-                      className={
-                        auth.isLoggedIn
-                          ? 'minigame-role-pill minigame-role-pill--member'
-                          : 'minigame-role-pill minigame-role-pill--guest'
-                      }
-                    >
-                      <text
-                        className={
-                          auth.isLoggedIn
-                            ? 'minigame-role-pill-text minigame-role-pill-text--member'
-                            : 'minigame-role-pill-text minigame-role-pill-text--guest'
-                        }
-                      >
-                        {auth.isLoggedIn ? t('minigame.memberBadge') : t('minigame.guestBadge')}
-                      </text>
-                    </view>
-                  </view>
-                  <text className="minigame-identity-sub" text-maxline="1">
-                    {auth.isLoggedIn
-                      ? `@${auth.user?.username || 'member'}`
-                      : t('minigame.guestWelcome')}
+          <MiniGameIdentityBar
+            t={t}
+            isLoggedIn={auth.isLoggedIn}
+            avatarImageUrl={auth.user?.avatarImageUrl}
+            username={auth.user?.username}
+            selfDisplayName={selfDisplayName}
+            editingGuestName={editingGuestName}
+            guestNameDraft={guestNameDraft}
+            savingGuestName={savingGuestName}
+            hasClaimableGuest={hasClaimableGuest}
+            claimingGuest={claimingGuest}
+            onChangeGuestNameDraft={setGuestNameDraft}
+            onStartEditGuestName={handleStartEditGuestName}
+            onCancelEditGuestName={() => setEditingGuestName(false)}
+            onSaveGuestName={() => {
+              void handleSaveGuestName();
+            }}
+            onNavigateLogin={() => navigateAuth('login')}
+            onClaimGuestStats={() => {
+              void handleClaimGuestStats();
+            }}
+          />
+
+          {/* 2x2 4-Game Switcher: Ai La Ty Phu | Gunny II | UNO HD | Meo No */}
+          <view className="minigame-game-switcher">
+            {GAME_SWITCHER_TABS.map((tab) => {
+              const isSelected = activeGame === tab.id;
+              const label = t(tab.labelKey);
+              return (
+                <view
+                  key={tab.id}
+                  className={isSelected ? tab.activeTabCls : 'minigame-game-tab'}
+                  accessibility-element={true}
+                  accessibility-label={label}
+                  accessibility-traits={isSelected ? 'selected' : 'button'}
+                  bindtap={() => {
+                    setActiveGame(tab.id);
+                    setStatusNote(null);
+                  }}
+                >
+                  <NavIcon
+                    name={tab.icon}
+                    size={15}
+                    color={isSelected ? tab.activeIconColor : 'var(--color-05)'}
+                    filled={isSelected && tab.filled}
+                  />
+                  <text
+                    className={isSelected ? tab.activeTextCls : 'minigame-game-tab-text'}
+                    text-maxline="1"
+                  >
+                    {label}
                   </text>
                 </view>
-              </view>
-            </view>
-
-            {!auth.isLoggedIn && editingGuestName ? (
-              <view className="minigame-rename-row">
-                <LynxInput
-                  label={t('minigame.guestNameLabel')}
-                  placeholder={t('minigame.guestNamePlaceholder')}
-                  value={guestNameDraft}
-                  onChange={setGuestNameDraft}
-                  confirmType="done"
-                  onConfirm={() => {
-                    void handleSaveGuestName();
-                  }}
-                />
-                <view className="minigame-rename-actions">
-                  <view
-                    className={
-                      savingGuestName
-                        ? 'btn-primary btn-primary--disabled'
-                        : 'btn-primary'
-                    }
-                    bindtap={() => {
-                      void handleSaveGuestName();
-                    }}
-                  >
-                    <text className="btn-primary-text">
-                      {savingGuestName ? t('minigame.savingName') : t('minigame.saveName')}
-                    </text>
-                  </view>
-                  <view
-                    className="btn-outline"
-                    bindtap={() => setEditingGuestName(false)}
-                  >
-                    <text className="btn-outline-text">{t('common.cancel')}</text>
-                  </view>
-                </view>
-              </view>
-            ) : (
-              <view className="minigame-identity-actions">
-                {!auth.isLoggedIn ? (
-                  <>
-                    <view
-                      className="minigame-mini-btn"
-                      accessibility-element={true}
-                      accessibility-label={t('minigame.editName')}
-                      accessibility-traits="button"
-                      bindtap={handleStartEditGuestName}
-                    >
-                      <NavIcon name="edit" size={14} color="var(--color-01)" />
-                      <text className="minigame-mini-btn-text">{t('minigame.editName')}</text>
-                    </view>
-                    <view
-                      className="minigame-mini-btn minigame-mini-btn--accent"
-                      accessibility-element={true}
-                      accessibility-label={t('minigame.signInToClaim')}
-                      accessibility-traits="button"
-                      bindtap={() => navigateAuth('login')}
-                    >
-                      <NavIcon name="account" size={14} color="var(--accent-ink)" />
-                      <text className="minigame-mini-btn-text minigame-mini-btn-text--accent">
-                        {t('minigame.signInToClaim')}
-                      </text>
-                    </view>
-                  </>
-                ) : hasClaimableGuest ? (
-                  <view
-                    className="minigame-mini-btn minigame-mini-btn--accent"
-                    accessibility-element={true}
-                    accessibility-label={t('minigame.claimGuestStats')}
-                    accessibility-traits="button"
-                    bindtap={() => {
-                      void handleClaimGuestStats();
-                    }}
-                  >
-                    <NavIcon name="trophy" size={14} color="var(--accent-ink)" />
-                    <text className="minigame-mini-btn-text minigame-mini-btn-text--accent">
-                      {claimingGuest ? t('minigame.claimingStats') : t('minigame.claimGuestStats')}
-                    </text>
-                  </view>
-                ) : null}
-              </view>
-            )}
-          </view>
-
-          {/* 2-Game Switcher Strip: Ai Là Tỷ Phú? | Gunny II */}
-          <view className="minigame-game-switcher">
-            <view
-              className={
-                activeGame === 'monopoly'
-                  ? 'minigame-game-tab minigame-game-tab--active'
-                  : 'minigame-game-tab'
-              }
-              accessibility-element={true}
-              accessibility-label={t('minigame.switchMonopoly')}
-              accessibility-traits={activeGame === 'monopoly' ? 'selected' : 'button'}
-              bindtap={() => {
-                setActiveGame('monopoly');
-                setStatusNote(null);
-              }}
-            >
-              <NavIcon
-                name="dice"
-                size={16}
-                color={activeGame === 'monopoly' ? 'var(--color-01)' : 'var(--color-05)'}
-              />
-              <text
-                className={
-                  activeGame === 'monopoly'
-                    ? 'minigame-game-tab-text minigame-game-tab-text--active'
-                    : 'minigame-game-tab-text'
-                }
-                text-maxline="1"
-              >
-                {t('minigame.switchMonopoly')}
-              </text>
-            </view>
-
-            <view
-              className={
-                activeGame === 'gunny'
-                  ? 'minigame-game-tab minigame-game-tab--gunny'
-                  : 'minigame-game-tab'
-              }
-              accessibility-element={true}
-              accessibility-label={t('minigame.switchGunny')}
-              accessibility-traits={activeGame === 'gunny' ? 'selected' : 'button'}
-              bindtap={() => {
-                setActiveGame('gunny');
-                setStatusNote(null);
-              }}
-            >
-              <NavIcon
-                name="star"
-                size={16}
-                color={activeGame === 'gunny' ? '#fef08a' : 'var(--color-05)'}
-                filled={activeGame === 'gunny'}
-              />
-              <text
-                className={
-                  activeGame === 'gunny'
-                    ? 'minigame-game-tab-text minigame-game-tab-text--gunny'
-                    : 'minigame-game-tab-text'
-                }
-                text-maxline="1"
-              >
-                {t('minigame.switchGunny')}
-              </text>
-            </view>
+              );
+            })}
           </view>
 
           {statusNote && (
@@ -703,14 +650,11 @@ export function MiniGameScreen() {
                 onChangeSort={setLbSort}
                 loading={lbLoading}
                 error={lbError}
-                onRefresh={() => {
-                  void fetchLeaderboard();
-                }}
+                onRefresh={() => { void fetchLeaderboard(); }}
               />
             </>
-          ) : (
+          ) : activeGame === 'gunny' ? (
             <>
-              {/* Featured Artillery Card: Gunny II: Huyền Thoại Gà */}
               <GunnyHubCard
                 t={t}
                 locale={locale}
@@ -729,36 +673,99 @@ export function MiniGameScreen() {
                 botDifficulty={gunny.botDifficulty}
                 onSelectDifficulty={gunny.setBotDifficulty}
                 launching={gunny.launching}
-                onLaunchBattle={() => {
-                  void gunny.handleLaunchBattle();
-                }}
-                onOpenCreateRoom={() => {
-                  gunny.setLobbyMode('create');
-                  gunny.setLobbyOpen(true);
-                }}
-                onOpenJoinRoom={() => {
-                  gunny.setLobbyMode('join');
-                  gunny.setLobbyOpen(true);
-                }}
+                onLaunchBattle={() => { void gunny.handleLaunchBattle(); }}
+                onOpenCreateRoom={() => { gunny.setLobbyMode('create'); gunny.setLobbyOpen(true); }}
+                onOpenJoinRoom={() => { gunny.setLobbyMode('join'); gunny.setLobbyOpen(true); }}
               />
 
-              {/* Gunny II Hall of Fame Leaderboard */}
               <GunnyLeaderboardSection
-                t={t}
+                {...commonLbProps}
                 entries={gunny.lbEntries}
                 myEntry={gunny.lbMyEntry}
                 localStats={gunny.localStats}
-                selfDisplayName={selfDisplayName}
-                selfIsGuest={!auth.isLoggedIn}
                 filter={gunny.lbFilter}
                 onChangeFilter={gunny.setLbFilter}
                 sort={gunny.lbSort}
                 onChangeSort={gunny.setLbSort}
                 loading={gunny.lbLoading}
                 error={gunny.lbError}
-                onRefresh={() => {
-                  void gunny.fetchLeaderboard();
-                }}
+                onRefresh={() => { void gunny.fetchLeaderboard(); }}
+              />
+            </>
+          ) : activeGame === 'uno' ? (
+            <>
+              <UnoHubCard
+                t={t}
+                locale={locale}
+                mode={uno.mode}
+                onSelectMode={uno.setMode}
+                rules={uno.rules}
+                onTogglePartyRule={uno.togglePartyRule}
+                maxPlayers={uno.maxPlayers}
+                onSelectMaxPlayers={uno.setMaxPlayers}
+                targetScore={uno.targetScore}
+                onSelectTargetScore={uno.setTargetScore}
+                aiDifficulty={uno.aiDifficulty}
+                onSelectDifficulty={uno.setAiDifficulty}
+                avatarId={uno.avatarId}
+                onSelectAvatar={uno.setAvatarId}
+                tableTheme={uno.tableTheme}
+                onSelectTableTheme={uno.setTableTheme}
+                launching={uno.launching}
+                onPlaySoloAi={() => { void uno.handlePlaySoloAi(); }}
+                onOpenCreateRoom={() => { uno.setLobbyMode('create'); uno.setLobbyOpen(true); }}
+                onOpenJoinRoom={() => { uno.setLobbyMode('join'); uno.setLobbyOpen(true); }}
+              />
+
+              <UnoLeaderboardSection
+                {...commonLbProps}
+                entries={uno.lbEntries}
+                myEntry={uno.lbMyEntry}
+                localStats={uno.localStats}
+                history={uno.history}
+                historyLoading={uno.historyLoading}
+                modeFilter={uno.lbMode}
+                onChangeModeFilter={uno.setLbMode}
+                loading={uno.lbLoading}
+                error={uno.lbError}
+                onRefresh={() => { void uno.fetchLeaderboardAndHistory(); }}
+              />
+            </>
+          ) : (
+            <>
+              <KittensHubCard
+                t={t}
+                locale={locale}
+                mode={kittens.mode}
+                onSelectMode={kittens.setMode}
+                maxPlayers={kittens.maxPlayers}
+                onSelectMaxPlayers={kittens.setMaxPlayers}
+                turnTimeoutSec={kittens.turnTimeoutSec}
+                onSelectTurnTimeout={kittens.setTurnTimeoutSec}
+                aiDifficulty={kittens.aiDifficulty}
+                onSelectDifficulty={kittens.setAiDifficulty}
+                avatarId={kittens.avatarId}
+                onSelectAvatar={kittens.setAvatarId}
+                tableTheme={kittens.tableTheme}
+                onSelectTableTheme={kittens.setTableTheme}
+                launching={kittens.launching}
+                onPlaySoloAi={() => { void kittens.handlePlaySoloAi(); }}
+                onOpenCreateRoom={() => { kittens.setLobbyMode('create'); kittens.setLobbyOpen(true); }}
+                onOpenJoinRoom={() => { kittens.setLobbyMode('join'); kittens.setLobbyOpen(true); }}
+              />
+
+              <KittensLeaderboardSection
+                {...commonLbProps}
+                entries={kittens.lbEntries}
+                myEntry={kittens.lbMyEntry}
+                localStats={kittens.localStats}
+                history={kittens.history}
+                historyLoading={kittens.historyLoading}
+                modeFilter={kittens.lbMode}
+                onChangeModeFilter={kittens.setLbMode}
+                loading={kittens.lbLoading}
+                error={kittens.lbError}
+                onRefresh={() => { void kittens.fetchLeaderboardAndHistory(); }}
               />
             </>
           )}
@@ -779,20 +786,14 @@ export function MiniGameScreen() {
         rules={activeRules}
         onApplyPreset={handleApplyRulePreset}
         onCopyCode={copyTextToClipboard}
-        onLaunchOnlineRoom={(room) => {
-          void handleLaunchOnlineRoom(room);
-        }}
+        onLaunchOnlineRoom={(room) => { void handleLaunchOnlineRoom(room); }}
         onClose={() => setLobbyOpen(false)}
       />
 
       <GunnyLobbySheet
+        {...commonSheetProps}
         open={gunny.lobbyOpen}
         initialMode={gunny.lobbyMode}
-        t={t}
-        locale={locale}
-        authToken={auth.token}
-        guestToken={effectiveGuestToken}
-        selfPlayerId={selfPlayerId}
         gameMode={gunny.mode}
         mapId={gunny.mapId}
         bossId={gunny.bossId}
@@ -800,11 +801,38 @@ export function MiniGameScreen() {
         avatarId={gunny.avatarId}
         teamSize={gunny.teamSize}
         botDifficulty={gunny.botDifficulty}
-        onCopyCode={copyTextToClipboard}
-        onLaunchOnlineRoom={(room) => {
-          void gunny.handleLaunchOnlineRoom(room);
-        }}
+        onLaunchOnlineRoom={(room) => { void gunny.handleLaunchOnlineRoom(room); }}
         onClose={() => gunny.setLobbyOpen(false)}
+      />
+
+      <UnoLobbySheet
+        {...commonSheetProps}
+        open={uno.lobbyOpen}
+        initialMode={uno.lobbyMode}
+        mode={uno.mode}
+        rules={uno.rules}
+        maxPlayers={uno.maxPlayers}
+        targetScore={uno.targetScore}
+        turnTimeoutSec={uno.turnTimeoutSec}
+        aiDifficulty={uno.aiDifficulty}
+        tableTheme={uno.tableTheme}
+        avatarId={uno.avatarId}
+        onLaunchOnlineRoom={(room) => { void uno.handleLaunchOnlineRoom(room); }}
+        onClose={() => uno.setLobbyOpen(false)}
+      />
+
+      <KittensLobbySheet
+        {...commonSheetProps}
+        open={kittens.lobbyOpen}
+        initialMode={kittens.lobbyMode}
+        mode={kittens.mode}
+        maxPlayers={kittens.maxPlayers}
+        turnTimeoutSec={kittens.turnTimeoutSec}
+        aiDifficulty={kittens.aiDifficulty}
+        tableTheme={kittens.tableTheme}
+        avatarId={kittens.avatarId}
+        onLaunchOnlineRoom={(room) => { void kittens.handleLaunchOnlineRoom(room); }}
+        onClose={() => kittens.setLobbyOpen(false)}
       />
     </>
   );

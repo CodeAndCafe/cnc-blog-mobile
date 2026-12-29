@@ -19,14 +19,20 @@ import {
   type MediaViewerState,
 } from '../media/mediaBridgeTypes';
 import { parseBubbleStatus, readLiveNativeSafeAreaInsets } from './bootProps';
-import { lazyStopCallTone } from './bridgeHelpers';
+import { lazyStartIncomingRingtone, lazyStopCallTone } from './bridgeHelpers';
 import {
   applyActiveBubblesGlobalUpdate,
   applyBubbleStatusGlobalUpdate,
 } from './hostRuntimeHooks';
-import { measureHostViewportHeight } from './keyboardMetrics';
+import {
+  measureHostViewportHeight,
+  normalizeMeasuredKeyboardDp,
+  readEffectiveKeyboardMetrics,
+  readStoredKeyboardHeightDp,
+} from './keyboardMetrics';
 import type {
   ExtendedAndroidBridge,
+  KeyboardMetricsSnapshot,
   NativeChatBubbleStatus,
   ThemeMode,
   ThemePreference,
@@ -35,11 +41,18 @@ import type {
 import { appStorageSet, fallbackStorageSet } from './storageAndCache';
 import {
   applyDocumentTheme,
+  isSafeHttpsUrl,
   normalizeLocale,
   normalizeThemePreference,
   normalizeThemePreset,
   resolveTheme,
 } from './themeSurface';
+import {
+  parseKittensOverlayConfig,
+  parseUnoOverlayConfig,
+  type KittensOverlayConfig,
+  type UnoOverlayConfig,
+} from './useMinigameOverlayState';
 
 export function applyThemeBridgeAction(params: {
   bridge: ExtendedAndroidBridge | undefined;
@@ -490,13 +503,140 @@ export function applyStorageSetBridgeAction(params: {
   return { ok: appStorageSet(params.bridge, key, value) };
 }
 
+export function applyKeyboardGetMetricsAction(params: {
+  bridge: ExtendedAndroidBridge | undefined;
+  keyboardMetricsRef: MutableRefObject<KeyboardMetricsSnapshot>;
+  imeInsetsRef: MutableRefObject<{ imeBottom: number; imeVisible: boolean }>;
+  maxViewportHeightRef: MutableRefObject<number>;
+  lastViewportHeightRef: MutableRefObject<number>;
+  lastViewportWidthRef: MutableRefObject<number>;
+}) {
+  const {
+    bridge,
+    keyboardMetricsRef,
+    imeInsetsRef,
+    maxViewportHeightRef,
+    lastViewportHeightRef,
+    lastViewportWidthRef,
+  } = params;
+  const live = readEffectiveKeyboardMetrics(bridge);
+  const bridgeDp =
+    bridge && typeof bridge.getKeyboardHeightDp === 'function'
+      ? normalizeMeasuredKeyboardDp(bridge.getKeyboardHeightDp())
+      : 0;
+  const effectiveHeight =
+    bridgeDp || live.heightDp || keyboardMetricsRef.current.heightDp || readStoredKeyboardHeightDp();
+  const visible = live.visible || imeInsetsRef.current.imeVisible;
+  const liveHeightDp = visible
+    ? live.liveHeightDp || keyboardMetricsRef.current.liveHeightDp || effectiveHeight
+    : 0;
+  return {
+    heightDp: effectiveHeight,
+    liveHeightDp,
+    visible,
+    animating: keyboardMetricsRef.current.animating,
+    progress: keyboardMetricsRef.current.progress,
+    measured: effectiveHeight > 0,
+    viewportHeight:
+      maxViewportHeightRef.current ||
+      lastViewportHeightRef.current ||
+      (typeof window.innerHeight === 'number' ? Math.round(window.innerHeight) : 0),
+    viewportWidth:
+      lastViewportWidthRef.current ||
+      (typeof window.innerWidth === 'number' ? Math.round(window.innerWidth) : 0),
+  };
+}
+
+export function applyOpenSsoAction(
+  bridge: ExtendedAndroidBridge | undefined,
+  data: Record<string, unknown> | undefined,
+  allowRelativeSsoUrl: boolean,
+) {
+  const url = typeof data?.url === 'string' ? data.url.trim() : '';
+  if (!url) return { launched: false };
+  if (bridge && typeof bridge.openRauthySso === 'function') {
+    bridge.openRauthySso(url);
+    return { launched: true };
+  }
+  if (
+    url.startsWith('https://') ||
+    url.startsWith('http://') ||
+    (allowRelativeSsoUrl && url.startsWith('/auth/'))
+  ) {
+    window.location.assign(url);
+    return { launched: true };
+  }
+  return { launched: false };
+}
+
+export function applyOpenBrowserUrlAction(
+  bridge: ExtendedAndroidBridge | undefined,
+  data: Record<string, unknown> | undefined,
+) {
+  const url = typeof data?.url === 'string' ? data.url.trim() : '';
+  if (!url || !isSafeHttpsUrl(url)) return { opened: false };
+  if (bridge && typeof bridge.openExternalUrl === 'function') {
+    return { opened: Boolean(bridge.openExternalUrl(url)) };
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+  return { opened: true };
+}
+
+export function applyFallbackThemeSetAction(params: {
+  data: Record<string, unknown> | undefined;
+  themePreferenceRef: MutableRefObject<ThemePreference>;
+  systemThemeRef: MutableRefObject<ThemeMode>;
+  setActivePreset: (preset: ThemePresetId) => void;
+  setActiveTheme: (theme: ThemeMode) => void;
+}) {
+  const { data, themePreferenceRef, systemThemeRef, setActivePreset, setActiveTheme } = params;
+  const rawPref = data?.themePreference;
+  if (rawPref === 'system' || rawPref === 'light' || rawPref === 'dark') {
+    themePreferenceRef.current = rawPref;
+    fallbackStorageSet('theme', rawPref);
+  }
+  if (typeof data?.themePreset === 'string') {
+    const nextPreset = normalizeThemePreset(data.themePreset);
+    fallbackStorageSet('themePreset', nextPreset);
+    setActivePreset(nextPreset);
+  }
+  const nextTheme: ThemeMode =
+    data?.theme === 'light' || data?.theme === 'dark'
+      ? data.theme
+      : resolveTheme(themePreferenceRef.current, systemThemeRef.current);
+  setActiveTheme(nextTheme);
+  return { ok: true };
+}
+
+export function applyCallSetIncomingAlertAction(
+  bridge: ExtendedAndroidBridge | undefined,
+  data: Record<string, unknown> | undefined,
+) {
+  const active = Boolean(data?.active);
+  if (bridge && typeof bridge.setIncomingCallAlert === 'function') {
+    lazyStopCallTone();
+    try {
+      return { ok: Boolean(bridge.setIncomingCallAlert(active)) };
+    } catch {
+      return { ok: false };
+    }
+  }
+  if (active) lazyStartIncomingRingtone();
+  else lazyStopCallTone();
+  return { ok: true };
+}
+
 export function applyOverlayBridgeAction(params: {
   name:
     | 'media.openViewer'
     | 'minigame.openMonopoly'
     | 'minigame.closeMonopoly'
     | 'minigame.openGunny'
-    | 'minigame.closeGunny';
+    | 'minigame.closeGunny'
+    | 'minigame.openUno'
+    | 'minigame.closeUno'
+    | 'minigame.openKittens'
+    | 'minigame.closeKittens';
   data: Record<string, unknown> | undefined;
   activeLocaleRef: MutableRefObject<'en' | 'vi' | 'ja'>;
   activeThemeRef: MutableRefObject<ThemeMode>;
@@ -505,14 +645,26 @@ export function applyOverlayBridgeAction(params: {
   lynxView: LynxViewElement | null;
   mediaViewerStateRef: MutableRefObject<MediaViewerState | null>;
   setMediaViewerState: (state: MediaViewerState | null) => void;
-  monopolyConfigRef: MutableRefObject<MonopolyLaunchConfig | null>;
-  setMonopolyConfig: (cfg: MonopolyLaunchConfig | null) => void;
-  gunnyConfigRef: MutableRefObject<GunnyLaunchConfig | null>;
-  setGunnyConfig: (cfg: GunnyLaunchConfig | null) => void;
+  minigame: {
+    monopolyConfigRef: MutableRefObject<MonopolyLaunchConfig | null>;
+    setMonopolyConfig: (cfg: MonopolyLaunchConfig | null) => void;
+    gunnyConfigRef: MutableRefObject<GunnyLaunchConfig | null>;
+    setGunnyConfig: (cfg: GunnyLaunchConfig | null) => void;
+    unoConfigRef: MutableRefObject<UnoOverlayConfig | null>;
+    setUnoConfig: (cfg: UnoOverlayConfig | null) => void;
+    kittensConfigRef: MutableRefObject<KittensOverlayConfig | null>;
+    setKittensConfig: (cfg: KittensOverlayConfig | null) => void;
+  };
   syncCanGoBack: () => void;
 }) {
+  const defaults = {
+    locale: params.activeLocaleRef.current,
+    theme: params.activeThemeRef.current,
+    themePreset: params.themePresetRef.current,
+    apiBaseUrl: params.apiBaseUrl,
+  };
   if (params.name === 'media.openViewer') {
-    const parsed = parseMediaViewerRequest(params.data, params.activeLocaleRef.current);
+    const parsed = parseMediaViewerRequest(params.data, defaults.locale);
     if (!parsed) return { ok: false, error: 'invalid_media' };
     params.mediaViewerStateRef.current = parsed;
     params.setMediaViewerState(parsed);
@@ -520,40 +672,58 @@ export function applyOverlayBridgeAction(params: {
     return { ok: true };
   }
   if (params.name === 'minigame.openMonopoly') {
-    const parsed = parseMonopolyLaunchConfig(params.data, {
-      locale: params.activeLocaleRef.current,
-      theme: params.activeThemeRef.current,
-      themePreset: params.themePresetRef.current,
-      apiBaseUrl: params.apiBaseUrl,
-    });
-    params.monopolyConfigRef.current = parsed;
-    params.setMonopolyConfig(parsed);
+    const parsed = parseMonopolyLaunchConfig(params.data, defaults);
+    params.minigame.monopolyConfigRef.current = parsed;
+    params.minigame.setMonopolyConfig(parsed);
     params.syncCanGoBack();
     return { ok: true };
   }
   if (params.name === 'minigame.closeMonopoly') {
-    params.monopolyConfigRef.current = null;
-    params.setMonopolyConfig(null);
+    params.minigame.monopolyConfigRef.current = null;
+    params.minigame.setMonopolyConfig(null);
     params.syncCanGoBack();
     params.lynxView?.sendGlobalEvent('minigameClosed', [{ game: 'monopoly' }]);
     return { ok: true };
   }
   if (params.name === 'minigame.openGunny') {
-    const parsed = parseGunnyLaunchConfig(params.data, {
-      locale: params.activeLocaleRef.current,
-      theme: params.activeThemeRef.current,
-      themePreset: params.themePresetRef.current,
-      apiBaseUrl: params.apiBaseUrl,
-    });
-    params.gunnyConfigRef.current = parsed;
-    params.setGunnyConfig(parsed);
+    const parsed = parseGunnyLaunchConfig(params.data, defaults);
+    params.minigame.gunnyConfigRef.current = parsed;
+    params.minigame.setGunnyConfig(parsed);
     params.syncCanGoBack();
     return { ok: true };
   }
-  params.gunnyConfigRef.current = null;
-  params.setGunnyConfig(null);
+  if (params.name === 'minigame.closeGunny') {
+    params.minigame.gunnyConfigRef.current = null;
+    params.minigame.setGunnyConfig(null);
+    params.syncCanGoBack();
+    params.lynxView?.sendGlobalEvent('minigameClosed', [{ game: 'gunny' }]);
+    return { ok: true };
+  }
+  if (params.name === 'minigame.openUno') {
+    const parsed = parseUnoOverlayConfig(params.data, defaults);
+    params.minigame.unoConfigRef.current = parsed;
+    params.minigame.setUnoConfig(parsed);
+    params.syncCanGoBack();
+    return { ok: true };
+  }
+  if (params.name === 'minigame.closeUno') {
+    params.minigame.unoConfigRef.current = null;
+    params.minigame.setUnoConfig(null);
+    params.syncCanGoBack();
+    params.lynxView?.sendGlobalEvent('minigameClosed', [{ game: 'uno' }]);
+    return { ok: true };
+  }
+  if (params.name === 'minigame.openKittens') {
+    const parsed = parseKittensOverlayConfig(params.data, defaults);
+    params.minigame.kittensConfigRef.current = parsed;
+    params.minigame.setKittensConfig(parsed);
+    params.syncCanGoBack();
+    return { ok: true };
+  }
+  params.minigame.kittensConfigRef.current = null;
+  params.minigame.setKittensConfig(null);
   params.syncCanGoBack();
-  params.lynxView?.sendGlobalEvent('minigameClosed', [{ game: 'gunny' }]);
+  params.lynxView?.sendGlobalEvent('minigameClosed', [{ game: 'kittens' }]);
   return { ok: true };
 }
 

@@ -38,7 +38,6 @@ import {
   lazyFilePickAndUpload,
   lazySetUploadProgressListener,
   lazyStageMediaPick,
-  lazyStartIncomingRingtone,
   lazyStopCallTone,
   lazyUploadStagedMedia,
 } from './bridgeHelpers';
@@ -49,15 +48,17 @@ import {
 } from './hostRuntimeHooks';
 import {
   isEditableElementFocused,
-  normalizeMeasuredKeyboardDp,
-  readEffectiveKeyboardMetrics,
-  readStoredKeyboardHeightDp,
   syncKeyboardCssAndGlobal,
 } from './keyboardMetrics';
 import {
   applyCallEndSessionAction,
   applyCallJoinSessionAction,
+  applyCallSetIncomingAlertAction,
   applyCallUpdateStateAction,
+  applyFallbackThemeSetAction,
+  applyKeyboardGetMetricsAction,
+  applyOpenBrowserUrlAction,
+  applyOpenSsoAction,
   applyOverlayBridgeAction,
   applyStorageSetBridgeAction,
   applyThemeBridgeAction,
@@ -89,12 +90,8 @@ import {
   applyDocumentTheme,
   applySnowfallDomState,
   detectA11yFlags,
-  isSafeHttpsUrl,
   normalizeThemeMode,
-  normalizeThemePreference,
-  normalizeThemePreset,
   parseSnowfallEnabled,
-  resolveTheme,
 } from './themeSurface';
 
 export interface LynxHostBridgeBaseProps {
@@ -236,10 +233,9 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     const overlayBlocksBack =
       (Boolean(callSessionRef.current) && !callMinimizedRef.current) ||
       Boolean(mediaViewerStateRef.current) ||
-      Boolean(minigame.monopolyConfigRef.current) ||
-      Boolean(minigame.gunnyConfigRef.current);
+      minigame.isAnyOverlayActive();
     onCanGoBackChange(lynxCanGoBackRef.current || overlayBlocksBack);
-  }, [minigame.gunnyConfigRef, minigame.monopolyConfigRef, onCanGoBackChange]);
+  }, [minigame.isAnyOverlayActive, onCanGoBackChange]);
   syncCanGoBackRef.current = syncCanGoBack;
 
   useEffect(() => {
@@ -248,8 +244,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     callSession,
     callMinimized,
     mediaViewerState,
-    minigame.monopolyConfig,
-    minigame.gunnyConfig,
+    minigame.hasActiveOverlay,
     syncCanGoBack,
   ]);
 
@@ -384,37 +379,15 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
           }
           return { ok: true };
         }
-        case 'keyboard.getMetrics': {
-          const live = readEffectiveKeyboardMetrics(bridge);
-          const bridgeDp =
-            bridge && typeof bridge.getKeyboardHeightDp === 'function'
-              ? normalizeMeasuredKeyboardDp(bridge.getKeyboardHeightDp())
-              : 0;
-          const effectiveHeight =
-            bridgeDp ||
-            live.heightDp ||
-            keyboardMetricsRef.current.heightDp ||
-            readStoredKeyboardHeightDp();
-          const visible = live.visible || imeInsetsRef.current.imeVisible;
-          const liveHeightDp = visible
-            ? live.liveHeightDp || keyboardMetricsRef.current.liveHeightDp || effectiveHeight
-            : 0;
-          return {
-            heightDp: effectiveHeight,
-            liveHeightDp,
-            visible,
-            animating: keyboardMetricsRef.current.animating,
-            progress: keyboardMetricsRef.current.progress,
-            measured: effectiveHeight > 0,
-            viewportHeight:
-              maxViewportHeightRef.current ||
-              lastViewportHeightRef.current ||
-              (typeof window.innerHeight === 'number' ? Math.round(window.innerHeight) : 0),
-            viewportWidth:
-              lastViewportWidthRef.current ||
-              (typeof window.innerWidth === 'number' ? Math.round(window.innerWidth) : 0),
-          };
-        }
+        case 'keyboard.getMetrics':
+          return applyKeyboardGetMetricsAction({
+            bridge,
+            keyboardMetricsRef,
+            imeInsetsRef,
+            maxViewportHeightRef,
+            lastViewportHeightRef,
+            lastViewportWidthRef,
+          });
         case 'input.setCaretMode':
           return dispatchInputSetCaretMode(bridge, inputCaretControllerRef.current, data);
         case 'input.syncCaret':
@@ -430,32 +403,10 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
           return { ok: postCacheRemove(data?.key) };
         case 'cache.clear':
           return { ok: postCacheClear(data?.prefix) };
-        case 'auth.openSso': {
-          const url = typeof data?.url === 'string' ? data.url.trim() : '';
-          if (!url) return { launched: false };
-          if (bridge && typeof bridge.openRauthySso === 'function') {
-            bridge.openRauthySso(url);
-            return { launched: true };
-          }
-          if (
-            url.startsWith('https://') ||
-            url.startsWith('http://') ||
-            (allowRelativeSsoUrl && url.startsWith('/auth/'))
-          ) {
-            window.location.assign(url);
-            return { launched: true };
-          }
-          return { launched: false };
-        }
-        case 'browser.openUrl': {
-          const url = typeof data?.url === 'string' ? data.url.trim() : '';
-          if (!url || !isSafeHttpsUrl(url)) return { opened: false };
-          if (bridge && typeof bridge.openExternalUrl === 'function') {
-            return { opened: Boolean(bridge.openExternalUrl(url)) };
-          }
-          window.open(url, '_blank', 'noopener,noreferrer');
-          return { opened: true };
-        }
+        case 'auth.openSso':
+          return applyOpenSsoAction(bridge, data, allowRelativeSsoUrl);
+        case 'browser.openUrl':
+          return applyOpenBrowserUrlAction(bridge, data);
         case 'share.native':
           return dispatchShareNative(bridge, data);
         case 'clipboard.write':
@@ -464,36 +415,25 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
           lynxCanGoBackRef.current = Boolean(data?.canGoBack);
           syncCanGoBack();
           return { ok: true };
-        case 'theme.set': {
-          if (applyThemeToDocument) {
-            return applyThemeBridgeAction({
-              bridge,
-              data,
-              themePreferenceRef,
-              themePresetRef,
-              systemThemeRef,
-              activeThemeRef,
-              setActivePreset,
-              setActiveTheme,
-            });
-          }
-          const rawPref = data?.themePreference;
-          if (rawPref === 'system' || rawPref === 'light' || rawPref === 'dark') {
-            themePreferenceRef.current = rawPref;
-            fallbackStorageSet('theme', rawPref);
-          }
-          if (typeof data?.themePreset === 'string') {
-            const nextPreset = normalizeThemePreset(data.themePreset);
-            fallbackStorageSet('themePreset', nextPreset);
-            setActivePreset(nextPreset);
-          }
-          const nextTheme: ThemeMode =
-            data?.theme === 'light' || data?.theme === 'dark'
-              ? data.theme
-              : resolveTheme(themePreferenceRef.current, systemThemeRef.current);
-          setActiveTheme(nextTheme);
-          return { ok: true };
-        }
+        case 'theme.set':
+          return applyThemeToDocument
+            ? applyThemeBridgeAction({
+                bridge,
+                data,
+                themePreferenceRef,
+                themePresetRef,
+                systemThemeRef,
+                activeThemeRef,
+                setActivePreset,
+                setActiveTheme,
+              })
+            : applyFallbackThemeSetAction({
+                data,
+                themePreferenceRef,
+                systemThemeRef,
+                setActivePreset,
+                setActiveTheme,
+              });
         case 'chat.getBubbleStatus':
         case 'chat.getActiveBubbleIds':
         case 'chat.syncBubbleMetadata':
@@ -524,20 +464,8 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
           }
           return { ok: true };
         }
-        case 'call.setIncomingAlert': {
-          const active = Boolean(data?.active);
-          if (bridge && typeof bridge.setIncomingCallAlert === 'function') {
-            lazyStopCallTone();
-            try {
-              return { ok: Boolean(bridge.setIncomingCallAlert(active)) };
-            } catch {
-              return { ok: false };
-            }
-          }
-          if (active) lazyStartIncomingRingtone();
-          else lazyStopCallTone();
-          return { ok: true };
-        }
+        case 'call.setIncomingAlert':
+          return applyCallSetIncomingAlertAction(bridge, data);
         case 'call.joinSession':
           return applyCallJoinSessionAction({
             bridge,
@@ -592,6 +520,10 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
         case 'minigame.closeMonopoly':
         case 'minigame.openGunny':
         case 'minigame.closeGunny':
+        case 'minigame.openUno':
+        case 'minigame.closeUno':
+        case 'minigame.openKittens':
+        case 'minigame.closeKittens':
           return applyOverlayBridgeAction({
             name,
             data,
@@ -605,10 +537,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
             lynxView: lynxViewRef.current,
             mediaViewerStateRef,
             setMediaViewerState,
-            monopolyConfigRef: minigame.monopolyConfigRef,
-            setMonopolyConfig: minigame.setMonopolyConfig,
-            gunnyConfigRef: minigame.gunnyConfigRef,
-            setGunnyConfig: minigame.setGunnyConfig,
+            minigame,
             syncCanGoBack,
           });
         default:
@@ -676,23 +605,13 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
         syncCanGoBack();
         return;
       }
-      if (minigame.handleMinigameBack()) {
-        return;
-      }
+      if (minigame.handleMinigameBack()) return;
       lynxViewRef.current?.sendGlobalEvent('androidBack', []);
     };
-    window.__cncCallPermissionsResult = (statusJson: string) => {
-      deliverCallPermissionsResult(statusJson);
-    };
-    window.__cncFileUploadResult = (payloadJson: string) => {
-      lazyDeliverFileUploadResult(payloadJson);
-    };
-    window.__cncStagedMediaResult = (payloadJson: string) => {
-      lazyDeliverStagedMediaResult(payloadJson);
-    };
-    window.__cncUploadProgress = (payloadJson: string) => {
-      lazyDeliverUploadProgress(payloadJson);
-    };
+    window.__cncCallPermissionsResult = (statusJson: string) => deliverCallPermissionsResult(statusJson);
+    window.__cncFileUploadResult = (payloadJson: string) => lazyDeliverFileUploadResult(payloadJson);
+    window.__cncStagedMediaResult = (payloadJson: string) => lazyDeliverStagedMediaResult(payloadJson);
+    window.__cncUploadProgress = (payloadJson: string) => lazyDeliverUploadProgress(payloadJson);
     window.__cncCallAction = (payloadJson: string) => {
       const parsed = parseCallDeepLinkPayload(payloadJson);
       if (!parsed) return;
@@ -717,9 +636,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
           safeAreaTop,
           safeAreaBottom,
         };
-        lynxViewRef.current.sendGlobalEvent('safeAreaInsetsChanged', [
-          { safeAreaTop, safeAreaBottom },
-        ]);
+        lynxViewRef.current.sendGlobalEvent('safeAreaInsetsChanged', [{ safeAreaTop, safeAreaBottom }]);
       }
       onSafeAreaUpdated?.({ safeAreaTop, safeAreaBottom }, changed);
     };
@@ -747,13 +664,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
       lynxViewRef.current?.sendGlobalEvent('imeInsetsChanged', [payload]);
     };
 
-    window.__cncImeInsets = (
-      imeBottomDp: number,
-      imeVisible: boolean,
-      liveHeightDp?: number,
-      animating?: boolean,
-      progress?: number,
-    ) => {
+    window.__cncImeInsets = (imeBottomDp, imeVisible, liveHeightDp, animating, progress) => {
       emitImeInsets(imeBottomDp, imeVisible, true, liveHeightDp, animating, progress);
     };
 
@@ -930,8 +841,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     explicitChatSurfaceActive ||
     explicitSurfaceSuppressed ||
     shadowSuppressedSurfaceActive ||
-    Boolean(minigame.monopolyConfig) ||
-    Boolean(minigame.gunnyConfig);
+    minigame.hasActiveOverlay;
 
   useEffect(() => {
     applySnowfallDomState(snowfallEnabled, snowfallSuppressed);
@@ -968,6 +878,10 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     monopolyBackHandlerRef: minigame.monopolyBackHandlerRef,
     gunnyConfig: minigame.gunnyConfig,
     gunnyBackHandlerRef: minigame.gunnyBackHandlerRef,
+    unoConfig: minigame.unoConfig,
+    unoBackHandlerRef: minigame.unoBackHandlerRef,
+    kittensConfig: minigame.kittensConfig,
+    kittensBackHandlerRef: minigame.kittensBackHandlerRef,
     handleCallSessionState,
     handleCallActionRequested,
     handleCloseCallOverlay,
@@ -976,6 +890,10 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     handleMonopolyScoreUpdated: minigame.handleMonopolyScoreUpdated,
     handleCloseGunny: minigame.handleCloseGunny,
     handleGunnyScoreUpdated: minigame.handleGunnyScoreUpdated,
+    handleCloseUno: minigame.handleCloseUno,
+    handleUnoScoreUpdated: minigame.handleUnoScoreUpdated,
+    handleCloseKittens: minigame.handleCloseKittens,
+    handleKittensScoreUpdated: minigame.handleKittensScoreUpdated,
     handleDownloadMediaItem,
   };
 }

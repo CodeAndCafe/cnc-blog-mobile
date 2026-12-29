@@ -6,13 +6,23 @@ import {
 } from '../lib/nativeStorage';
 import type { LanguageCode, ThemeMode, ThemePresetId } from '../types/models';
 import {
+  subscribeMinigameHostEvents,
+  type MinigameKind,
+  type MinigameScoreUpdatedEvent,
+} from './minigameShared';
+import {
   API_ENDPOINTS,
   apiRequest,
   getApiBaseUrl,
   getAuthToken,
-  getLynxRuntime,
   getNativeModulesRuntime,
 } from './runtime';
+
+export {
+  subscribeMinigameHostEvents,
+  type MinigameKind,
+  type MinigameScoreUpdatedEvent,
+};
 
 export type MonopolyTokenId = 'nonla' | 'xichlo' | 'dragon' | 'coffee' | 'lotus' | 'vespa';
 export type MonopolyBotDifficulty = 'easy' | 'medium' | 'hard';
@@ -180,23 +190,6 @@ export interface OpenMonopolyOverlayPayload {
   theme: ThemeMode;
   themePreset: ThemePresetId;
   initialGameState?: Record<string, unknown> | null;
-}
-
-export interface MinigameScoreUpdatedEvent {
-  game?: 'monopoly' | 'gunny';
-  winnerId?: string;
-  myScore?: number;
-  score?: number;
-  myNetWorth?: number;
-  myEloDelta?: number;
-  eloDelta?: number;
-  damageDealt?: number;
-  pitKos?: number;
-  bossCleared?: boolean;
-  won?: boolean;
-  ruleMode?: MonopolyRuleMode;
-  mode?: MonopolyGameMode | 'solo_pvp' | 'boss_raid';
-  isOfflineLocal?: boolean;
 }
 
 export interface LocalMonopolyStats {
@@ -899,84 +892,6 @@ export function openMonopolyOverlay(
       resolve({ ok: false, error: 'bridge_error' });
     }
   });
-}
-
-export function subscribeMinigameHostEvents(handlers: {
-  onClosed?: (payload?: { game?: 'monopoly' | 'gunny' }) => void;
-  onScoreUpdated?: (payload: MinigameScoreUpdatedEvent) => void;
-}): () => void {
-  'background only';
-  try {
-    const lynxRuntime = getLynxRuntime();
-    const emitter =
-      (typeof lynxRuntime?.getJSModule === 'function'
-        ? (lynxRuntime.getJSModule('GlobalEventEmitter') as
-            | {
-                addListener?: (evt: string, fn: (...args: unknown[]) => void) => void;
-                removeListener?: (evt: string, fn: (...args: unknown[]) => void) => void;
-              }
-            | undefined)
-        : undefined) ??
-      (lynxRuntime?.GlobalEventEmitter as
-        | {
-            addListener?: (evt: string, fn: (...args: unknown[]) => void) => void;
-            removeListener?: (evt: string, fn: (...args: unknown[]) => void) => void;
-          }
-        | undefined);
-
-    if (!emitter || typeof emitter.addListener !== 'function') {
-      return () => {};
-    }
-
-    const handleClosed = (...args: unknown[]) => {
-      const raw = Array.isArray(args[0]) ? args[0][0] : args[0];
-      const rec = asRecord(raw);
-      const game = rec?.game === 'gunny' ? 'gunny' : 'monopoly';
-      handlers.onClosed?.({ game });
-    };
-    const handleScore = (...args: unknown[]) => {
-      const raw = Array.isArray(args[0]) ? args[0][0] : args[0];
-      const rec = asRecord(raw);
-      if (rec) {
-        const game = rec.game === 'gunny' ? 'gunny' : 'monopoly';
-        handlers.onScoreUpdated?.({
-          game,
-          winnerId: asString(rec.winnerId) || undefined,
-          myScore: asNumber(rec.myScore ?? rec.score, 0),
-          score: asNumber(rec.score ?? rec.myScore, 0),
-          myNetWorth: asNumber(rec.myNetWorth, 0),
-          myEloDelta: asNumber(rec.myEloDelta ?? rec.eloDelta, 0),
-          eloDelta: asNumber(rec.eloDelta ?? rec.myEloDelta, 0),
-          damageDealt: asNumber(rec.damageDealt, 0),
-          pitKos: asNumber(rec.pitKos, 0),
-          bossCleared: asBoolean(rec.bossCleared, false),
-          won: asBoolean(rec.won, false),
-          ruleMode: rec.ruleMode === 'house' ? 'house' : 'official',
-          mode:
-            rec.mode === 'online_pvp' ||
-            rec.mode === 'online_mixed' ||
-            rec.mode === 'solo_pvp' ||
-            rec.mode === 'boss_raid'
-              ? rec.mode
-              : 'solo_ai',
-          isOfflineLocal: asBoolean(rec.isOfflineLocal, false),
-        });
-      }
-    };
-
-    emitter.addListener('minigameClosed', handleClosed);
-    emitter.addListener('minigameScoreUpdated', handleScore);
-    return () => {
-      try {
-        emitter.removeListener?.('minigameClosed', handleClosed);
-        emitter.removeListener?.('minigameScoreUpdated', handleScore);
-      } catch {
-        // Ignore emitter teardown errors
-      }
-    };
-  } catch {
-    return () => {};
-  }
 }
 
 export function formatMonopolyVndK(amountK: number): string {

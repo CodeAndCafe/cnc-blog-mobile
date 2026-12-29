@@ -170,11 +170,11 @@ describe('Gunny II: Huyen Thoai Ga Mobile Hub, Locales, Assets, Terrain & Physic
       </AppProvider>,
     );
 
-    // Switch from Monopoly to Gunny II using the 2-game switcher strip
+    // Switch from Monopoly to Gunny II using the 4-game switcher strip
     await waitFor(() => {
-      expect(getByText('Gunny II: Huyền Thoại Gà')).toBeTruthy();
+      expect(getByText('Gunny II')).toBeTruthy();
     });
-    fireEvent.tap(getByText('Gunny II: Huyền Thoại Gà'));
+    fireEvent.tap(getByText('Gunny II'));
 
     await waitFor(() => {
       expect(getByText('Bảng Vinh Danh Xạ Thủ Gà')).toBeTruthy();

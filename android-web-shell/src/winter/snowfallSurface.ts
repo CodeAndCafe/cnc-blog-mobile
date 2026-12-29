@@ -5,7 +5,7 @@ export const ACCOUNT_SUPPRESSED_SURFACE_SELECTOR =
   '.account-hub, .account-screen, .profile-screen, .auth-screen, .account-sheet-overlay, .account-sheet-backdrop, .account-sheet, .account-hero-card, .auth-card';
 
 export const MINIGAME_SUPPRESSED_SURFACE_SELECTOR =
-  '.minigame-screen, .minigame-hub-card, .minigame-lobby-sheet, .monopoly-overlay, .gunny-overlay';
+  '.minigame-screen, .minigame-hub-card, .minigame-lobby-sheet, .monopoly-overlay, .gunny-overlay, .uno-overlay, .kittens-overlay';
 
 export const ALL_SUPPRESSED_SURFACE_SELECTOR = `${CHAT_SUPPRESSED_SURFACE_SELECTOR}, ${ACCOUNT_SUPPRESSED_SURFACE_SELECTOR}, ${MINIGAME_SUPPRESSED_SURFACE_SELECTOR}`;
 
