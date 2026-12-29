@@ -105,8 +105,129 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
+function clonePendingDebt(debt: NonNullable<MonopolyGameState['pendingDebt']>): NonNullable<MonopolyGameState['pendingDebt']> {
+  const creditorSplit = debt.creditorSplit;
+  let clonedSplit: NonNullable<MonopolyGameState['pendingDebt']>['creditorSplit'];
+  if (creditorSplit) {
+    clonedSplit = new Array(creditorSplit.length);
+    for (let i = 0; i < creditorSplit.length; i += 1) {
+      const s = creditorSplit[i];
+      clonedSplit[i] = { playerId: s.playerId, amount: s.amount };
+    }
+  }
+  return {
+    id: debt.id,
+    debtorId: debt.debtorId,
+    creditorId: debt.creditorId,
+    ...(clonedSplit !== undefined ? { creditorSplit: clonedSplit } : {}),
+    amount: debt.amount,
+    reason: debt.reason,
+    ...(debt.goesToFreeParking !== undefined ? { goesToFreeParking: debt.goesToFreeParking } : {}),
+    ...(debt.cardLocked !== undefined ? { cardLocked: debt.cardLocked } : {}),
+    resumePhase: debt.resumePhase,
+    ...(debt.pendingJailRoll !== undefined
+      ? {
+          pendingJailRoll: debt.pendingJailRoll
+            ? [debt.pendingJailRoll[0], debt.pendingJailRoll[1]]
+            : null,
+        }
+      : {}),
+  };
+}
+
+/**
+ * Fast structural state clone replacing JSON.parse(JSON.stringify(state)).
+ * Deep-copies every mutable branch (players, properties, decks, auctions, trades,
+ * debts, transfers, cards, events, standings) with zero shared mutation references.
+ */
 export function cloneState(state: MonopolyGameState): MonopolyGameState {
-  return JSON.parse(JSON.stringify(state)) as MonopolyGameState;
+  const srcPlayers = state.players;
+  const players: PlayerState[] = new Array(srcPlayers.length);
+  for (let i = 0; i < srcPlayers.length; i += 1) {
+    const p = srcPlayers[i];
+    players[i] = { ...p, goojfCards: p.goojfCards.slice() };
+  }
+
+  const srcProps = state.properties;
+  const properties: Record<number, PropertyState> = {};
+  for (const key in srcProps) {
+    const prop = srcProps[key];
+    if (prop) {
+      properties[key] = {
+        tileIndex: prop.tileIndex,
+        ownerId: prop.ownerId,
+        houses: prop.houses,
+        hotel: prop.hotel,
+        mortgaged: prop.mortgaged,
+      };
+    }
+  }
+
+  const srcTransfers = state.pendingMortgageTransfers;
+  const pendingMortgageTransfers = new Array(srcTransfers.length);
+  for (let i = 0; i < srcTransfers.length; i += 1) {
+    pendingMortgageTransfers[i] = { ...srcTransfers[i] };
+  }
+
+  const srcEvents = state.events;
+  const events: GameEvent[] = new Array(srcEvents.length);
+  for (let i = 0; i < srcEvents.length; i += 1) {
+    const ev = srcEvents[i];
+    events[i] = ev.dice ? { ...ev, dice: [ev.dice[0], ev.dice[1]] } : { ...ev };
+  }
+
+  const srcStandings = state.standings;
+  const standings: FinalStanding[] =
+    srcStandings.length > 0 ? srcStandings.map((s) => ({ ...s })) : [];
+
+  let pendingDebtQueue: MonopolyGameState['pendingDebtQueue'];
+  if (state.pendingDebtQueue) {
+    pendingDebtQueue = new Array(state.pendingDebtQueue.length);
+    for (let i = 0; i < state.pendingDebtQueue.length; i += 1) {
+      pendingDebtQueue[i] = clonePendingDebt(state.pendingDebtQueue[i]);
+    }
+  }
+
+  const auc = state.activeAuction;
+  const tr = state.activeTrade;
+  const drawn = state.lastDrawnCard;
+
+  return {
+    ...state,
+    rules: {
+      freeParkingPot: state.rules.freeParkingPot,
+      doubleGoSalary: state.rules.doubleGoSalary,
+      turnLimit: state.rules.turnLimit,
+    },
+    players,
+    properties,
+    lastDice: state.lastDice ? [state.lastDice[0], state.lastDice[1]] : null,
+    activeAuction: auc
+      ? {
+          ...auc,
+          queueRemainingTileIndices: auc.queueRemainingTileIndices.slice(),
+          activeBidderIds: auc.activeBidderIds.slice(),
+          passedPlayerIds: auc.passedPlayerIds.slice(),
+        }
+      : null,
+    activeTrade: tr
+      ? {
+          ...tr,
+          offerTiles: tr.offerTiles.slice(),
+          requestTiles: tr.requestTiles.slice(),
+        }
+      : null,
+    pendingDebt: state.pendingDebt ? clonePendingDebt(state.pendingDebt) : null,
+    ...(pendingDebtQueue !== undefined ? { pendingDebtQueue } : {}),
+    pendingMortgageTransfers,
+    lastDrawnCard: drawn ? { ...drawn, card: { ...drawn.card } } : null,
+    chanceDeck: state.chanceDeck.slice(),
+    chanceDiscard: state.chanceDiscard.slice(),
+    communityDeck: state.communityDeck.slice(),
+    communityDiscard: state.communityDiscard.slice(),
+    events,
+    standings,
+  };
 }
 
 export function pushEvent(

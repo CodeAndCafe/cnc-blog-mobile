@@ -9,7 +9,19 @@ import {
   postOnlineRoomAction,
   subscribeOnlineRoomStream,
 } from '../components/monopoly/MonopolyAiAndOnline';
+import {
+  CAMERA_MODE_STORAGE_KEY,
+} from '../components/monopoly/MonopolyHudComponents';
+import { CHANCE_CARDS } from '../components/monopoly/boardData';
 import { createLocalMonopolyGame, buildSoloBotRoster } from '../components/monopoly/MonopolyEngine';
+import { FACE_EULER_TOP, normToWorldXZ, worldXZToNorm } from '../components/monopoly/board3d/mobileBoard3dSim';
+import {
+  buildOrbitViewProj,
+  mat4EulerTRS,
+  projectWorldPoint,
+  unprojectRayToBoardPlane,
+} from '../components/monopoly/board3d/mobileWebglGeometry';
+import { getTileRectNorm, hitTestTileFromNorm } from '../components/monopoly/monopolyBoardMath';
 import { useLynxHostBridge, type LynxHostBridgeBaseProps } from '../shell/useLynxHostBridge';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -41,6 +53,7 @@ describe('MonopolyGameOverlay & useLynxHostBridge minigame bridge actions', () =
   let origGetContext: typeof HTMLCanvasElement.prototype.getContext;
 
   beforeEach(() => {
+    window.localStorage.clear();
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
@@ -396,5 +409,259 @@ describe('MonopolyGameOverlay & useLynxHostBridge minigame bridge actions', () =
 
     (globalThis as unknown as { EventSource: unknown }).EventSource = origES;
     globalThis.fetch = origFetch;
+  });
+
+  it('supports 3 camera modes (3D | 2.5D | 2D) with persistence, lazy WebGL2 null fallback to Canvas2D 3D, 4-side tile orientation, Tile 10 jail split, and en/ja locales', async () => {
+    act(() => {
+      root!.render(
+        <MonopolyGameOverlay
+          config={{
+            mode: 'solo_ai',
+            apiBaseUrl: 'https://api.codeandcafe.com',
+            playerType: 'guest',
+            playerId: 'guest-cam',
+            playerName: 'Tycoon',
+            tokenId: 'dragon',
+            maxPlayers: 2,
+            botDifficulty: 'medium',
+            rules: { freeParkingPot: false, doubleGoSalary: false, turnLimit: 0 },
+            locale: 'en',
+            theme: 'dark',
+            themePreset: 'apple-glass',
+          }}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+    await flushMicrotasks();
+
+    // Default 2.5D mode: 3 camera pills rendered, 4-side orientation, Tile 10 split, unified FX canvas, 0 lazy imgs
+    const camButtons = Array.from(container.querySelectorAll('.mp-cam-pill')) as HTMLButtonElement[];
+    expect(camButtons.map((b) => b.textContent?.trim())).toEqual(['3D', '2.5D', '2D']);
+    expect(camButtons[1].getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('.mp-board-frame--25d')).not.toBeNull();
+    expect(container.querySelectorAll('.mp-tile--top').length).toBe(9);
+    expect(container.querySelectorAll('.mp-tile--left').length).toBe(9);
+    expect(container.querySelectorAll('.mp-tile--right').length).toBe(9);
+    expect(container.querySelectorAll('.mp-tile--bottom').length).toBe(9);
+    expect(container.querySelector('.mp-jail-split .mp-jail-cell')).not.toBeNull();
+    expect(container.querySelector('.mp-fx-canvas')).not.toBeNull();
+    expect(container.querySelectorAll('.mp-tile-art[loading="lazy"]').length).toBe(0);
+    expect(container.textContent).toContain('Vietnam Tycoon');
+    expect(container.textContent).toContain('Ha Long');
+
+    // Switch to 2D mode
+    act(() => {
+      camButtons[2].click();
+    });
+    await flushMicrotasks();
+    expect(window.localStorage.getItem(CAMERA_MODE_STORAGE_KEY)).toBe('2d');
+    expect(container.querySelector('.mp-board-frame--25d')).toBeNull();
+
+    // Switch to 3D mode -> lazy loads MobileBoardWebGL3D and falls back seamlessly to Canvas2D 3D when webgl2 === null
+    act(() => {
+      camButtons[0].click();
+    });
+    let stage3d: Element | null = null;
+    for (let attempt = 0; attempt < 25 && !stage3d; attempt += 1) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 25));
+      });
+      stage3d = container.querySelector('.mp-board-viewport--3d');
+    }
+
+    expect(window.localStorage.getItem(CAMERA_MODE_STORAGE_KEY)).toBe('3d');
+    expect(stage3d).not.toBeNull();
+    expect(stage3d?.getAttribute('data-board-engine')).toBe('canvas3d');
+    expect(container.querySelector('[data-testid="mp-3d-engine-badge"]')?.textContent).toBe('3D Iso');
+    expect(container.querySelectorAll('.mp-sr-tile-btn').length).toBeGreaterThanOrEqual(40);
+
+    // Tapping a11y tile button in 3D mode opens localized TitleDeedModal
+    const landmarkBtn = container.querySelector(
+      '.mp-sr-tile-list [aria-label="Landmark 81"]',
+    ) as HTMLButtonElement;
+    expect(landmarkBtn).not.toBeNull();
+    act(() => {
+      landmarkBtn.click();
+    });
+    expect(container.textContent).toContain('TITLE DEED');
+  });
+
+  it('syncs Dice3DMini roll animation on remote SSE PvP dice_rolled events, renders 2-sided CardFlipModal, and flashes rolling cash delta pills', async () => {
+    const spyCtx = {
+      clearRect: vi.fn(),
+      beginPath: vi.fn(),
+      ellipse: vi.fn(),
+      arc: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      closePath: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      setTransform: vi.fn(),
+      fillStyle: '#fff',
+      strokeStyle: '#fff',
+      lineWidth: 1,
+      globalAlpha: 1,
+    } as unknown as CanvasRenderingContext2D;
+
+    HTMLCanvasElement.prototype.getContext = vi.fn((type: string) => {
+      if (type === '2d') return spyCtx;
+      return null;
+    }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 1);
+    const listeners: Record<string, Array<(evt: MessageEvent) => void>> = {};
+    const origES = globalThis.EventSource;
+    class MockEventSource {
+      addEventListener(type: string, fn: (evt: MessageEvent) => void) {
+        listeners[type] = [...(listeners[type] ?? []), fn];
+      }
+      close() {}
+    }
+    (globalThis as unknown as { EventSource: unknown }).EventSource = MockEventSource;
+
+    const roster = buildSoloBotRoster({
+      playerId: 'p-local',
+      playerType: 'user',
+      playerName: 'Minh',
+      tokenId: 'nonla',
+      maxPlayers: 2,
+      botDifficulty: 'easy',
+    });
+    const baseState = createLocalMonopolyGame({
+      mode: 'online_pvp',
+      roomCode: 'PVP999',
+      players: roster.map((p, idx) =>
+        idx === 1 ? { ...p, id: 'p-remote', playerType: 'user', displayName: 'Lan' } : p,
+      ),
+    });
+    baseState.currentPlayerIndex = 1; // Remote opponent's turn
+
+    act(() => {
+      root!.render(
+        <MonopolyGameOverlay
+          config={{
+            mode: 'online_pvp',
+            roomId: 'room-sse-dice',
+            roomCode: 'PVP999',
+            apiBaseUrl: 'https://api.codeandcafe.com',
+            playerType: 'user',
+            playerId: 'p-local',
+            playerName: 'Minh',
+            tokenId: 'nonla',
+            maxPlayers: 2,
+            botDifficulty: 'easy',
+            rules: { freeParkingPot: false, doubleGoSalary: false, turnLimit: 0 },
+            locale: 'ja',
+            theme: 'dark',
+            themePreset: 'apple-glass',
+            initialGameState: baseState,
+          }}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+    await flushMicrotasks();
+
+    // Before first roll: NO fake "3 + 4 = 7" readout!
+    expect(container.textContent).not.toContain('3 + 4 = 7');
+    expect(container.textContent).toContain('ベトナム大富豪');
+
+    rafSpy.mockClear();
+
+    // Remote SSE delivers opponent's dice_rolled + passed_go + card_reveal + cash change
+    const remoteNext = {
+      ...baseState,
+      version: baseState.version + 1,
+      lastDice: [5, 5] as [number, number],
+      lastDiceWasDoubles: true,
+      phase: 'card_reveal' as const,
+      lastDrawnCard: {
+        playerId: 'p-remote',
+        card: CHANCE_CARDS[0],
+      },
+      players: baseState.players.map((p) =>
+        p.id === 'p-remote' ? { ...p, position: 7, cash: p.cash + 2000 } : p,
+      ),
+      events: [
+        ...baseState.events,
+        {
+          seq: baseState.nextEventSeq,
+          type: 'dice_rolled' as const,
+          actorId: 'p-remote',
+          dice: [5, 5] as [number, number],
+          messageVi: 'Lan tung được 5 + 5',
+          messageEn: 'Lan rolled 5 + 5',
+          timestamp: new Date().toISOString(),
+        },
+        {
+          seq: baseState.nextEventSeq + 1,
+          type: 'player_moved' as const,
+          actorId: 'p-remote',
+          tileIndex: 7,
+          messageVi: 'Lan di chuyển tới Cơ Hội',
+          messageEn: 'Lan moved to Chance',
+          timestamp: new Date().toISOString(),
+        },
+      ],
+      nextEventSeq: baseState.nextEventSeq + 2,
+    };
+
+    act(() => {
+      listeners.state_update?.forEach((fn) =>
+        fn({ data: JSON.stringify({ gameState: remoteNext }) } as MessageEvent),
+      );
+    });
+    await flushMicrotasks();
+
+    // Remote SSE dice_rolled triggered rolling rAF + displayed 5 + 5 = 10
+    expect(rafSpy).toHaveBeenCalled();
+    expect(container.textContent).toContain('5 + 5 = 10');
+
+    // Rolling cash delta pill flashed +2.000K on remote player's chip
+    expect(container.querySelector('.mp-cash-delta--gain')?.textContent).toBe('+2.000K');
+
+    // True 2-sided CardFlipModal renders BOTH back artwork face and front content face
+    expect(container.querySelector('.mp-flip-card-3d .mp-flip-face--back')).not.toBeNull();
+    expect(container.querySelector('.mp-flip-card-3d .mp-flip-face--front')).not.toBeNull();
+
+    (globalThis as unknown as { EventSource: unknown }).EventSource = origES;
+  });
+
+  it('verifies exact 3D die face +Y orientation for all 6 faces under arbitrary yaw and 40-tile 3D ray-pick unprojection roundtrip', () => {
+    const faceNormals: Record<number, [number, number, number]> = {
+      1: [0, 1, 0],
+      2: [1, 0, 0],
+      3: [0, 0, 1],
+      4: [0, 0, -1],
+      5: [-1, 0, 0],
+      6: [0, -1, 0],
+    };
+    for (let face = 1; face <= 6; face += 1) {
+      const [rx, , rz] = FACE_EULER_TOP[face];
+      const n = faceNormals[face];
+      for (const yaw of [-0.9, 0, 0.42, 1.85]) {
+        const m = mat4EulerTRS(0, 0, 0, rx, yaw, rz, 1, 1, 1);
+        const wy = m[1] * n[0] + m[5] * n[1] + m[9] * n[2];
+        expect(wy, `Face ${face} at yaw ${yaw}`).toBeCloseTo(1, 5);
+      }
+    }
+
+    // Project every tile 0..39 through 3D orbit camera -> NDC -> ray-pick back to exact tile index!
+    const { viewProj } = buildOrbitViewProj(0.35, 0.88, 1.72, 0, 0, 1);
+    for (let i = 0; i < 40; i += 1) {
+      const r = getTileRectNorm(i);
+      const w = normToWorldXZ(r.cx, r.cy);
+      const screen = projectWorldPoint(viewProj, w.x, 0, w.z, 400, 400);
+      const ndcX = (screen.x / 400) * 2 - 1;
+      const ndcY = 1 - (screen.y / 400) * 2;
+      const hit = unprojectRayToBoardPlane(viewProj, ndcX, ndcY);
+      expect(hit, `Tile ${i} ray hit`).not.toBeNull();
+      const { u, v } = worldXZToNorm(hit!.x, hit!.z);
+      expect(hitTestTileFromNorm(u, v), `Tile ${i} roundtrip`).toBe(i);
+    }
   });
 });

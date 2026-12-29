@@ -92,7 +92,64 @@
 .mp-bid-chip { flex: 1 1 30%; }
 .mp-waiting-note { width: 100%; text-align: center; font-size: 13px; font-weight: 700; color: var(--mp-muted); }
 
-.mp-card-flip-stage { perspective: 1000px; width: 100%; max-width: 330px; }
+.mp-card-flip-stage {
+  perspective: 1100px;
+  width: 100%;
+  max-width: 330px;
+}
+
+.mp-flip-card-3d {
+  position: relative;
+  width: 100%;
+  min-height: 230px;
+  transform-style: preserve-3d;
+  transform: rotateY(180deg);
+  animation: mp-card-flip-two-sided 0.72s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.mp-flip-face {
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 22px;
+  border: 2px solid rgba(248, 228, 176, 0.78);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.62);
+}
+
+.mp-flip-face--back {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: rotateY(0deg);
+}
+
+.mp-flip-back-art {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.mp-flip-back-badge {
+  position: relative;
+  z-index: 1;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(10, 20, 16, 0.76);
+  border: 1.5px solid #fde68a;
+  color: #fde68a;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 1px;
+}
+
+.mp-flip-face--front {
+  position: relative;
+  transform: rotateY(180deg);
+}
 
 .mp-flip-card {
   display: flex;
@@ -101,19 +158,16 @@
   text-align: center;
   gap: 12px;
   padding: 24px 20px;
-  border-radius: 22px;
   color: #ffffff;
-  border: 2px solid rgba(248, 228, 176, 0.72);
-  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.6);
-  animation: mp-card-flip-in 0.52s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .mp-flip-card--chance { background: linear-gradient(145deg, #9a3412, #c2410c); }
 .mp-flip-card--chest { background: linear-gradient(145deg, #065f46, #047857); }
 
-@keyframes mp-card-flip-in {
-  0% { opacity: 0; transform: rotateY(-95deg) scale(0.86); }
-  100% { opacity: 1; transform: rotateY(0deg) scale(1); }
+@keyframes mp-card-flip-two-sided {
+  0% { opacity: 0.45; transform: rotateY(0deg) scale(0.84) translateY(14px); }
+  28% { opacity: 1; transform: rotateY(0deg) scale(1.04) translateY(0); }
+  100% { opacity: 1; transform: rotateY(180deg) scale(1) translateY(0); }
 }
 
 .mp-flip-eyebrow { font-size: 11px; font-weight: 800; letter-spacing: 0.8px; color: #fde68a; }
@@ -215,11 +269,13 @@
 
 @media (prefers-reduced-motion: reduce) {
   .mp-token-pin,
-  .mp-token-pin--hop,
   .mp-flip-card,
-  .mp-fx-pop,
+  .mp-flip-card-3d,
   .mp-board-frame {
     animation: none;
     transition: none;
+  }
+  .mp-flip-card-3d {
+    transform: rotateY(180deg);
   }
 }

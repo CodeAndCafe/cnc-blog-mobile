@@ -23,14 +23,22 @@ import {
   CHANCE_CARDS,
   COMMUNITY_CHEST_CARDS,
   MONOPOLY_CONSTANTS,
+  getTileShortName,
 } from '../../android-web-shell/src/components/monopoly/boardData';
 import {
   applyMonopolyAction,
   buildSoloBotRoster,
   calculateTileRent,
+  cloneState,
   createLocalMonopolyGame,
   type RngProvider,
 } from '../../android-web-shell/src/components/monopoly/MonopolyEngine';
+import {
+  computeTileStepPath,
+  getTileRectNorm,
+  hitTestTileFromNorm,
+} from '../../android-web-shell/src/components/monopoly/monopolyBoardMath';
+import { getMonopolyStrings } from '../../android-web-shell/src/components/monopoly/monopolyStrings';
 import {
   computeBotAction,
   getNeededActorIdForBotStep,
@@ -600,6 +608,165 @@ describe('Mini Game 5th Tab, Hub, Guest/Member Leaderboard & Vietnamese Monopoly
       expect(st.phase).toBe('game_over');
       expect(st.winnerId).not.toBeNull();
       expect(st.standings.length).toBe(count);
+    }
+  });
+
+  it('guarantees structural cloneState deep immutability, >= 5x speedup vs JSON clone, perimeter corner stepping, exact 40-tile ray-pick inverse, and vi/en/ja parity', () => {
+    const roster = buildSoloBotRoster({
+      playerId: 'p-1',
+      playerType: 'user',
+      playerName: 'An',
+      tokenId: 'nonla',
+      maxPlayers: 4,
+      botDifficulty: 'hard',
+    });
+    const rich = createLocalMonopolyGame({ players: roster, botDifficulty: 'hard' });
+    rich.players[0].goojfCards.push('chance');
+    rich.properties[1].ownerId = 'p-1';
+    rich.properties[1].houses = 3;
+    rich.properties[39].ownerId = 'p-1';
+    rich.properties[39].hotel = true;
+    rich.lastDice = [4, 6];
+    rich.activeAuction = {
+      id: 'auc-1',
+      tileIndex: 5,
+      reason: 'declined_purchase',
+      queueRemainingTileIndices: [15, 25],
+      currentBid: 200,
+      minNextBid: 210,
+      highestBidderId: 'p-1',
+      activeBidderIds: ['p-1', 'bot-1'],
+      passedPlayerIds: ['bot-2'],
+      currentBidderId: 'bot-1',
+      startedAt: new Date().toISOString(),
+    };
+    rich.activeTrade = {
+      id: 'tr-1',
+      fromPlayerId: 'p-1',
+      toPlayerId: 'bot-1',
+      offerCash: 500,
+      requestCash: 100,
+      offerTiles: [1],
+      requestTiles: [3],
+      offerGoojf: 1,
+      requestGoojf: 0,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    rich.pendingDebt = {
+      id: 'debt-1',
+      debtorId: 'bot-1',
+      creditorId: null,
+      creditorSplit: [{ playerId: 'p-1', amount: 500 }],
+      amount: 500,
+      reason: 'Chairman',
+      resumePhase: 'post_jail_bail',
+      pendingJailRoll: [2, 5],
+    };
+    rich.pendingDebtQueue = [
+      {
+        id: 'debt-2',
+        debtorId: 'bot-2',
+        creditorId: 'p-1',
+        amount: 100,
+        reason: 'Birthday',
+        resumePhase: 'turn_end',
+      },
+    ];
+    rich.pendingMortgageTransfers = [
+      {
+        id: 'mt-1',
+        playerId: 'p-1',
+        tileIndex: 3,
+        mortgagePrincipal: 300,
+        transferFee10: 30,
+        unmortgageTotal110: 330,
+        source: 'trade',
+      },
+    ];
+    rich.lastDrawnCard = { playerId: 'p-1', card: CHANCE_CARDS[0] };
+    for (let i = 0; i < 65; i += 1) {
+      rich.events.push({
+        seq: i + 10,
+        type: 'dice_rolled',
+        actorId: 'p-1',
+        dice: [3, 4],
+        messageVi: `Lượt ${i}`,
+        messageEn: `Turn ${i}`,
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    const beforeSnapshot = JSON.stringify(rich);
+    const cloned = cloneState(rich);
+    expect(cloned).toEqual(rich);
+
+    // Mutate EVERY nested branch on cloned and assert ZERO mutation leaks back into rich!
+    cloned.rules.freeParkingPot = true;
+    cloned.players[0].cash = 99999;
+    cloned.players[0].goojfCards.push('community_chest');
+    cloned.properties[1].houses = 0;
+    cloned.properties[1].mortgaged = true;
+    cloned.lastDice![0] = 1;
+    cloned.activeAuction!.activeBidderIds.push('bot-3');
+    cloned.activeAuction!.queueRemainingTileIndices.pop();
+    cloned.activeTrade!.offerTiles.push(39);
+    cloned.pendingDebt!.creditorSplit![0].amount = 1;
+    cloned.pendingDebt!.pendingJailRoll![0] = 6;
+    cloned.pendingDebtQueue![0].amount = 999;
+    cloned.pendingMortgageTransfers[0].transferFee10 = 999;
+    cloned.lastDrawnCard!.card.titleVi = 'MUTATED';
+    cloned.chanceDeck.pop();
+    cloned.communityDeck.push('XX');
+    cloned.events[rich.events.length - 1].dice![0] = 6;
+    cloned.events.pop();
+
+    expect(JSON.stringify(rich)).toBe(beforeSnapshot);
+
+    // Benchmark structural cloneState vs JSON.parse(JSON.stringify)
+    const WARMUP = 150;
+    const ITERS = 1200;
+    for (let i = 0; i < WARMUP; i += 1) {
+      cloneState(rich);
+      JSON.parse(JSON.stringify(rich));
+    }
+    const tJson0 = performance.now();
+    for (let i = 0; i < ITERS; i += 1) {
+      JSON.parse(JSON.stringify(rich));
+    }
+    const jsonMs = Math.max(0.01, performance.now() - tJson0);
+
+    const tStruct0 = performance.now();
+    for (let i = 0; i < ITERS; i += 1) {
+      cloneState(rich);
+    }
+    const structMs = Math.max(0.01, performance.now() - tStruct0);
+    const speedup = jsonMs / structMs;
+    expect(speedup, `Expected cloneState >= 5x faster than JSON clone (got ${speedup.toFixed(2)}x)`).toBeGreaterThanOrEqual(5);
+
+    // Tile-by-tile perimeter corner stepping (no diagonal chord teleportation)
+    expect(computeTileStepPath(8, 12)).toEqual([9, 10, 11, 12]);
+    expect(computeTileStepPath(38, 3)).toEqual([39, 0, 1, 2, 3]);
+    expect(computeTileStepPath(36, 33)).toEqual([35, 34, 33]);
+    expect(computeTileStepPath(30, 10, { directJail: true })).toEqual([10]);
+
+    // Exact inverse 40-tile ray-pick hit testing
+    for (let i = 0; i < 40; i += 1) {
+      const r = getTileRectNorm(i);
+      expect(hitTestTileFromNorm(r.cx, r.cy)).toBe(i);
+    }
+    expect(hitTestTileFromNorm(0.5, 0.5)).toBe(-1);
+
+    // 100% vi/en/ja parity across all UI strings & all 40 tile short labels
+    const sVi = getMonopolyStrings('vi');
+    const sEn = getMonopolyStrings('en');
+    const sJa = getMonopolyStrings('ja');
+    expect(Object.keys(sVi).sort()).toEqual(Object.keys(sEn).sort());
+    expect(Object.keys(sVi).sort()).toEqual(Object.keys(sJa).sort());
+    for (const tile of BOARD_TILES) {
+      expect(getTileShortName(tile, 'vi').length).toBeGreaterThan(0);
+      expect(getTileShortName(tile, 'en').length).toBeGreaterThan(0);
+      expect(getTileShortName(tile, 'ja').length).toBeGreaterThan(0);
     }
   });
 });

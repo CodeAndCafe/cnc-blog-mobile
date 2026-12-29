@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -11,10 +13,9 @@ import { PRESET_CANVAS } from '../../shell/themeSurface';
 import {
   OWNABLE_TILE_INDICES,
   PLAYER_COLORS,
-  TOKEN_BY_ID,
   formatVndK,
+  getTileShortName,
   getTileSpec,
-  resolveMonopolyAssetUrl,
 } from './boardData';
 import { MobileBoardCanvas } from './MobileBoardCanvas';
 import {
@@ -37,6 +38,12 @@ import {
   getPlayerById,
 } from './MonopolyEngine';
 import {
+  PlayerWealthChip,
+  readPersistedCameraMode,
+  savePersistedCameraMode,
+  type BoardCameraMode,
+} from './MonopolyHudComponents';
+import {
   AuctionModal,
   CardFlipModal,
   JailModal,
@@ -47,6 +54,7 @@ import {
   TradeModal,
   VictorySummaryModal,
 } from './MonopolyModals';
+import { getEventMessage, getMonopolyStrings } from './monopolyStrings';
 import type {
   ActionPayload,
   MonopolyGameState,
@@ -54,6 +62,12 @@ import type {
   MonopolyScoreReport,
 } from './monopolyTypes';
 import './MonopolyOverlay.css';
+
+const MobileBoardWebGL3D = lazy(
+  () => import(/* webpackChunkName: "monopoly-3d" */ './board3d/MobileBoardWebGL3D'),
+);
+
+export type { BoardCameraMode };
 
 export interface MonopolyGameOverlayProps {
   config: MonopolyLaunchConfig;
@@ -113,13 +127,18 @@ export function MonopolyGameOverlay({
   const [logOpen, setLogOpen] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [isRollingDice, setIsRollingDice] = useState(false);
+  const [diceRollNonce, setDiceRollNonce] = useState(0);
   const [muted, setMuted] = useState(false);
-  const [perspective25d, setPerspective25d] = useState(true);
+  const [cameraMode, setCameraMode] = useState<BoardCameraMode>(readPersistedCameraMode);
   const [zoomed, setZoomed] = useState(false);
+  const [reset3dSignal, setReset3dSignal] = useState(0);
   const [busyAction, setBusyAction] = useState(false);
 
   const scoreReportedRef = useRef<string | null>(null);
   const rollTimerRef = useRef<number | null>(null);
+  const lastRollTriggerMsRef = useRef<number>(0);
+
+  const str = getMonopolyStrings(config.locale);
 
   useEffect(() => {
     setGameState(initial.state);
@@ -132,6 +151,14 @@ export function MonopolyGameOverlay({
     scoreReportedRef.current = null;
   }, [initial]);
 
+  const handleSelectCameraMode = useCallback((nextMode: BoardCameraMode) => {
+    setCameraMode(nextMode);
+    savePersistedCameraMode(nextMode);
+    if (nextMode === '3d') {
+      setZoomed(false);
+    }
+  }, []);
+
   // Identify local player id inside the state (handles server-assigned playerId vs seat id)
   const localPlayerId = useMemo(() => {
     const match = gameState.players.find(
@@ -143,6 +170,18 @@ export function MonopolyGameOverlay({
     return match?.id ?? gameState.players[0]?.id ?? config.playerId;
   }, [gameState.players, config.playerId, config.playerType, config.playerName]);
 
+  // Precompute owned property count per player ONCE per render instead of filtering 4x
+  const ownedCountByPlayer = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (let i = 0; i < OWNABLE_TILE_INDICES.length; i += 1) {
+      const ownerId = gameState.properties[OWNABLE_TILE_INDICES[i]]?.ownerId;
+      if (ownerId) {
+        counts.set(ownerId, (counts.get(ownerId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }, [gameState.properties]);
+
   // Online SSE stream subscription when connected to live backend room
   useEffect(() => {
     if (!isOnline || !config.roomId) return;
@@ -151,22 +190,66 @@ export function MonopolyGameOverlay({
     });
   }, [isOnline, config]);
 
-  // Trigger audio cues on state changes
-  const lastSeqRef = useRef<number>(gameState.nextEventSeq);
+  const triggerDiceSpin = useCallback(() => {
+    lastRollTriggerMsRef.current = performance.now();
+    setIsRollingDice(true);
+    setDiceRollNonce((n) => n + 1);
+    if (rollTimerRef.current !== null) window.clearTimeout(rollTimerRef.current);
+    rollTimerRef.current = window.setTimeout(() => {
+      rollTimerRef.current = null;
+      setIsRollingDice(false);
+    }, 680);
+  }, []);
+
+  // Scan ALL newly arrived events for audio cues AND remote SSE PvP dice_rolled roll triggers!
+  const lastSeqRef = useRef<number>(
+    gameState.events.length > 0 ? gameState.events[gameState.events.length - 1].seq : 0,
+  );
   useEffect(() => {
-    const latest = gameState.events[gameState.events.length - 1];
-    if (!latest || latest.seq <= lastSeqRef.current) return;
-    lastSeqRef.current = latest.seq;
-    if (latest.type === 'dice_rolled') playMonopolySound('dice', muted);
-    else if (latest.type === 'passed_go' || latest.type === 'rent_paid' || latest.type === 'property_bought') {
-      playMonopolySound('cash', muted);
-    } else if (latest.type === 'house_built') playMonopolySound('build', muted);
-    else if (latest.type === 'card_drawn') playMonopolySound('card', muted);
-    else if (latest.type === 'auction_won' || latest.type === 'auction_started') {
-      playMonopolySound('gavel', muted);
-    } else if (latest.type === 'sent_to_jail') playMonopolySound('jail', muted);
-    else if (latest.type === 'game_over') playMonopolySound('win', muted);
-  }, [gameState.events, gameState.nextEventSeq, muted]);
+    const newEvents = [];
+    for (let i = gameState.events.length - 1; i >= 0; i -= 1) {
+      const ev = gameState.events[i];
+      if (ev.seq <= lastSeqRef.current) break;
+      newEvents.push(ev);
+    }
+    if (newEvents.length === 0) return;
+    lastSeqRef.current = newEvents[0].seq;
+    newEvents.reverse();
+
+    let sawDiceRolled = false;
+    let soundKind: Parameters<typeof playMonopolySound>[0] | null = null;
+    for (const ev of newEvents) {
+      if (ev.type === 'dice_rolled') {
+        sawDiceRolled = true;
+        if (!soundKind) soundKind = 'dice';
+      } else if (ev.type === 'game_over') {
+        soundKind = 'win';
+      } else if (ev.type === 'sent_to_jail') {
+        soundKind = 'jail';
+      } else if (ev.type === 'auction_won' || ev.type === 'auction_started') {
+        soundKind = 'gavel';
+      } else if (ev.type === 'house_built') {
+        soundKind = 'build';
+      } else if (ev.type === 'card_drawn') {
+        soundKind = 'card';
+      } else if (
+        ev.type === 'passed_go' ||
+        ev.type === 'rent_paid' ||
+        ev.type === 'property_bought' ||
+        ev.type === 'free_parking_won'
+      ) {
+        soundKind = 'cash';
+      }
+    }
+
+    // Sync dice animation for remote SSE PvP rolls (and avoid double-restarting right after local click)
+    if (sawDiceRolled && performance.now() - lastRollTriggerMsRef.current > 240) {
+      triggerDiceSpin();
+    }
+    if (soundKind) {
+      playMonopolySound(soundKind, muted);
+    }
+  }, [gameState.events, muted, triggerDiceSpin]);
 
   // Emit minigameScoreUpdated once when game reaches game_over
   useEffect(() => {
@@ -184,15 +267,6 @@ export function MonopolyGameOverlay({
       isOfflineLocal: !isOnline,
     });
   }, [gameState, localPlayerId, isOnline, onScoreUpdated]);
-
-  const triggerDiceSpin = useCallback(() => {
-    setIsRollingDice(true);
-    if (rollTimerRef.current !== null) window.clearTimeout(rollTimerRef.current);
-    rollTimerRef.current = window.setTimeout(() => {
-      rollTimerRef.current = null;
-      setIsRollingDice(false);
-    }, 580);
-  }, []);
 
   useEffect(() => {
     return () => {
@@ -225,7 +299,6 @@ export function MonopolyGameOverlay({
               .catch(() => {});
             return;
           }
-          // Only degrade to offline local fallback on network failure or 5xx outage
           setIsOnline(false);
         } finally {
           setBusyAction(false);
@@ -240,7 +313,7 @@ export function MonopolyGameOverlay({
     [busyAction, isOnline, config, localPlayerId, triggerDiceSpin],
   );
 
-  // Automated paced Bot AI turn execution (so user watches bots roll, buy, bid, build smoothly!)
+  // Automated paced Bot AI turn execution
   const pendingBotId = getNeededActorIdForBotStep(gameState);
   useEffect(() => {
     if (!pendingBotId || gameState.phase === 'game_over') return;
@@ -288,7 +361,13 @@ export function MonopolyGameOverlay({
     ) {
       setSelectedTile(gameState.pendingBuyTileIndex);
     }
-  }, [gameState.phase, gameState.pendingBuyTileIndex, gameState.currentPlayerIndex, gameState.players, localPlayerId]);
+  }, [
+    gameState.phase,
+    gameState.pendingBuyTileIndex,
+    gameState.currentPlayerIndex,
+    gameState.players,
+    localPlayerId,
+  ]);
 
   // Register Android hardware Back button handler
   useEffect(() => {
@@ -350,6 +429,26 @@ export function MonopolyGameOverlay({
     setSelectedTile(null);
   }, [config]);
 
+  const handleQuickRoll = useCallback(() => {
+    void dispatchAction({ type: 'roll_dice' });
+  }, [dispatchAction]);
+
+  const handleModalAction = useCallback(
+    (a: ActionPayload) => {
+      void dispatchAction(a);
+    },
+    [dispatchAction],
+  );
+
+  const handleCloseDeed = useCallback(() => setSelectedTile(null), []);
+  const handleClosePortfolio = useCallback(() => setPortfolioOpen(false), []);
+  const handleCloseTrade = useCallback(() => setTradeOpen(false), []);
+  const handleOpenPortfolio = useCallback(() => setPortfolioOpen(true), []);
+  const handleCancelLeave = useCallback(() => setLeaveConfirmOpen(false), []);
+  const handleAckCard = useCallback(() => {
+    void dispatchAction({ type: 'acknowledge_card' });
+  }, [dispatchAction]);
+
   const curPlayer = getCurrentPlayer(gameState);
   const isMyTurn = curPlayer?.id === localPlayerId;
   const canRollNow = isMyTurn && gameState.phase === 'pre_roll' && !busyAction;
@@ -368,12 +467,36 @@ export function MonopolyGameOverlay({
   } as CSSProperties;
 
   const latestEvent = gameState.events[gameState.events.length - 1];
-  const latestTicker =
-    config.locale === 'en'
-      ? latestEvent?.messageEn ?? ''
-      : latestEvent?.messageVi ?? '';
-
+  const latestTicker = getEventMessage(latestEvent, config.locale);
   const me = getPlayerById(gameState, localPlayerId);
+
+  const toolbarHint =
+    cameraMode === '3d'
+      ? str.hint3d
+      : zoomed
+        ? str.hintZoomed
+        : cameraMode === '2.5d'
+          ? str.hint25d
+          : str.hint2d;
+
+  // Conditional active modal gates so closed modals mount ZERO hooks!
+  const showCardModal = gameState.phase === 'card_reveal' && Boolean(gameState.lastDrawnCard);
+  const showAuctionModal = gameState.phase === 'auction' && Boolean(gameState.activeAuction);
+  const showJailModal = gameState.phase === 'jail_decision' && isMyTurn;
+  const showLiquidationModal =
+    !portfolioOpen &&
+    !tradeOpen &&
+    ((gameState.phase === 'debt_resolution' &&
+      gameState.pendingDebt?.debtorId === localPlayerId) ||
+      (gameState.phase === 'mortgage_transfer' &&
+        gameState.pendingMortgageTransfers[0]?.playerId === localPlayerId));
+  const showIncomingTrade =
+    gameState.phase === 'trade_pending' &&
+    Boolean(gameState.activeTrade) &&
+    (gameState.activeTrade!.toPlayerId === localPlayerId ||
+      gameState.activeTrade!.fromPlayerId === localPlayerId);
+  const showTradeModal = tradeOpen || showIncomingTrade;
+  const showVictoryModal = gameState.phase === 'game_over';
 
   return (
     <div
@@ -388,7 +511,7 @@ export function MonopolyGameOverlay({
       style={rootStyle}
       role="dialog"
       aria-modal="true"
-      aria-label="Ai Là Tỷ Phú?"
+      aria-label={str.gameTitle}
     >
       {/* Luxury Top HUD */}
       <header className="mp-topbar">
@@ -399,15 +522,16 @@ export function MonopolyGameOverlay({
             onClick={() =>
               gameState.phase === 'game_over' ? onClose() : setLeaveConfirmOpen(true)
             }
-            aria-label="Thoát"
+            aria-label={str.exitAria}
           >
             ←
           </button>
           <div className="mp-topbar-title-box">
-            <strong className="mp-topbar-title">Ai Là Tỷ Phú?</strong>
+            <strong className="mp-topbar-title">{str.gameTitle}</strong>
             <span className="mp-topbar-sub">
-              Lượt {gameState.turnNumber} · {isOnline ? `Online #${gameState.roomCode}` : 'Bot AI'}
-              {gameState.ruleMode === 'official' ? ' · Luật Chuẩn' : ' · Luật Tự Do'}
+              {str.turnPrefix} {gameState.turnNumber} ·{' '}
+              {isOnline ? `Online #${gameState.roomCode}` : str.botAiTag} ·{' '}
+              {gameState.ruleMode === 'official' ? str.officialRuleTag : str.houseRuleTag}
             </span>
           </div>
         </div>
@@ -417,7 +541,7 @@ export function MonopolyGameOverlay({
             type="button"
             className="mp-icon-orb"
             onClick={() => setMuted((prev) => !prev)}
-            aria-label={muted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+            aria-label={muted ? str.muteOnAria : str.muteOffAria}
           >
             {muted ? '🔇' : '🔊'}
           </button>
@@ -425,56 +549,27 @@ export function MonopolyGameOverlay({
             type="button"
             className="mp-icon-orb"
             onClick={() => setLogOpen((prev) => !prev)}
-            aria-label="Nhật ký"
+            aria-label={str.logAria}
           >
             📜
           </button>
         </div>
       </header>
 
-      {/* Player Wealth Strip */}
+      {/* Player Wealth Strip with Rolling Cash Counters & Delta Pills */}
       <div className="mp-players-strip">
-        {gameState.players.map((p, idx) => {
-          const color = PLAYER_COLORS[idx % PLAYER_COLORS.length];
-          const isTurn = idx === gameState.currentPlayerIndex && gameState.phase !== 'game_over';
-          const propCount = OWNABLE_TILE_INDICES.filter(
-            (i) => gameState.properties[i]?.ownerId === p.id,
-          ).length;
-          const tok = TOKEN_BY_ID[p.tokenId];
-          return (
-            <div
-              key={p.id}
-              className={[
-                'mp-player-chip',
-                isTurn ? 'mp-player-chip--turn' : '',
-                p.bankrupt ? 'mp-player-chip--bankrupt' : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-              style={{ borderColor: isTurn ? color : 'transparent' }}
-            >
-              <span className="mp-player-dot" style={{ backgroundColor: color }}>
-                <img
-                  src={resolveMonopolyAssetUrl(tok.artworkFile)}
-                  alt=""
-                  className="mp-player-tok-img"
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none';
-                  }}
-                />
-              </span>
-              <div className="mp-player-chip-text">
-                <span className="mp-player-name">
-                  {p.displayName}
-                  {p.inJail ? ' (Tù)' : ''}
-                </span>
-                <span className="mp-player-cash">
-                  {p.bankrupt ? 'Phá sản' : `${formatVndK(p.cash)} · ${propCount} ô`}
-                </span>
-              </div>
-            </div>
-          );
-        })}
+        {gameState.players.map((p, idx) => (
+          <PlayerWealthChip
+            key={p.id}
+            player={p}
+            color={PLAYER_COLORS[idx % PLAYER_COLORS.length]}
+            isTurn={idx === gameState.currentPlayerIndex && gameState.phase !== 'game_over'}
+            propCount={ownedCountByPlayer.get(p.id) ?? 0}
+            inJailSuffix={str.inJailSuffix}
+            bankruptLabel={str.bankruptLabel}
+            tilesUnit={str.tilesUnit}
+          />
+        ))}
       </div>
 
       {/* Live Event Ticker */}
@@ -484,42 +579,84 @@ export function MonopolyGameOverlay({
         </div>
       )}
 
-      {/* Main Interactive 40-Tile Tabletop Stage */}
+      {/* Main Interactive 40-Tile Tabletop Stage (3D | 2.5D | 2D) */}
       <main className="mp-board-stage">
         <div className="mp-board-toolbar">
-          <span className="mp-board-toolbar-hint">
-            {zoomed ? 'Kéo để di chuyển bàn cờ' : 'Chạm bất kỳ ô nào để xem Sổ Đỏ'}
-          </span>
+          <span className="mp-board-toolbar-hint">{toolbarHint}</span>
           <div className="mp-board-toolbar-controls">
-            <button
-              type="button"
-              className={perspective25d ? 'mp-pill-toggle mp-pill-toggle--on' : 'mp-pill-toggle'}
-              onClick={() => setPerspective25d((prev) => !prev)}
-            >
-              {perspective25d ? '2.5D' : '2D'}
-            </button>
-            <button
-              type="button"
-              className={zoomed ? 'mp-pill-toggle mp-pill-toggle--on' : 'mp-pill-toggle'}
-              onClick={() => setZoomed((prev) => !prev)}
-            >
-              {zoomed ? '1x' : '1.7x'}
-            </button>
+            <div className="mp-cam-switcher" role="group" aria-label="Camera mode">
+              {(['3d', '2.5d', '2d'] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={
+                    cameraMode === mode
+                      ? 'mp-cam-pill mp-cam-pill--active'
+                      : 'mp-cam-pill'
+                  }
+                  aria-pressed={cameraMode === mode}
+                  onClick={() => handleSelectCameraMode(mode)}
+                >
+                  {mode === '3d' ? str.cam3d : mode === '2.5d' ? str.cam25d : str.cam2d}
+                </button>
+              ))}
+            </div>
+            {cameraMode === '3d' ? (
+              <button
+                type="button"
+                className="mp-pill-toggle"
+                onClick={() => setReset3dSignal((s) => s + 1)}
+              >
+                {str.resetCam}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className={zoomed ? 'mp-pill-toggle mp-pill-toggle--on' : 'mp-pill-toggle'}
+                onClick={() => setZoomed((prev) => !prev)}
+              >
+                {zoomed ? '1x' : '1.7x'}
+              </button>
+            )}
           </div>
         </div>
-        <MobileBoardCanvas
-          state={gameState}
-          locale={config.locale}
-          selectedTileIndex={selectedTile}
-          onSelectTile={setSelectedTile}
-          isRollingDice={isRollingDice}
-          canQuickRoll={canRollNow}
-          onQuickRoll={() => {
-            void dispatchAction({ type: 'roll_dice' });
-          }}
-          perspective25d={perspective25d}
-          zoomed={zoomed}
-        />
+
+        {cameraMode === '3d' ? (
+          <Suspense
+            fallback={
+              <div className="mp-board-viewport mp-board-viewport--loading">
+                <span className="mp-3d-loading-pill">{str.loading3d}</span>
+              </div>
+            }
+          >
+            <MobileBoardWebGL3D
+              state={gameState}
+              locale={config.locale}
+              theme={config.theme}
+              selectedTileIndex={selectedTile}
+              onSelectTile={setSelectedTile}
+              isRollingDice={isRollingDice}
+              diceRollNonce={diceRollNonce}
+              canQuickRoll={canRollNow}
+              onQuickRoll={handleQuickRoll}
+              resetSignal={reset3dSignal}
+            />
+          </Suspense>
+        ) : (
+          <MobileBoardCanvas
+            state={gameState}
+            locale={config.locale}
+            selectedTileIndex={selectedTile}
+            onSelectTile={setSelectedTile}
+            isRollingDice={isRollingDice}
+            diceRollNonce={diceRollNonce}
+            canQuickRoll={canRollNow}
+            onQuickRoll={handleQuickRoll}
+            perspective25d={cameraMode === '2.5d'}
+            zoomed={zoomed}
+            onZoomedChange={setZoomed}
+          />
+        )}
       </main>
 
       {/* Ergonomic Bottom Command Dock (>= 44px touch targets) */}
@@ -529,13 +666,13 @@ export function MonopolyGameOverlay({
             <button
               type="button"
               className="mp-btn mp-btn--primary mp-btn--cta"
-              onClick={() => {
-                void dispatchAction({ type: 'roll_dice' });
-              }}
+              onClick={handleQuickRoll}
             >
-              🎲 Tung Xúc Xắc {gameState.canRollAgain ? '(Lượt Đôi!)' : ''}
+              🎲 {str.rollDiceBtn} {gameState.canRollAgain ? str.doublesBonusTag : ''}
             </button>
-          ) : isMyTurn && gameState.phase === 'buy_decision' && gameState.pendingBuyTileIndex !== null ? (
+          ) : isMyTurn &&
+            gameState.phase === 'buy_decision' &&
+            gameState.pendingBuyTileIndex !== null ? (
             <>
               <button
                 type="button"
@@ -548,7 +685,8 @@ export function MonopolyGameOverlay({
                   setSelectedTile(null);
                 }}
               >
-                Mua {getTileSpec(gameState.pendingBuyTileIndex).shortNameVi} (
+                {str.buyBtnPrefix}{' '}
+                {getTileShortName(getTileSpec(gameState.pendingBuyTileIndex), config.locale)} (
                 {formatVndK(getTileSpec(gameState.pendingBuyTileIndex).price ?? 0)})
               </button>
               <button
@@ -559,7 +697,7 @@ export function MonopolyGameOverlay({
                   setSelectedTile(null);
                 }}
               >
-                Đấu Giá
+                {str.auctionBtn}
               </button>
             </>
           ) : isMyTurn && gameState.phase === 'turn_end' ? (
@@ -570,11 +708,11 @@ export function MonopolyGameOverlay({
                 void dispatchAction({ type: 'end_turn' });
               }}
             >
-              Kết Thúc Lượt →
+              {str.endTurnBtn}
             </button>
           ) : (
             <div className="mp-turn-status-pill">
-              Đang tới lượt {curPlayer?.displayName ?? '...'}
+              {str.waitingTurnPrefix} {curPlayer?.displayName ?? '...'}
             </div>
           )}
         </div>
@@ -583,9 +721,9 @@ export function MonopolyGameOverlay({
           <button
             type="button"
             className="mp-dock-tool-btn"
-            onClick={() => setPortfolioOpen(true)}
+            onClick={handleOpenPortfolio}
           >
-            🏠 Sổ Đỏ & Xây
+            🏠 {str.dockPortfolio}
           </button>
           <button
             type="button"
@@ -593,14 +731,14 @@ export function MonopolyGameOverlay({
             disabled={gameState.phase === 'auction' || gameState.phase === 'card_reveal'}
             onClick={() => setTradeOpen(true)}
           >
-            🤝 Giao Dịch
+            🤝 {str.dockTrade}
           </button>
           <button
             type="button"
             className="mp-dock-tool-btn"
             onClick={() => setSelectedTile(me?.position ?? 0)}
           >
-            📍 Xem Ô Hiện Tại
+            📍 {str.dockCurrentTile}
           </button>
         </div>
       </footer>
@@ -610,7 +748,7 @@ export function MonopolyGameOverlay({
         <div className="mp-modal-backdrop" onClick={() => setLogOpen(false)}>
           <div className="mp-modal-card mp-modal-card--tall" onClick={(e) => e.stopPropagation()}>
             <div className="mp-modal-header">
-              <h3 className="mp-modal-title">Nhật Ký Ván Đấu</h3>
+              <h3 className="mp-modal-title">{str.logTitle}</h3>
               <button
                 type="button"
                 className="mp-modal-close"
@@ -624,7 +762,7 @@ export function MonopolyGameOverlay({
               {[...gameState.events].reverse().map((evt) => (
                 <div key={evt.seq} className="mp-log-item">
                   <span className="mp-log-seq">#{evt.seq}</span>
-                  <span>{config.locale === 'en' ? evt.messageEn : evt.messageVi}</span>
+                  <span>{getEventMessage(evt, config.locale)}</span>
                 </div>
               ))}
             </div>
@@ -632,86 +770,91 @@ export function MonopolyGameOverlay({
         </div>
       )}
 
-      {/* Collector Modals */}
-      <TitleDeedModal
-        tileIndex={selectedTile}
-        state={gameState}
-        localPlayerId={localPlayerId}
-        locale={config.locale}
-        canBuyCurrent={canBuyCurrent}
-        onAction={(a) => {
-          void dispatchAction(a);
-        }}
-        onClose={() => setSelectedTile(null)}
-      />
+      {/* Conditionally Mounted Memoized Collector Modals (0 hooks when closed!) */}
+      {selectedTile !== null && (
+        <TitleDeedModal
+          tileIndex={selectedTile}
+          state={gameState}
+          localPlayerId={localPlayerId}
+          locale={config.locale}
+          canBuyCurrent={canBuyCurrent}
+          onAction={handleModalAction}
+          onClose={handleCloseDeed}
+        />
+      )}
 
-      <CardFlipModal
-        state={gameState}
-        locale={config.locale}
-        canAcknowledge={gameState.lastDrawnCard?.playerId === localPlayerId}
-        onAcknowledge={() => {
-          void dispatchAction({ type: 'acknowledge_card' });
-        }}
-      />
+      {showCardModal && (
+        <CardFlipModal
+          state={gameState}
+          locale={config.locale}
+          canAcknowledge={gameState.lastDrawnCard?.playerId === localPlayerId}
+          onAcknowledge={handleAckCard}
+        />
+      )}
 
-      <AuctionModal
-        state={gameState}
-        localPlayerId={localPlayerId}
-        locale={config.locale}
-        onAction={(a) => {
-          void dispatchAction(a);
-        }}
-      />
+      {showAuctionModal && (
+        <AuctionModal
+          state={gameState}
+          localPlayerId={localPlayerId}
+          locale={config.locale}
+          onAction={handleModalAction}
+        />
+      )}
 
-      <JailModal
-        state={gameState}
-        localPlayerId={localPlayerId}
-        onAction={(a) => {
-          void dispatchAction(a);
-        }}
-      />
+      {showJailModal && (
+        <JailModal
+          state={gameState}
+          localPlayerId={localPlayerId}
+          onAction={handleModalAction}
+        />
+      )}
 
-      <LiquidationAndTransferModal
-        state={gameState}
-        localPlayerId={localPlayerId}
-        hidden={portfolioOpen || tradeOpen}
-        onAction={(a) => {
-          void dispatchAction(a);
-        }}
-        onOpenPortfolio={() => setPortfolioOpen(true)}
-      />
+      {showLiquidationModal && (
+        <LiquidationAndTransferModal
+          state={gameState}
+          localPlayerId={localPlayerId}
+          hidden={false}
+          onAction={handleModalAction}
+          onOpenPortfolio={handleOpenPortfolio}
+        />
+      )}
 
-      <PortfolioModal
-        open={portfolioOpen}
-        state={gameState}
-        localPlayerId={localPlayerId}
-        onAction={(a) => {
-          void dispatchAction(a);
-        }}
-        onClose={() => setPortfolioOpen(false)}
-      />
+      {portfolioOpen && (
+        <PortfolioModal
+          open={true}
+          state={gameState}
+          localPlayerId={localPlayerId}
+          onAction={handleModalAction}
+          onClose={handleClosePortfolio}
+        />
+      )}
 
-      <TradeModal
-        open={tradeOpen}
-        state={gameState}
-        localPlayerId={localPlayerId}
-        onAction={(a) => {
-          void dispatchAction(a);
-        }}
-        onClose={() => setTradeOpen(false)}
-      />
+      {showTradeModal && (
+        <TradeModal
+          open={tradeOpen}
+          state={gameState}
+          localPlayerId={localPlayerId}
+          onAction={handleModalAction}
+          onClose={handleCloseTrade}
+        />
+      )}
 
-      <VictorySummaryModal
-        state={gameState}
-        onPlayAgain={handlePlayAgain}
-        onExit={onClose}
-      />
+      {showVictoryModal && (
+        <VictorySummaryModal
+          state={gameState}
+          onPlayAgain={handlePlayAgain}
+          onExit={onClose}
+        />
+      )}
 
-      <LeaveConfirmModal
-        open={leaveConfirmOpen}
-        onCancel={() => setLeaveConfirmOpen(false)}
-        onConfirm={handleExitOverlay}
-      />
+      {leaveConfirmOpen && (
+        <LeaveConfirmModal
+          open={true}
+          locale={config.locale}
+          onCancel={handleCancelLeave}
+          onConfirm={handleExitOverlay}
+        />
+      )}
     </div>
   );
 }

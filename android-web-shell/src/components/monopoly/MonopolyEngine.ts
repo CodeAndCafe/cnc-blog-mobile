@@ -36,6 +36,7 @@ export {
   canMortgageTile,
   canPlayerRaiseCash,
   canSellOnTile,
+  cloneState,
   computeFinalStandings,
   computeMaxLiquidatableCash,
   computePlayerNetWorth,

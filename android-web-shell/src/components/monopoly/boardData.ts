@@ -323,6 +323,98 @@ export function getTileName(tile: BoardTileSpec, locale: LocaleCode): string {
   return tile.nameVi;
 }
 
+const TILE_SHORT_EN: Readonly<Record<number, string>> = {
+  0: 'GO',
+  1: 'Cai Rang',
+  2: 'Chest',
+  3: 'Ca Mau',
+  4: 'Inc. Tax',
+  5: 'Hanoi Stn',
+  6: 'Buon Ma T.',
+  7: 'Chance',
+  8: 'Cau Dat',
+  9: 'Xuan Huong',
+  10: 'Jail',
+  11: 'Hue City',
+  12: 'Power Co.',
+  13: 'Hoi An',
+  14: 'Ba Na',
+  15: 'Hue Stn',
+  16: 'My Khe',
+  17: 'Chest',
+  18: 'Nha Trang',
+  19: 'Phu Quoc',
+  20: 'Parking',
+  21: 'Sa Pa',
+  22: 'Chance',
+  23: 'Hai Phong',
+  24: 'Ha Long',
+  25: 'Da Nang Stn',
+  26: 'Old Qtr',
+  27: 'West Lake',
+  28: 'Water Wks',
+  29: 'Hoan Kiem',
+  30: 'Go To Jail',
+  31: 'Ben Thanh',
+  32: 'Nguyen Hue',
+  33: 'Chest',
+  34: 'Dong Khoi',
+  35: 'Saigon Stn',
+  36: 'Chance',
+  37: 'Ba Dinh',
+  38: 'Lux. Tax',
+  39: 'Landmark 81',
+};
+
+const TILE_SHORT_JA: Readonly<Record<number, string>> = {
+  0: 'スタート',
+  1: 'カイラン',
+  2: '共同基金',
+  3: 'カマウ岬',
+  4: '所得税',
+  5: 'ハノイ駅',
+  6: 'バンメト',
+  7: 'チャンス',
+  8: 'カウダット',
+  9: 'スアンフン',
+  10: '刑務所',
+  11: 'フエ王宮',
+  12: '電力会社',
+  13: 'ホイアン',
+  14: 'バナヒル',
+  15: 'フエ駅',
+  16: 'ミーケー',
+  17: '共同基金',
+  18: 'ニャチャン',
+  19: 'フーコック',
+  20: '駐車場',
+  21: 'サパ',
+  22: 'チャンス',
+  23: 'ハイフォン',
+  24: 'ハロン湾',
+  25: 'ダナン駅',
+  26: 'ハノイ旧街',
+  27: '西湖',
+  28: '水道局',
+  29: 'ホアンキエム',
+  30: '刑務所行',
+  31: 'ベンタイン',
+  32: 'グエンフエ',
+  33: '共同基金',
+  34: 'ドンコイ',
+  35: 'サイゴン駅',
+  36: 'チャンス',
+  37: 'バーディン',
+  38: '贅沢税',
+  39: 'LM 81',
+};
+
+export function getTileShortName(tile: BoardTileSpec, locale: LocaleCode): string {
+  if (locale === 'en') return TILE_SHORT_EN[tile.index] ?? tile.nameEn;
+  if (locale === 'ja') return TILE_SHORT_JA[tile.index] ?? tile.nameJa;
+  return tile.shortNameVi;
+}
+
 export function getGroupTileIndices(group: ColorGroup): readonly number[] {
   return COLOR_GROUP_PALETTES[group].tileIndices;
 }
