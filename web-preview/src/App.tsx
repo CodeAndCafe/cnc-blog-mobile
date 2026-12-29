@@ -35,6 +35,9 @@ const LiveKitCallOverlay = lazy(
 const MediaViewerOverlay = lazy(
   () => import('../../android-web-shell/src/media/MediaViewerOverlay'),
 );
+const MonopolyGameOverlay = lazy(
+  () => import('../../android-web-shell/src/components/monopoly/MonopolyGameOverlay'),
+);
 const WinterSnowfallOverlay = lazy(
   () => import('../../android-web-shell/src/winter/WinterSnowfallOverlay'),
 );
@@ -319,6 +322,18 @@ export function App() {
                   onClose={host.handleCloseMediaViewer}
                   onDownload={host.handleDownloadMediaItem}
                   containerMode="contained"
+                />
+              </Suspense>
+            )}
+
+            {host.monopolyConfig && (
+              <Suspense fallback={null}>
+                <MonopolyGameOverlay
+                  config={host.monopolyConfig}
+                  containerMode="contained"
+                  backHandlerRef={host.monopolyBackHandlerRef}
+                  onScoreUpdated={host.handleMonopolyScoreUpdated}
+                  onClose={host.handleCloseMonopoly}
                 />
               </Suspense>
             )}

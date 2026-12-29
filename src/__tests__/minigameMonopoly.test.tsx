@@ -1,0 +1,605 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import '@testing-library/jest-dom/vitest';
+import { act, createEvent, fireEvent, render, waitFor } from '@lynx-js/react/testing-library';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import {
+  MINIGAME_GUEST_TOKEN_KEY,
+  setApiBaseUrl,
+  setAuthToken,
+  saveStoredGuestToken,
+} from '../api/client';
+import { App } from '../App';
+import { BottomTabBar } from '../components/BottomTabBar';
+import { NavIcon } from '../components/NavIcons';
+import { resetNativeStorageForTest } from '../lib/nativeStorage';
+import { resetSnowfallSuppressionCountForTest } from '../lib/snowfallSurface';
+import { MiniGameScreen } from '../screens/MiniGameScreen';
+import { AppProvider } from '../store/AppContext';
+import {
+  BOARD_TILES,
+  CHANCE_CARDS,
+  COMMUNITY_CHEST_CARDS,
+  MONOPOLY_CONSTANTS,
+} from '../../android-web-shell/src/components/monopoly/boardData';
+import {
+  applyMonopolyAction,
+  buildSoloBotRoster,
+  calculateTileRent,
+  createLocalMonopolyGame,
+  type RngProvider,
+} from '../../android-web-shell/src/components/monopoly/MonopolyEngine';
+import {
+  computeBotAction,
+  getNeededActorIdForBotStep,
+} from '../../android-web-shell/src/components/monopoly/MonopolyAiAndOnline';
+import {
+  isMinigameSurfacePresent,
+  isSnowfallSuppressedSurfacePresent,
+} from '../../android-web-shell/src/winter/snowfallSurface';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const PROJECT_ROOT = path.resolve(__dirname, '../..');
+
+function makeFixedRng(rolls: number[]): RngProvider {
+  let idx = 0;
+  return {
+    rollDie: () => {
+      const val = rolls[idx % rolls.length] ?? 3;
+      idx += 1;
+      return val;
+    },
+    shuffle: <T,>(arr: readonly T[]) => [...arr],
+  };
+}
+
+function getLynxObj(): Record<string, unknown> {
+  const g = globalThis as unknown as { lynx?: Record<string, unknown> };
+  if (!g.lynx) g.lynx = {};
+  return g.lynx;
+}
+
+function getNativeModulesHolder() {
+  return globalThis as unknown as {
+    NativeModules?: {
+      bridge?: {
+        call?: (
+          name: string,
+          data: Record<string, unknown>,
+          callback?: (...args: unknown[]) => void,
+        ) => void;
+      };
+    };
+  };
+}
+
+function walkNonTestFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
+      out.push(...walkNonTestFiles(full));
+    } else if (entry.isFile() && !entry.name.includes('.test.')) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+describe('Mini Game 5th Tab, Hub, Guest/Member Leaderboard & Vietnamese Monopoly Engine', () => {
+  const originalFetch = globalThis.fetch;
+  let prevGlobalProps: unknown;
+  let prevNativeModules: unknown;
+
+  beforeEach(() => {
+    prevGlobalProps = getLynxObj().__globalProps;
+    prevNativeModules = getNativeModulesHolder().NativeModules;
+    getLynxObj().__globalProps = {};
+    window.localStorage.clear();
+    resetNativeStorageForTest();
+    resetSnowfallSuppressionCountForTest();
+    setApiBaseUrl('https://api.codeandcafe.com');
+    setAuthToken(null);
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    getLynxObj().__globalProps = prevGlobalProps;
+    getNativeModulesHolder().NativeModules = prevNativeModules as ReturnType<
+      typeof getNativeModulesHolder
+    >['NativeModules'];
+    resetNativeStorageForTest();
+    resetSnowfallSuppressionCountForTest();
+    setAuthToken(null);
+    vi.restoreAllMocks();
+  });
+
+  it('renders 5 crisp tabs in BottomTabBar (vi/en/ja), resolves minigame NavIcon, and opens MiniGameScreen for Guests without login wall', async () => {
+    const bridgeCalls: Array<{ name: string; data: Record<string, unknown> }> = [];
+    getNativeModulesHolder().NativeModules = {
+      bridge: {
+        call: vi.fn((name, data, cb) => {
+          bridgeCalls.push({ name, data });
+          cb?.({ ok: true });
+        }),
+      },
+    };
+
+    globalThis.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/api/posts?')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ posts: [], totalPosts: 0, totalPage: 1, currentPage: 1 }), {
+            status: 200,
+          }),
+        );
+      }
+      if (url.includes('/api/minigames/guest-session') && init?.method === 'POST') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              guestToken: 'signed-guest-tok-1',
+              guest: {
+                id: 'guest-uuid-1',
+                displayName: 'Khách Hà Nội',
+                avatarSeed: 'HN01',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/minigames/guest-session') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body ?? '{}')) as { displayName?: string };
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              guestToken: 'signed-guest-tok-1',
+              guest: {
+                id: 'guest-uuid-1',
+                displayName: body.displayName || 'Tỷ Phú Sài Gòn',
+                avatarSeed: 'HN01',
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.includes('/api/minigames/monopoly/leaderboard')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              entries: [
+                {
+                  rank: 1,
+                  playerType: 'user',
+                  playerId: 'u-1',
+                  displayName: 'Lương Minh Hiếu',
+                  username: 'hieulm',
+                  elo: 1480,
+                  bestScore: 18500,
+                  gamesPlayed: 12,
+                  wins: 9,
+                  peakNetWorth: 42000,
+                },
+                {
+                  rank: 2,
+                  playerType: 'guest',
+                  playerId: 'guest-uuid-1',
+                  displayName: 'Khách Hà Nội',
+                  elo: 1320,
+                  bestScore: 14200,
+                  gamesPlayed: 5,
+                  wins: 3,
+                  peakNetWorth: 31000,
+                },
+                {
+                  rank: 3,
+                  playerType: 'user',
+                  playerId: 'u-3',
+                  displayName: 'Hồ Thanh Phước',
+                  elo: 1290,
+                  bestScore: 12900,
+                  gamesPlayed: 8,
+                  wins: 4,
+                  peakNetWorth: 28000,
+                },
+              ],
+              total: 3,
+              myEntry: {
+                rank: 2,
+                playerType: 'guest',
+                playerId: 'guest-uuid-1',
+                displayName: 'Khách Hà Nội',
+                elo: 1320,
+                bestScore: 14200,
+                gamesPlayed: 5,
+                wins: 3,
+                peakNetWorth: 31000,
+              },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    }) as unknown as typeof fetch;
+
+    const { container, getAllByText, getByText } = render(<App />);
+
+    // All 5 tabs rendered in default Vietnamese locale
+    const tabItems = container.querySelectorAll('.bottom-tab-item');
+    expect(tabItems.length).toBe(5);
+    expect(getByText('Trang chủ')).toBeTruthy();
+    expect(getByText('Mini Game')).toBeTruthy();
+    expect(getByText('Tin nhắn')).toBeTruthy();
+    expect(getByText('Viết bài')).toBeTruthy();
+    expect(getByText('Tài khoản')).toBeTruthy();
+
+    // Tap Mini Game tab as a Guest -> opens MiniGameScreen directly (zero login wall!)
+    fireEvent.tap(getByText('Mini Game'));
+    await waitFor(() => {
+      expect(getByText('Ai Là Tỷ Phú?')).toBeTruthy();
+      expect(getByText('Bảng Xếp Hạng Tỷ Phú')).toBeTruthy();
+      expect(getByText('Lương Minh Hiếu')).toBeTruthy();
+    });
+
+    // Snowfall suppressed when MiniGameScreen mounts
+    expect(
+      bridgeCalls.some(
+        (c) =>
+          c.name === 'surface.setSnowfallSuppressed' &&
+          c.data.suppressed === true &&
+          c.data.surface === 'minigame',
+      ),
+    ).toBe(true);
+
+    // Inline guest nickname rename
+    fireEvent.tap(getByText('Đổi tên'));
+    const nameInput = container.querySelector('[placeholder="Nhập tên hiển thị..."]')!;
+    const inputEvt = createEvent('bindEvent:input', nameInput, {});
+    Object.assign(inputEvt, { detail: { value: 'Tỷ Phú Sài Gòn' } });
+    act(() => {
+      nameInput.dispatchEvent(inputEvt);
+    });
+    fireEvent.tap(getByText('Lưu tên'));
+    await waitFor(() => {
+      expect(getAllByText('Tỷ Phú Sài Gòn').length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Tap "Chơi Ngay với Bot AI" -> invokes bridge minigame.openMonopoly
+    fireEvent.tap(getByText('Chơi Ngay với Bot AI'));
+    await waitFor(() => {
+      expect(bridgeCalls.some((c) => c.name === 'minigame.openMonopoly')).toBe(true);
+    });
+
+    // Verify minigame NavIcon resolves hex colors cleanly
+    const iconView = render(
+      <AppProvider initialTheme="dark" initialLocale="ja">
+        <NavIcon name="minigame" size={21} color="var(--color-01)" filled />
+        <BottomTabBar />
+      </AppProvider>,
+    );
+    const imgSrc = iconView.container.querySelector('image')?.getAttribute('src') ?? '';
+    expect(imgSrc.startsWith('data:image/svg+xml,')).toBe(true);
+    expect(decodeURIComponent(imgSrc)).not.toContain('var(--');
+    expect(iconView.getByText('ミニゲーム')).toBeTruthy();
+    iconView.unmount();
+  });
+
+  it('shows Claim Guest Stats CTA for logged-in members when a guest token is stored and calls POST /api/minigames/guest-session/claim', async () => {
+    saveStoredGuestToken('signed-guest-claimable');
+    let claimedCalled = false;
+
+    globalThis.fetch = vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      if (url.includes('/api/minigames/guest-session/claim') && init?.method === 'POST') {
+        claimedCalled = true;
+        return Promise.resolve(new Response(JSON.stringify({ claimed: true }), { status: 200 }));
+      }
+      if (url.includes('/api/minigames/monopoly/leaderboard')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ entries: [], total: 0, myEntry: null }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    }) as unknown as typeof fetch;
+
+    getLynxObj().__globalProps = {
+      apiBaseUrl: 'https://api.codeandcafe.com',
+      token: 'member-jwt-1',
+      userId: 'user-uuid-1',
+      locale: 'vi',
+    };
+
+    const { getByText } = render(
+      <AppProvider initialLocale="vi" initialRoute={{ name: 'minigame' }}>
+        <MiniGameScreen />
+      </AppProvider>,
+    );
+
+    await waitFor(() => {
+      expect(getByText('Gộp thành tích Khách')).toBeTruthy();
+    });
+    fireEvent.tap(getByText('Gộp thành tích Khách'));
+    await waitFor(() => {
+      expect(claimedCalled).toBe(true);
+      expect(getByText('Đã gộp thành tích Khách vào tài khoản!')).toBeTruthy();
+    });
+    expect(window.localStorage.getItem(MINIGAME_GUEST_TOKEN_KEY)).toBeNull();
+  });
+
+  it('detects minigame & monopoly surfaces in snowfallSurface.ts and enforces all hard codebase invariants', () => {
+    const root = document.createElement('div');
+    const mg = document.createElement('div');
+    mg.className = 'minigame-screen';
+    root.appendChild(mg);
+    expect(isMinigameSurfacePresent(root)).toBe(true);
+    expect(isSnowfallSuppressedSurfacePresent(root)).toBe(true);
+
+    // Hard invariants: extractStr=false, <= 1000 lines, 0 em/en-dashes, 0 legacy amber hex, 3-locale parity
+    const lynxConfig = fs.readFileSync(path.join(PROJECT_ROOT, 'lynx.config.ts'), 'utf8');
+    expect(lynxConfig).not.toMatch(/extractStr\s*:\s*true/);
+    const legacyAmberHex = '#' + 'f59e0b';
+
+    const allNonTestFiles = [
+      ...walkNonTestFiles(path.join(PROJECT_ROOT, 'src')),
+      ...walkNonTestFiles(path.join(PROJECT_ROOT, 'android-web-shell', 'src')),
+      ...walkNonTestFiles(path.join(PROJECT_ROOT, 'web-preview', 'src')),
+    ];
+    for (const filePath of allNonTestFiles) {
+      const content = fs.readFileSync(filePath, 'utf8');
+      const lines = content.split(/\r?\n/).length;
+      expect(lines, `${path.relative(PROJECT_ROOT, filePath)} exceeded 1000 lines (${lines})`).toBeLessThanOrEqual(
+        1000,
+      );
+      expect(content.includes('\u2014'), `em-dash in ${filePath}`).toBe(false);
+      expect(content.includes('\u2013'), `en-dash in ${filePath}`).toBe(false);
+      expect(content.toLowerCase().includes(legacyAmberHex), `legacy amber in ${filePath}`).toBe(false);
+    }
+
+    const viJson = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'src/locales/vi.json'), 'utf8')) as Record<string, Record<string, string>>;
+    const enJson = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'src/locales/en.json'), 'utf8')) as Record<string, Record<string, string>>;
+    const jaJson = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'src/locales/ja.json'), 'utf8')) as Record<string, Record<string, string>>;
+    expect(viJson.tabs.minigame).toBe('Mini Game');
+    expect(enJson.tabs.minigame).toBe('Mini Game');
+    expect(jaJson.tabs.minigame).toBe('ミニゲーム');
+    expect(Object.keys(viJson.minigame).sort()).toEqual(Object.keys(enJson.minigame).sort());
+    expect(Object.keys(jaJson.minigame).sort()).toEqual(Object.keys(enJson.minigame).sort());
+  });
+
+  it('enforces Vietnamese Monopoly 40-tile board, 3rd doubles jail, mandatory auction, rent, housing shortage downgrade, CH11 chain draw, 10% mortgage transfer, and anti-fake-bankruptcy', () => {
+    expect(BOARD_TILES).toHaveLength(40);
+    expect(BOARD_TILES[0].nameVi).toBe('Bắt Đầu');
+    expect(BOARD_TILES[39].nameVi).toBe('Landmark 81');
+    expect(CHANCE_CARDS).toHaveLength(16);
+    expect(COMMUNITY_CHEST_CARDS).toHaveLength(16);
+    // 1:1 Card ID parity with Go backend cards_vn.go
+    expect(CHANCE_CARDS.find((c) => c.id === 'CH04')?.targetTile).toBe(39);
+    expect(CHANCE_CARDS.find((c) => c.id === 'CH05')?.targetTile).toBe(5);
+    expect(CHANCE_CARDS.find((c) => c.id === 'CH09')).toMatchObject({ effect: 'collect_bank', amount: 500 });
+    expect(CHANCE_CARDS.find((c) => c.id === 'CH12')?.effect).toBe('go_to_jail');
+    expect(COMMUNITY_CHEST_CARDS.find((c) => c.id === 'CC07')).toMatchObject({ effect: 'collect_bank', amount: 1000 });
+    expect(COMMUNITY_CHEST_CARDS.find((c) => c.id === 'CC08')).toMatchObject({ effect: 'collect_bank', amount: 200 });
+    expect(COMMUNITY_CHEST_CARDS.find((c) => c.id === 'CC09')).toMatchObject({ effect: 'collect_each_player', amount: 100 });
+    expect(COMMUNITY_CHEST_CARDS.find((c) => c.id === 'CC10')).toMatchObject({ effect: 'collect_bank', amount: 1000 });
+    expect(COMMUNITY_CHEST_CARDS.find((c) => c.id === 'CC11')).toMatchObject({ effect: 'pay_bank', amount: 500 });
+    expect(COMMUNITY_CHEST_CARDS.find((c) => c.id === 'CC12')).toMatchObject({ effect: 'collect_bank', amount: 250 });
+    expect(COMMUNITY_CHEST_CARDS.find((c) => c.id === 'CC13')).toMatchObject({ effect: 'pay_bank', amount: 1000 });
+
+    const roster = buildSoloBotRoster({
+      playerId: 'p1',
+      playerType: 'guest',
+      playerName: 'An',
+      tokenId: 'nonla',
+      maxPlayers: 2,
+      botDifficulty: 'medium',
+    });
+
+    // 1. 3 consecutive doubles -> instant Jail BEFORE moving, NO GO salary
+    let st = createLocalMonopolyGame({ players: roster, rng: makeFixedRng([6, 6, 1, 2]) });
+    const p0 = st.players[0].id;
+    st.players[0].position = 38;
+    st.players[0].doublesCount = 2;
+    const cashBefore = st.players[0].cash;
+    let res = applyMonopolyAction(st, p0, { type: 'roll_dice' }, makeFixedRng([3, 3]));
+    expect(res.ok).toBe(true);
+    expect(res.state.players[0].inJail).toBe(true);
+    expect(res.state.players[0].position).toBe(MONOPOLY_CONSTANTS.JAIL_TILE);
+    expect(res.state.players[0].cash).toBe(cashBefore); // No GO salary!
+
+    // 2. Monopoly x2 rent on unimproved tile even if sibling mortgaged + Railroads counting mortgaged
+    st = createLocalMonopolyGame({ players: roster, rng: makeFixedRng([6, 5, 1, 2]) });
+    const ownerId = st.players[0].id;
+    st.properties[1].ownerId = ownerId;
+    st.properties[3].ownerId = ownerId;
+    st.properties[3].mortgaged = true;
+    expect(calculateTileRent(st, 1, 7)).toBe(40); // Base 20 x2 = 40 even though tile 3 is mortgaged!
+    st.properties[5].ownerId = ownerId;
+    st.properties[15].ownerId = ownerId;
+    st.properties[15].mortgaged = true;
+    expect(calculateTileRent(st, 5, 7)).toBe(500); // 2 railroads owned (counting mortgaged) -> 500K!
+
+    // 3. Mandatory Auction when declining property
+    st.phase = 'buy_decision';
+    st.pendingBuyTileIndex = 6;
+    res = applyMonopolyAction(st, ownerId, { type: 'decline_property' });
+    expect(res.ok).toBe(true);
+    expect(res.state.phase).toBe('auction');
+    expect(res.state.activeAuction?.minNextBid).toBe(10);
+
+    // 4. Housing shortage hotel downgrade conserves bank houses & hotels
+    st = createLocalMonopolyGame({ players: roster, rng: makeFixedRng([6, 5, 1, 2]) });
+    const builderId = st.players[0].id;
+    st.properties[37].ownerId = builderId;
+    st.properties[39].ownerId = builderId;
+    st.properties[37].hotel = true;
+    st.properties[39].hotel = true;
+    st.bankHotelsRemaining = 10;
+    st.bankHousesRemaining = 2; // Shortage: cannot downgrade 1 hotel to 4 houses!
+    res = applyMonopolyAction(st, builderId, { type: 'sell_house', tileIndex: 39 });
+    expect(res.ok).toBe(true);
+    expect(res.state.properties[37].hotel).toBe(false);
+    expect(res.state.properties[39].hotel).toBe(false);
+    expect(res.state.properties[37].houses).toBe(1);
+    expect(res.state.properties[39].houses).toBe(1);
+    expect(res.state.bankHousesRemaining).toBe(0);
+    expect(res.state.bankHotelsRemaining).toBe(12);
+
+    // 5. CH11 tile 36 -> 33 backward 3 spaces chain draw into Community Chest
+    st = createLocalMonopolyGame({ players: roster, rng: makeFixedRng([6, 5, 1, 2]) });
+    st.players[0].position = 36;
+    st.phase = 'card_reveal';
+    st.lastDrawnCard = { card: CHANCE_CARDS.find((c) => c.id === 'CH11')!, playerId: st.players[0].id };
+    res = applyMonopolyAction(st, st.players[0].id, { type: 'acknowledge_card' });
+    expect(res.ok).toBe(true);
+    expect(res.state.players[0].position).toBe(33);
+    expect(res.state.phase).toBe('card_reveal');
+    expect(res.state.lastDrawnCard?.card.deck).toBe('community_chest');
+
+    // 6. 10% Mortgage Transfer on Trade
+    st = createLocalMonopolyGame({ players: roster, rng: makeFixedRng([6, 5, 1, 2]) });
+    const pA = st.players[0].id;
+    const pB = st.players[1].id;
+    st.properties[1].ownerId = pA;
+    st.properties[1].mortgaged = true;
+    res = applyMonopolyAction(st, pA, {
+      type: 'propose_trade',
+      toPlayerId: pB,
+      offerCash: 0,
+      requestCash: 100,
+      offerTiles: [1],
+      requestTiles: [],
+      offerGoojf: 0,
+      requestGoojf: 0,
+    });
+    expect(res.ok).toBe(true);
+    res = applyMonopolyAction(res.state, pB, {
+      type: 'accept_trade',
+      tradeId: res.state.activeTrade!.id,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.state.phase).toBe('mortgage_transfer');
+    expect(res.state.pendingMortgageTransfers[0]?.transferFee10).toBe(30); // 10% of 300K mortgage value
+
+    // 7. Anti-fake-bankruptcy gate blocks declaring bankruptcy while owning unmortgaged property
+    st = createLocalMonopolyGame({ players: roster, rng: makeFixedRng([6, 5, 1, 2]) });
+    st.players[0].cash = 100;
+    st.properties[1].ownerId = st.players[0].id;
+    st.phase = 'debt_resolution';
+    st.pendingDebt = {
+      id: 'd1',
+      debtorId: st.players[0].id,
+      creditorId: null,
+      amount: 500,
+      reason: 'Tax',
+      resumePhase: 'turn_end',
+    };
+    const fakeBk = applyMonopolyAction(st, st.players[0].id, { type: 'declare_bankruptcy' });
+    expect(fakeBk.ok).toBe(false);
+    expect(fakeBk.error).toBe('must_liquidate_first');
+
+    // 8. M3 Regression: 3-player auction_pass MUST advance to next bidder (not skip back to index 0)
+    const roster3 = buildSoloBotRoster({
+      playerId: 'p1',
+      playerType: 'guest',
+      playerName: 'An',
+      tokenId: 'nonla',
+      maxPlayers: 3,
+      botDifficulty: 'medium',
+    });
+    let st3 = createLocalMonopolyGame({ players: roster3, rng: makeFixedRng([6, 5, 4, 3, 2, 1]) });
+    const [b0, b1, b2] = st3.players.map((p) => p.id);
+    st3.phase = 'buy_decision';
+    st3.pendingBuyTileIndex = 1;
+    res = applyMonopolyAction(st3, b0, { type: 'decline_property' });
+    expect(res.ok).toBe(true);
+    expect(res.state.activeAuction?.currentBidderId).toBe(b0);
+    res = applyMonopolyAction(res.state, b0, { type: 'auction_bid', amount: 100 });
+    expect(res.ok).toBe(true);
+    expect(res.state.activeAuction?.currentBidderId).toBe(b1);
+    res = applyMonopolyAction(res.state, b1, { type: 'auction_pass' });
+    expect(res.ok).toBe(true);
+    expect(res.state.activeAuction?.currentBidderId).toBe(b2);
+
+    // 9. M4 Regression: build_house/unmortgage blocked during debt_resolution & auction, sell/mortgage allowed for debtor
+    st3 = createLocalMonopolyGame({ players: roster3, rng: makeFixedRng([6, 5, 4, 3, 2, 1]) });
+    st3.properties[1].ownerId = b0;
+    st3.properties[3].ownerId = b0;
+    st3.properties[3].mortgaged = true;
+    st3.players[0].cash = 5000;
+    st3.phase = 'debt_resolution';
+    st3.pendingDebt = {
+      id: 'd-guard',
+      debtorId: b0,
+      creditorId: null,
+      amount: 6000,
+      reason: 'Tax',
+      resumePhase: 'turn_end',
+    };
+    expect(applyMonopolyAction(st3, b0, { type: 'build_house', tileIndex: 1 }).ok).toBe(false);
+    expect(applyMonopolyAction(st3, b0, { type: 'unmortgage_property', tileIndex: 3 }).ok).toBe(false);
+    expect(applyMonopolyAction(st3, b0, { type: 'mortgage_property', tileIndex: 1 }).ok).toBe(true);
+    expect(applyMonopolyAction(st3, b1, { type: 'mortgage_property', tileIndex: 1 }).ok).toBe(false);
+
+    // 10. M5a Regression: CC09 Birthday queues debt for every insolvent opponent
+    st3 = createLocalMonopolyGame({ players: roster3, rng: makeFixedRng([6, 5, 4, 3, 2, 1]) });
+    st3.players[1].cash = 20;
+    st3.players[2].cash = 10;
+    st3.phase = 'card_reveal';
+    st3.lastDrawnCard = {
+      card: COMMUNITY_CHEST_CARDS.find((c) => c.id === 'CC09')!,
+      playerId: st3.players[0].id,
+    };
+    res = applyMonopolyAction(st3, st3.players[0].id, { type: 'acknowledge_card' });
+    expect(res.ok).toBe(true);
+    expect(res.state.phase).toBe('debt_resolution');
+    expect(res.state.pendingDebt?.debtorId).toBe(st3.players[1].id);
+    expect(res.state.pendingDebtQueue?.length).toBe(1);
+    expect(res.state.pendingDebtQueue?.[0]?.debtorId).toBe(st3.players[2].id);
+  });
+
+  it('simulates 25 full AI games across 2-4 players with zero deadlocks and strict bank supply conservation', () => {
+    for (let g = 0; g < 25; g += 1) {
+      const count = 2 + (g % 3);
+      const diff = (['easy', 'medium', 'hard'] as const)[g % 3];
+      const roster = buildSoloBotRoster({
+        playerId: 'bot-0',
+        playerType: 'guest',
+        playerName: 'Bot 0',
+        tokenId: 'nonla',
+        maxPlayers: count,
+        botDifficulty: diff,
+      }).map((p) => ({ ...p, playerType: 'bot' as const, botDifficulty: diff }));
+
+      let st = createLocalMonopolyGame({
+        players: roster,
+        botDifficulty: diff,
+        rules: { freeParkingPot: false, doubleGoSalary: false, turnLimit: 60 },
+      });
+
+      let steps = 0;
+      while (st.phase !== 'game_over' && steps < 900) {
+        const actorId = getNeededActorIdForBotStep(st);
+        expect(actorId, `Game ${g} stalled at phase ${st.phase}`).not.toBeNull();
+        const actPayload = computeBotAction(st, actorId!);
+        expect(actPayload, `Game ${g} had null bot action at phase ${st.phase}`).not.toBeNull();
+        const res = applyMonopolyAction(st, actorId!, actPayload!);
+        expect(res.ok, `Game ${g} failed action ${actPayload!.type}: ${res.error}`).toBe(true);
+        st = res.state;
+        steps += 1;
+
+        expect(st.bankHousesRemaining).toBeGreaterThanOrEqual(0);
+        expect(st.bankHousesRemaining).toBeLessThanOrEqual(MONOPOLY_CONSTANTS.MAX_BANK_HOUSES);
+        expect(st.bankHotelsRemaining).toBeGreaterThanOrEqual(0);
+        expect(st.bankHotelsRemaining).toBeLessThanOrEqual(MONOPOLY_CONSTANTS.MAX_BANK_HOTELS);
+      }
+
+      expect(st.phase).toBe('game_over');
+      expect(st.winnerId).not.toBeNull();
+      expect(st.standings.length).toBe(count);
+    }
+  });
+});

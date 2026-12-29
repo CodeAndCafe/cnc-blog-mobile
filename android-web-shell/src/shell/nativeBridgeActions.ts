@@ -6,6 +6,14 @@ import {
   type CallJoinSessionPayload,
   type ChatCallDto,
 } from '../call/callBridgeTypes';
+import {
+  parseMonopolyLaunchConfig,
+  type MonopolyLaunchConfig,
+} from '../components/monopoly/monopolyTypes';
+import {
+  parseMediaViewerRequest,
+  type MediaViewerState,
+} from '../media/mediaBridgeTypes';
 import { parseBubbleStatus, readLiveNativeSafeAreaInsets } from './bootProps';
 import { lazyStopCallTone } from './bridgeHelpers';
 import {
@@ -20,9 +28,10 @@ import type {
   ThemePreference,
   ThemePresetId,
 } from './shellTypes';
-import { fallbackStorageSet } from './storageAndCache';
+import { appStorageSet, fallbackStorageSet } from './storageAndCache';
 import {
   applyDocumentTheme,
+  normalizeLocale,
   normalizeThemePreference,
   normalizeThemePreset,
   resolveTheme,
@@ -431,6 +440,91 @@ export function registerSecondaryNativeCallbacks(params: {
     window.removeEventListener('online', emitAppResumed);
     window.removeEventListener('pagehide', handlePageHide);
   };
+}
+
+export function applyStorageSetBridgeAction(params: {
+  bridge: ExtendedAndroidBridge | undefined;
+  data: Record<string, unknown> | undefined;
+  applyThemeToDocument: boolean;
+  themePreferenceRef: MutableRefObject<ThemePreference>;
+  themePresetRef: MutableRefObject<ThemePresetId>;
+  systemThemeRef: MutableRefObject<ThemeMode>;
+  activeLocaleRef: MutableRefObject<'en' | 'vi' | 'ja'>;
+  setActiveTheme: (theme: ThemeMode) => void;
+  setActivePreset: (preset: ThemePresetId) => void;
+  applySnowfallUpdate: (raw: unknown) => boolean;
+}): { ok: boolean } {
+  const key = typeof params.data?.key === 'string' ? params.data.key : '';
+  const value = typeof params.data?.value === 'string' ? params.data.value : String(params.data?.value ?? '');
+  if (!key) return { ok: false };
+  if (key === 'theme') {
+    const pref = normalizeThemePreference(value);
+    const changed = params.themePreferenceRef.current !== pref;
+    params.themePreferenceRef.current = pref;
+    const resolved = resolveTheme(pref, params.systemThemeRef.current);
+    params.setActiveTheme(resolved);
+    if (params.applyThemeToDocument) applyDocumentTheme(resolved, params.themePresetRef.current);
+    if (!changed) return { ok: true };
+  } else if (key === 'themePreset') {
+    const preset = normalizeThemePreset(value);
+    const changed = params.themePresetRef.current !== preset;
+    params.themePresetRef.current = preset;
+    params.setActivePreset(preset);
+    if (params.applyThemeToDocument) {
+      applyDocumentTheme(resolveTheme(params.themePreferenceRef.current, params.systemThemeRef.current), preset);
+    }
+    if (!changed) return { ok: true };
+  } else if (key === 'locale') {
+    const nextLocale = normalizeLocale(value);
+    const changed = params.activeLocaleRef.current !== nextLocale;
+    params.activeLocaleRef.current = nextLocale;
+    if (!changed) return { ok: true };
+  } else if (key === 'snowfallEnabled') {
+    params.applySnowfallUpdate(value);
+    return { ok: true };
+  }
+  return { ok: appStorageSet(params.bridge, key, value) };
+}
+
+export function applyOverlayBridgeAction(params: {
+  name: 'media.openViewer' | 'minigame.openMonopoly' | 'minigame.closeMonopoly';
+  data: Record<string, unknown> | undefined;
+  activeLocaleRef: MutableRefObject<'en' | 'vi' | 'ja'>;
+  activeThemeRef: MutableRefObject<ThemeMode>;
+  themePresetRef: MutableRefObject<ThemePresetId>;
+  apiBaseUrl: string;
+  lynxView: LynxViewElement | null;
+  mediaViewerStateRef: MutableRefObject<MediaViewerState | null>;
+  setMediaViewerState: (state: MediaViewerState | null) => void;
+  monopolyConfigRef: MutableRefObject<MonopolyLaunchConfig | null>;
+  setMonopolyConfig: (cfg: MonopolyLaunchConfig | null) => void;
+  syncCanGoBack: () => void;
+}) {
+  if (params.name === 'media.openViewer') {
+    const parsed = parseMediaViewerRequest(params.data, params.activeLocaleRef.current);
+    if (!parsed) return { ok: false, error: 'invalid_media' };
+    params.mediaViewerStateRef.current = parsed;
+    params.setMediaViewerState(parsed);
+    params.syncCanGoBack();
+    return { ok: true };
+  }
+  if (params.name === 'minigame.openMonopoly') {
+    const parsed = parseMonopolyLaunchConfig(params.data, {
+      locale: params.activeLocaleRef.current,
+      theme: params.activeThemeRef.current,
+      themePreset: params.themePresetRef.current,
+      apiBaseUrl: params.apiBaseUrl,
+    });
+    params.monopolyConfigRef.current = parsed;
+    params.setMonopolyConfig(parsed);
+    params.syncCanGoBack();
+    return { ok: true };
+  }
+  params.monopolyConfigRef.current = null;
+  params.setMonopolyConfig(null);
+  params.syncCanGoBack();
+  params.lynxView?.sendGlobalEvent('minigameClosed', [{}]);
+  return { ok: true };
 }
 
 export function clearNativeShellWindowCallbacks(): void {

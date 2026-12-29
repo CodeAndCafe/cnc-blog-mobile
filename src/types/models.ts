@@ -22,7 +22,7 @@ export type ThemePresetId =
   | 'monokai-pro'
   | 'geist-mono';
 
-export type TabKey = 'home' | 'chat' | 'write' | 'account';
+export type TabKey = 'home' | 'minigame' | 'chat' | 'write' | 'account';
 
 export type AuthScreenName = 'login' | 'register' | 'forgot-password' | 'profile';
 
@@ -777,6 +777,7 @@ export interface IChatReadResponse {
 
 export type ScreenRoute =
   | { name: 'home' }
+  | { name: 'minigame' }
   | {
       name: 'post-detail';
       slugOrTitle: string;

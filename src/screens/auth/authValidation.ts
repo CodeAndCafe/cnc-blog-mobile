@@ -53,6 +53,7 @@ export const RESERVED_USERNAMES: ReadonlySet<string> = new Set([
   'cv-studio',
   'interviews',
   'messenger',
+  'mini-game',
   'profile',
   'settings',
   'api',

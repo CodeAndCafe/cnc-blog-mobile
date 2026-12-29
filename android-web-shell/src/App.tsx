@@ -30,6 +30,7 @@ import { isWinterSnowSeason } from './winter/winterSeason';
 
 const LiveKitCallOverlay = lazy(() => import('./call/LiveKitCallOverlay'));
 const MediaViewerOverlay = lazy(() => import('./media/MediaViewerOverlay'));
+const MonopolyGameOverlay = lazy(() => import('./components/monopoly/MonopolyGameOverlay'));
 const WinterSnowfallOverlay = lazy(() => import('./winter/WinterSnowfallOverlay'));
 
 export function App() {
@@ -419,6 +420,20 @@ export function App() {
             containerMode="viewport"
             safeAreaTop={host.safeAreaInsets.safeAreaTop}
             safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
+          />
+        </Suspense>
+      )}
+
+      {host.monopolyConfig && (
+        <Suspense fallback={null}>
+          <MonopolyGameOverlay
+            config={host.monopolyConfig}
+            containerMode="viewport"
+            safeAreaTop={host.safeAreaInsets.safeAreaTop}
+            safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
+            backHandlerRef={host.monopolyBackHandlerRef}
+            onScoreUpdated={host.handleMonopolyScoreUpdated}
+            onClose={host.handleCloseMonopoly}
           />
         </Suspense>
       )}

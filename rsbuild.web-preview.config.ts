@@ -32,6 +32,10 @@ export default defineConfig({
         name: 'dist',
         copyOnBuild: true,
       },
+      {
+        name: 'android-web-shell/public',
+        copyOnBuild: true,
+      },
     ],
     proxy: {
       '/api': {

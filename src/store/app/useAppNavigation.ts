@@ -25,7 +25,7 @@ import type {
   RegisteredBackHandler,
 } from './types';
 
-const ALL_TABS: readonly TabKey[] = ['home', 'chat', 'write', 'account'] as const;
+const ALL_TABS: readonly TabKey[] = ['home', 'minigame', 'chat', 'write', 'account'] as const;
 
 function normalizeRefValue(value: string | null | undefined): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
@@ -458,6 +458,7 @@ export function useAppNavigation({
       setTabStacks((prev) => {
         const nextStacks: Record<TabKey, ScreenRoute[]> = {
           home: prev.home ?? [{ name: 'home' }],
+          minigame: prev.minigame ?? [{ name: 'minigame' }],
           chat: prev.chat ?? [{ name: 'chat' }],
           write: prev.write ?? [{ name: 'write' }],
           account: prev.account ?? [rootRouteForTab('account', isLoggedInRef.current)],
@@ -625,6 +626,7 @@ export function useAppNavigation({
       if (shouldNavigateHome) {
         setTabStacks((prev) => ({
           home: [{ name: 'home' }],
+          minigame: scrubStack('minigame', prev.minigame ?? []),
           chat: scrubStack('chat', prev.chat ?? []),
           write: scrubStack('write', prev.write ?? []),
           account: scrubStack('account', prev.account ?? []),
@@ -634,6 +636,7 @@ export function useAppNavigation({
       } else {
         setTabStacks((prev) => ({
           home: scrubStack('home', prev.home ?? []),
+          minigame: scrubStack('minigame', prev.minigame ?? []),
           chat: scrubStack('chat', prev.chat ?? []),
           write: scrubStack('write', prev.write ?? []),
           account: scrubStack('account', prev.account ?? []),

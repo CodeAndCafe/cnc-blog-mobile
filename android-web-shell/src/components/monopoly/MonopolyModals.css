@@ -1,0 +1,225 @@
+.mp-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: rgba(5, 10, 8, 0.68);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.mp-modal-card {
+  width: 100%;
+  max-width: 390px;
+  max-height: 84%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px;
+  background: var(--mp-surface);
+  color: inherit;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.mp-modal-card--tall { max-height: 86%; }
+
+.mp-modal-header,
+.mp-deed-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.mp-deed-header-text { display: flex; flex-direction: column; gap: 2px; }
+.mp-deed-eyebrow { font-size: 10.5px; font-weight: 800; letter-spacing: 0.6px; opacity: 0.85; }
+.mp-modal-title,
+.mp-deed-title { margin: 0; font-size: 17px; font-weight: 800; }
+
+.mp-modal-close {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.22);
+  color: inherit;
+  font-size: 22px;
+  cursor: pointer;
+}
+
+.mp-deed-banner { width: 100%; height: 86px; object-fit: cover; }
+.mp-modal-body { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; }
+.mp-modal-scroll { overflow-y: auto; max-height: 54vh; }
+.mp-modal-desc { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--mp-muted); }
+
+.mp-deed-meta-row,
+.mp-rent-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  padding: 4px 6px;
+  border-radius: 8px;
+}
+
+.mp-rent-table {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--mp-surface-alt);
+}
+
+.mp-rent-row--active { background: rgba(200, 138, 46, 0.24); font-weight: 800; }
+.mp-modal-footer { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 16px 16px; }
+.mp-modal-footer > .mp-btn { flex: 1; }
+.mp-modal-footer--col { flex-direction: column; }
+
+.mp-bid-badge {
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(200, 138, 46, 0.22);
+  color: var(--mp-gold);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.mp-bid-chips { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 6px; }
+.mp-bid-chip { flex: 1 1 30%; }
+.mp-waiting-note { width: 100%; text-align: center; font-size: 13px; font-weight: 700; color: var(--mp-muted); }
+
+.mp-card-flip-stage { perspective: 1000px; width: 100%; max-width: 330px; }
+
+.mp-flip-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 24px 20px;
+  border-radius: 22px;
+  color: #ffffff;
+  border: 2px solid rgba(248, 228, 176, 0.72);
+  box-shadow: 0 22px 48px rgba(0, 0, 0, 0.6);
+  animation: mp-card-flip-in 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.mp-flip-card--chance { background: linear-gradient(145deg, #9a3412, #c2410c); }
+.mp-flip-card--chest { background: linear-gradient(145deg, #065f46, #047857); }
+
+@keyframes mp-card-flip-in {
+  0% { opacity: 0; transform: rotateY(-95deg) scale(0.86); }
+  100% { opacity: 1; transform: rotateY(0deg) scale(1); }
+}
+
+.mp-flip-eyebrow { font-size: 11px; font-weight: 800; letter-spacing: 0.8px; color: #fde68a; }
+.mp-flip-title { margin: 0; font-size: 20px; font-weight: 900; }
+.mp-flip-text { margin: 0; font-size: 14px; line-height: 1.5; }
+
+.mp-portfolio-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--mp-surface-alt);
+}
+
+.mp-portfolio-swatch { width: 12px; height: 36px; border-radius: 6px; flex-shrink: 0; }
+.mp-portfolio-info { display: flex; flex-direction: column; flex: 1; min-width: 0; font-size: 13px; }
+.mp-portfolio-info span { font-size: 11.5px; color: var(--mp-muted); }
+.mp-portfolio-btns { display: flex; gap: 4px; flex-wrap: wrap; }
+
+.mp-mini-action {
+  min-height: 44px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 10px;
+  background: var(--mp-surface);
+  color: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mp-mini-action--primary { background: #0071e3; color: #ffffff; }
+.mp-mini-action--danger { background: #dc2626; color: #ffffff; }
+
+.mp-trade-targets,
+.mp-trade-tile-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mp-trade-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--mp-surface-alt);
+}
+
+.mp-chip {
+  min-height: 44px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 999px;
+  background: var(--mp-surface);
+  color: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mp-chip--active { background: #0071e3; color: #ffffff; }
+
+.mp-victory-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 6px;
+  padding: 20px 16px 10px;
+  background: linear-gradient(180deg, rgba(200, 138, 46, 0.28), transparent);
+}
+
+.mp-victory-trophy { width: 68px; height: 68px; object-fit: contain; }
+.mp-victory-title { margin: 0; font-size: 20px; font-weight: 900; }
+
+.mp-standing-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--mp-surface-alt);
+}
+
+.mp-standing-rank { font-size: 15px; font-weight: 900; color: var(--mp-gold); }
+.mp-standing-main { display: flex; flex-direction: column; flex: 1; font-size: 13px; }
+.mp-standing-main span { font-size: 11.5px; color: var(--mp-muted); }
+.mp-elo-pos { font-size: 12.5px; font-weight: 800; color: #16a34a; }
+.mp-elo-neg { font-size: 12.5px; font-weight: 800; color: #dc2626; }
+
+.mp-log-item {
+  display: flex;
+  gap: 8px;
+  font-size: 12.5px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--mp-surface-alt);
+}
+
+.mp-log-seq { font-weight: 800; color: var(--mp-gold); }
+
+@media (prefers-reduced-motion: reduce) {
+  .mp-token-pin,
+  .mp-token-pin--hop,
+  .mp-flip-card,
+  .mp-fx-pop,
+  .mp-board-frame {
+    animation: none;
+    transition: none;
+  }
+}

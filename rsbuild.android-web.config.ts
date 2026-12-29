@@ -21,6 +21,14 @@ export default defineConfig({
     template: './android-web-shell/index.html',
     title: 'Code & Cafe',
   },
+  server: {
+    publicDir: [
+      {
+        name: 'android-web-shell/public',
+        copyOnBuild: true,
+      },
+    ],
+  },
   output: {
     assetPrefix: '/_mobile/',
     distPath: {

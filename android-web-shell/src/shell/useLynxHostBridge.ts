@@ -19,11 +19,11 @@ import {
   createInputCaretController,
   type InputCaretController,
 } from '../input/inputCaretBridge';
-import {
-  parseMediaViewerRequest,
-  type MediaViewerItem,
-  type MediaViewerState,
-} from '../media/mediaBridgeTypes';
+import type { MediaViewerItem, MediaViewerState } from '../media/mediaBridgeTypes';
+import type {
+  MonopolyLaunchConfig,
+  MonopolyScoreReport,
+} from '../components/monopoly/monopolyTypes';
 import {
   dispatchClipboardWrite,
   dispatchInputDeleteBackwardGrapheme,
@@ -61,6 +61,8 @@ import {
   applyCallEndSessionAction,
   applyCallJoinSessionAction,
   applyCallUpdateStateAction,
+  applyOverlayBridgeAction,
+  applyStorageSetBridgeAction,
   applyThemeBridgeAction,
   clearNativeShellWindowCallbacks,
   computeImeInsetsPayload,
@@ -80,7 +82,6 @@ import {
 import {
   appStorageGet,
   appStorageRemove,
-  appStorageSet,
   fallbackStorageSet,
   postCacheClear,
   postCacheGet,
@@ -92,7 +93,6 @@ import {
   applySnowfallDomState,
   detectA11yFlags,
   isSafeHttpsUrl,
-  normalizeLocale,
   normalizeThemeMode,
   normalizeThemePreference,
   normalizeThemePreset,
@@ -188,6 +188,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
   const [callSession, setCallSession] = useState<CallJoinSessionPayload | null>(null);
   const [callMinimized, setCallMinimized] = useState<boolean>(false);
   const [mediaViewerState, setMediaViewerState] = useState<MediaViewerState | null>(null);
+  const [monopolyConfig, setMonopolyConfig] = useState<MonopolyLaunchConfig | null>(null);
 
   const activeThemeRef = useRef<ThemeMode>(activeTheme);
   activeThemeRef.current = activeTheme;
@@ -232,17 +233,21 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
   callMinimizedRef.current = callMinimized;
   const mediaViewerStateRef = useRef<MediaViewerState | null>(mediaViewerState);
   mediaViewerStateRef.current = mediaViewerState;
+  const monopolyConfigRef = useRef<MonopolyLaunchConfig | null>(monopolyConfig);
+  monopolyConfigRef.current = monopolyConfig;
+  const monopolyBackHandlerRef = useRef<(() => boolean) | null>(null);
 
   const syncCanGoBack = useCallback(() => {
     const overlayBlocksBack =
       (Boolean(callSessionRef.current) && !callMinimizedRef.current) ||
-      Boolean(mediaViewerStateRef.current);
+      Boolean(mediaViewerStateRef.current) ||
+      Boolean(monopolyConfigRef.current);
     onCanGoBackChange(lynxCanGoBackRef.current || overlayBlocksBack);
   }, [onCanGoBackChange]);
 
   useEffect(() => {
     syncCanGoBack();
-  }, [callSession, callMinimized, mediaViewerState, syncCanGoBack]);
+  }, [callSession, callMinimized, mediaViewerState, monopolyConfig, syncCanGoBack]);
 
   useLayoutEffect(() => {
     themePreferenceRef.current = initialProps.themePreference;
@@ -319,41 +324,19 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
           return appStorageGet(bridge, key);
         }
         case 'storage.set':
-        case 'storageSet': {
-          const key = typeof data?.key === 'string' ? data.key : '';
-          const value = typeof data?.value === 'string' ? data.value : String(data?.value ?? '');
-          if (!key) return { ok: false };
-          if (key === 'theme') {
-            const pref = normalizeThemePreference(value);
-            const changed = themePreferenceRef.current !== pref;
-            themePreferenceRef.current = pref;
-            const resolved = resolveTheme(pref, systemThemeRef.current);
-            setActiveTheme(resolved);
-            if (applyThemeToDocument) applyDocumentTheme(resolved, themePresetRef.current);
-            if (!changed) return { ok: true };
-          } else if (key === 'themePreset') {
-            const preset = normalizeThemePreset(value);
-            const changed = themePresetRef.current !== preset;
-            themePresetRef.current = preset;
-            setActivePreset(preset);
-            if (applyThemeToDocument) {
-              applyDocumentTheme(
-                resolveTheme(themePreferenceRef.current, systemThemeRef.current),
-                preset,
-              );
-            }
-            if (!changed) return { ok: true };
-          } else if (key === 'locale') {
-            const nextLocale = normalizeLocale(value);
-            const changed = activeLocaleRef.current !== nextLocale;
-            activeLocaleRef.current = nextLocale;
-            if (!changed) return { ok: true };
-          } else if (key === 'snowfallEnabled') {
-            applySnowfallUpdate(value);
-            return { ok: true };
-          }
-          return { ok: appStorageSet(bridge, key, value) };
-        }
+        case 'storageSet':
+          return applyStorageSetBridgeAction({
+            bridge,
+            data,
+            applyThemeToDocument,
+            themePreferenceRef,
+            themePresetRef,
+            systemThemeRef,
+            activeLocaleRef,
+            setActiveTheme,
+            setActivePreset,
+            applySnowfallUpdate,
+          });
         case 'storage.remove':
         case 'storageRemove': {
           const key = typeof data?.key === 'string' ? data.key : '';
@@ -600,14 +583,26 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
           return lazyDiscardStagedMedia(bridge, data);
         case 'file.download':
           return lazyFileDownload(bridge, data);
-        case 'media.openViewer': {
-          const parsed = parseMediaViewerRequest(data, activeLocaleRef.current);
-          if (!parsed) return { ok: false, error: 'invalid_media' };
-          mediaViewerStateRef.current = parsed;
-          setMediaViewerState(parsed);
-          syncCanGoBack();
-          return { ok: true };
-        }
+        case 'media.openViewer':
+        case 'minigame.openMonopoly':
+        case 'minigame.closeMonopoly':
+          return applyOverlayBridgeAction({
+            name,
+            data,
+            activeLocaleRef,
+            activeThemeRef,
+            themePresetRef,
+            apiBaseUrl:
+              typeof (initialProps as { apiBaseUrl?: unknown }).apiBaseUrl === 'string'
+                ? ((initialProps as { apiBaseUrl?: string }).apiBaseUrl ?? '')
+                : '',
+            lynxView: lynxViewRef.current,
+            mediaViewerStateRef,
+            setMediaViewerState,
+            monopolyConfigRef,
+            setMonopolyConfig,
+            syncCanGoBack,
+          });
         default:
           return undefined;
       }
@@ -671,6 +666,15 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
         mediaViewerStateRef.current = null;
         setMediaViewerState(null);
         syncCanGoBack();
+        return;
+      }
+      if (monopolyConfigRef.current) {
+        if (!monopolyBackHandlerRef.current?.()) {
+          monopolyConfigRef.current = null;
+          setMonopolyConfig(null);
+          syncCanGoBack();
+          lynxViewRef.current?.sendGlobalEvent('minigameClosed', [{}]);
+        }
         return;
       }
       lynxViewRef.current?.sendGlobalEvent('androidBack', []);
@@ -914,6 +918,15 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     setMediaViewerState(null);
     syncCanGoBack();
   }, [syncCanGoBack]);
+  const handleCloseMonopoly = useCallback(() => {
+    monopolyConfigRef.current = null;
+    setMonopolyConfig(null);
+    syncCanGoBack();
+    lynxViewRef.current?.sendGlobalEvent('minigameClosed', [{}]);
+  }, [syncCanGoBack]);
+  const handleMonopolyScoreUpdated = useCallback((report: MonopolyScoreReport) => {
+    lynxViewRef.current?.sendGlobalEvent('minigameScoreUpdated', [{ ...report }]);
+  }, []);
   const handleDownloadMediaItem = useCallback(
     async (item: MediaViewerItem) => lazyDownloadMediaItem(getBridge(), item),
     [getBridge],
@@ -923,7 +936,8 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     initialProps.isBubble ||
     explicitChatSurfaceActive ||
     explicitSurfaceSuppressed ||
-    shadowSuppressedSurfaceActive;
+    shadowSuppressedSurfaceActive ||
+    Boolean(monopolyConfig);
 
   useEffect(() => {
     applySnowfallDomState(snowfallEnabled, snowfallSuppressed);
@@ -956,10 +970,14 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     callMinimized,
     setCallMinimized,
     mediaViewerState,
+    monopolyConfig,
+    monopolyBackHandlerRef,
     handleCallSessionState,
     handleCallActionRequested,
     handleCloseCallOverlay,
     handleCloseMediaViewer,
+    handleCloseMonopoly,
+    handleMonopolyScoreUpdated,
     handleDownloadMediaItem,
   };
 }

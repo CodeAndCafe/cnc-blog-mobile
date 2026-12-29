@@ -1,38 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from '@lynx-js/react';
 
-import { getNativeModulesRuntime } from '../../api/client';
 import { NavIcon, type NavIconName } from '../../components/NavIcons';
+import { useSuppressSnowfallOnSurface } from '../../lib/snowfallSurface';
 import type { PullToRefreshEventLike } from '../../lib/usePullToRefresh';
 import { useApp } from '../../store/AppContext';
 
+export { useSuppressSnowfallOnSurface };
+
 const SHEET_DISMISS_SWIPE_THRESHOLD_PX = 72;
-
-let activeSnowfallSuppressionCount = 0;
-
-function emitSnowfallSuppressed(suppressed: boolean, surface: 'account' | 'auth'): void {
-  'background only';
-  try {
-    const bridge = getNativeModulesRuntime()?.bridge;
-    if (bridge && typeof bridge.call === 'function') {
-      bridge.call('surface.setSnowfallSuppressed', { suppressed, surface }, () => {});
-    }
-  } catch {
-    // Non-fatal when host bridge is unavailable.
-  }
-}
-
-export function useSuppressSnowfallOnSurface(surface: 'account' | 'auth'): void {
-  useEffect(() => {
-    activeSnowfallSuppressionCount += 1;
-    emitSnowfallSuppressed(true, surface);
-    return () => {
-      activeSnowfallSuppressionCount = Math.max(0, activeSnowfallSuppressionCount - 1);
-      if (activeSnowfallSuppressionCount === 0) {
-        emitSnowfallSuppressed(false, surface);
-      }
-    };
-  }, [surface]);
-}
 
 interface TouchLikeEvent {
   touches?: Array<{ clientY?: number; pageY?: number }>;

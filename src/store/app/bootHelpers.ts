@@ -512,6 +512,8 @@ export function routeToTab(route: ScreenRoute): TabKey {
     case 'post-detail':
     case 'edit-post':
       return 'home';
+    case 'minigame':
+      return 'minigame';
     case 'chat':
       return 'chat';
     case 'write':
@@ -529,6 +531,8 @@ export function rootRouteForTab(tab: TabKey, loggedIn: boolean): ScreenRoute {
   switch (tab) {
     case 'home':
       return { name: 'home' };
+    case 'minigame':
+      return { name: 'minigame' };
     case 'chat':
       return { name: 'chat' };
     case 'write':
@@ -549,6 +553,7 @@ export function createInitialTabStacks(
   const initialTab = routeToTab(normalizedInitial);
   return {
     home: initialTab === 'home' ? [normalizedInitial] : [{ name: 'home' }],
+    minigame: initialTab === 'minigame' ? [normalizedInitial] : [{ name: 'minigame' }],
     chat: initialTab === 'chat' ? [normalizedInitial] : [{ name: 'chat' }],
     write: initialTab === 'write' ? [normalizedInitial] : [{ name: 'write' }],
     account:

@@ -17,6 +17,7 @@ interface TabItemConfig {
 
 const TAB_ITEMS: readonly TabItemConfig[] = [
   { key: 'home', labelKey: 'tabs.home' },
+  { key: 'minigame', labelKey: 'tabs.minigame' },
   { key: 'chat', labelKey: 'tabs.chat' },
   { key: 'write', labelKey: 'tabs.write' },
   { key: 'account', labelKey: 'tabs.account' },

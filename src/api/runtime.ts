@@ -13,6 +13,7 @@ export const API_ENDPOINTS = {
   COMMENTS: '/api/comments',
   NOTIFICATIONS: '/api/notifications',
   CHAT: '/api/chat',
+  MINIGAMES: '/api/minigames',
   CREATE_USER: '/api/users',
   LOGIN: '/api/users/login',
   FORGOT_PASSWORD: '/api/auth/forgot-password',
