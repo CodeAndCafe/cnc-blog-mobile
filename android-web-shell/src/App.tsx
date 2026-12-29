@@ -31,6 +31,9 @@ import { isWinterSnowSeason } from './winter/winterSeason';
 const LiveKitCallOverlay = lazy(() => import('./call/LiveKitCallOverlay'));
 const MediaViewerOverlay = lazy(() => import('./media/MediaViewerOverlay'));
 const MonopolyGameOverlay = lazy(() => import('./components/monopoly/MonopolyGameOverlay'));
+const GunnyGameOverlay = lazy(
+  () => import(/* webpackChunkName: "gunny-game" */ './components/gunny/GunnyGameOverlay'),
+);
 const WinterSnowfallOverlay = lazy(() => import('./winter/WinterSnowfallOverlay'));
 
 export function App() {
@@ -434,6 +437,20 @@ export function App() {
             backHandlerRef={host.monopolyBackHandlerRef}
             onScoreUpdated={host.handleMonopolyScoreUpdated}
             onClose={host.handleCloseMonopoly}
+          />
+        </Suspense>
+      )}
+
+      {host.gunnyConfig && (
+        <Suspense fallback={null}>
+          <GunnyGameOverlay
+            config={host.gunnyConfig}
+            containerMode="viewport"
+            safeAreaTop={host.safeAreaInsets.safeAreaTop}
+            safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
+            backHandlerRef={host.gunnyBackHandlerRef}
+            onScoreUpdated={host.handleGunnyScoreUpdated}
+            onClose={host.handleCloseGunny}
           />
         </Suspense>
       )}

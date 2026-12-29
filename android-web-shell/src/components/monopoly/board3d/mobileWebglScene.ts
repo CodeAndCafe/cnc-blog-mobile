@@ -698,6 +698,14 @@ export class MobileWebglScene {
     this.drawInstancedBatch(this.cylInstMesh, shadowCoinCount);
 
     let fxBoxCount = 0;
+    if (sim.cardSpotlight) {
+      const sp = sim.cardSpotlight;
+      const isCh = sp.deck === 'chance';
+      const pulse = 0.65 + 0.35 * Math.sin(sim.timeSec * 11);
+      const col: [number, number, number] = isCh ? [0.98, 0.72, 0.16] : [0.22, 0.78, 0.95];
+      fxBoxCount = this.pushInst(fxBoxCount, sp.wx, 0.055, sp.wz, sim.timeSec * 1.6, 0.052, 0.11 * pulse, 0.052, col[0], col[1], col[2], 0.32 * pulse);
+      fxBoxCount = this.pushInst(fxBoxCount, sp.deckWx, 0.06, sp.deckWz, -sim.timeSec * 1.4, 0.095, 0.12 * pulse, 0.125, col[0], col[1], col[2], 0.28 * pulse);
+    }
     for (const p of sim.particles) {
       const localAge = p.age - p.delay;
       if (localAge < 0) continue;
@@ -775,6 +783,17 @@ export class MobileWebglScene {
         0.18,
         0.92,
       );
+    }
+    if (sim.cardSpotlight) {
+      const sp = sim.cardSpotlight;
+      const isCh = sp.deck === 'chance';
+      const pulse = 0.85 + 0.22 * Math.sin(sim.timeSec * 9);
+      const cA: [number, number, number] = isCh ? [0.99, 0.76, 0.16] : [0.22, 0.75, 0.97];
+      const cB: [number, number, number] = isCh ? [0.93, 0.27, 0.27] : [0.08, 0.74, 0.66];
+      ringCount = this.pushInst(ringCount, sp.wx, 0.008, sp.wz, sim.timeSec * 2, 0.065 * pulse, 1, 0.065 * pulse, cA[0], cA[1], cA[2], 0.95);
+      ringCount = this.pushInst(ringCount, sp.wx, 0.009, sp.wz, -sim.timeSec * 1.5, 0.092 * pulse, 1, 0.092 * pulse, cB[0], cB[1], cB[2], 0.72);
+      ringCount = this.pushInst(ringCount, sp.deckWx, 0.008, sp.deckWz, -sim.timeSec * 2, 0.098 * pulse, 1, 0.098 * pulse, cA[0], cA[1], cA[2], 0.92);
+      ringCount = this.pushInst(ringCount, sp.deckWx, 0.009, sp.deckWz, sim.timeSec * 1.5, 0.128 * pulse, 1, 0.128 * pulse, cB[0], cB[1], cB[2], 0.68);
     }
     if (d.shockProgress > 0 && d.shockProgress < 1) {
       const r = 0.04 + d.shockProgress * 0.16;

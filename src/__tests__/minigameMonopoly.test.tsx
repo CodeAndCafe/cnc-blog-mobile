@@ -24,12 +24,14 @@ import {
   COMMUNITY_CHEST_CARDS,
   MONOPOLY_CONSTANTS,
   getTileShortName,
+  resolveCardSentiment,
 } from '../../android-web-shell/src/components/monopoly/boardData';
 import {
   applyMonopolyAction,
   buildSoloBotRoster,
   calculateTileRent,
   cloneState,
+  computeRuleMode,
   createLocalMonopolyGame,
   type RngProvider,
 } from '../../android-web-shell/src/components/monopoly/MonopolyEngine';
@@ -768,5 +770,263 @@ describe('Mini Game 5th Tab, Hub, Guest/Member Leaderboard & Vietnamese Monopoly
       expect(getTileShortName(tile, 'en').length).toBeGreaterThan(0);
       expect(getTileShortName(tile, 'ja').length).toBeGreaterThan(0);
     }
+  });
+
+  it('enforces deferred card_reveal, dynamic card sentiments, explicit jail_entry_confirm across all 3 triggers, returnGoojf origin deck, and all 4 VN rules', () => {
+    // 1. All 32 cards carry explicit sentiment tags
+    for (const c of [...CHANCE_CARDS, ...COMMUNITY_CHEST_CARDS]) {
+      expect(['positive', 'negative', 'neutral']).toContain(c.sentiment);
+    }
+
+    const roster = buildSoloBotRoster({
+      playerId: 'p1',
+      playerType: 'guest',
+      playerName: 'An',
+      tokenId: 'nonla',
+      maxPlayers: 2,
+      botDifficulty: 'hard',
+    });
+
+    // 2. Deferred card_reveal: landing on Chance (tile 7) pauses in card_reveal BEFORE modifying cash
+    let st = createLocalMonopolyGame({ players: roster, rng: makeFixedRng([6, 5, 1, 2]) });
+    const p0 = st.players[0].id;
+    const p1 = st.players[1].id;
+    st.chanceDeck = ['CH09', ...st.chanceDeck.filter((id) => id !== 'CH09')];
+    const cashBeforeCard = st.players[0].cash;
+    let res = applyMonopolyAction(st, p0, { type: 'roll_dice' }, makeFixedRng([3, 4]));
+    expect(res.ok).toBe(true);
+    expect(res.state.phase).toBe('card_reveal');
+    expect(res.state.lastDrawnCard?.card.id).toBe('CH09');
+    expect(res.state.lastDrawnCard?.sentiment).toBe('positive');
+    expect(res.state.lastDrawnCard?.tileIndex).toBe(7);
+    expect(res.state.players[0].cash).toBe(cashBeforeCard); // Deferred!
+    res = applyMonopolyAction(res.state, p0, { type: 'acknowledge_card' });
+    expect(res.ok).toBe(true);
+    expect(res.state.players[0].cash).toBe(cashBeforeCard + 500);
+
+    // 3. Dynamic sentiment on travel card CH04 (Landmark 81): unowned -> positive, opponent-owned -> negative, opponent in jail w/ noRentInJail -> neutral
+    const ch04 = CHANCE_CARDS.find((c) => c.id === 'CH04')!;
+    expect(resolveCardSentiment(st, ch04, p0)).toBe('positive');
+    st.properties[39].ownerId = p1;
+    expect(resolveCardSentiment(st, ch04, p0)).toBe('negative');
+    st.rules.noRentInJail = true;
+    st.players[1].inJail = true;
+    expect(resolveCardSentiment(st, ch04, p0)).toBe('neutral');
+
+    // 4. Explicit jail_entry_confirm across ALL 3 Jail triggers (NEVER auto-use GOOJF!)
+    // Trigger A: Tile 30 (Go To Jail) -> confirm_jail_use_goojf returns CH10 to bottom of live chanceDeck
+    st = createLocalMonopolyGame({ players: roster, rng: makeFixedRng([6, 5, 1, 2]) });
+    st.players[0].position = 26;
+    st.players[0].goojfCards = ['chance'];
+    st.chanceDeck = st.chanceDeck.filter((id) => id !== 'CH10');
+    res = applyMonopolyAction(st, p0, { type: 'roll_dice' }, makeFixedRng([1, 3]));
+    expect(res.ok).toBe(true);
+    expect(res.state.phase).toBe('jail_entry_confirm');
+    expect(res.state.pendingJailEntry?.source).toBe('go_to_jail_tile');
+    expect(res.state.players[0].goojfCards.length).toBe(1); // Not auto-consumed!
+    expect(applyMonopolyAction(res.state, p0, {
+      type: 'propose_trade',
+      toPlayerId: p1,
+      offerCash: 100,
+      requestCash: 0,
+      offerTiles: [],
+      requestTiles: [],
+      offerGoojf: 1,
+      requestGoojf: 0,
+    }).ok).toBe(false); // Trade blocked during jail_entry_confirm!
+    res = applyMonopolyAction(res.state, p0, { type: 'confirm_jail_use_goojf' });
+    expect(res.ok).toBe(true);
+    expect(res.state.players[0].inJail).toBe(false);
+    expect(res.state.players[0].position).toBe(MONOPOLY_CONSTANTS.JAIL_TILE);
+    expect(res.state.players[0].goojfCards.length).toBe(0);
+    expect(res.state.chanceDeck[res.state.chanceDeck.length - 1]).toBe('CH10');
+
+    // Trigger B: Card CH12 -> confirm_jail_enter keeps GOOJF card intact and enters Jail
+    st = createLocalMonopolyGame({ players: roster, rng: makeFixedRng([6, 5, 1, 2]) });
+    st.players[0].goojfCards = ['community_chest'];
+    st.phase = 'card_reveal';
+    st.lastDrawnCard = { card: CHANCE_CARDS.find((c) => c.id === 'CH12')!, playerId: p0 };
+    res = applyMonopolyAction(st, p0, { type: 'acknowledge_card' });
+    expect(res.ok).toBe(true);
+    expect(res.state.phase).toBe('jail_entry_confirm');
+    expect(res.state.pendingJailEntry?.source).toBe('card');
+    res = applyMonopolyAction(res.state, p0, { type: 'confirm_jail_enter' });
+    expect(res.ok).toBe(true);
+    expect(res.state.players[0].inJail).toBe(true);
+    expect(res.state.players[0].goojfCards).toEqual(['community_chest']);
+
+    // Trigger C: 3rd consecutive doubles with GOOJF -> pauses in jail_entry_confirm
+    st = createLocalMonopolyGame({ players: roster, rng: makeFixedRng([6, 5, 1, 2]) });
+    st.players[0].doublesCount = 2;
+    st.players[0].goojfCards = ['community_chest'];
+    st.communityDeck = st.communityDeck.filter((id) => id !== 'CC05');
+    res = applyMonopolyAction(st, p0, { type: 'roll_dice' }, makeFixedRng([4, 4]));
+    expect(res.ok).toBe(true);
+    expect(res.state.phase).toBe('jail_entry_confirm');
+    expect(res.state.pendingJailEntry?.source).toBe('three_doubles');
+    res = applyMonopolyAction(res.state, p0, { type: 'confirm_jail_use_goojf' });
+    expect(res.ok).toBe(true);
+    expect(res.state.communityDeck[res.state.communityDeck.length - 1]).toBe('CC05');
+
+    // 5. All 4 Authentic Vietnamese Cờ Tỷ Phú Rules + pure Official ruleMode check
+    expect(computeRuleMode({ freeParkingPot: false, doubleGoSalary: false, turnLimit: 0 })).toBe('official');
+    expect(computeRuleMode({ freeParkingPot: false, doubleGoSalary: false, turnLimit: 0, incomeTaxChoice: true })).toBe('house');
+    expect(computeRuleMode({ freeParkingPot: false, doubleGoSalary: false, turnLimit: 0, noRentInJail: true })).toBe('house');
+    expect(computeRuleMode({ freeParkingPot: false, doubleGoSalary: false, turnLimit: 0, skipAuctionOnDecline: true })).toBe('house');
+    expect(computeRuleMode({ freeParkingPot: false, doubleGoSalary: false, turnLimit: 0, vietnamQuickWin: true })).toBe('house');
+    expect(computeRuleMode({ freeParkingPot: false, doubleGoSalary: false, turnLimit: 35 })).toBe('house');
+
+    // Rule A: incomeTaxChoice at tile 04 (Thuế Thu Nhập)
+    st = createLocalMonopolyGame({
+      players: roster,
+      rules: { incomeTaxChoice: true },
+      rng: makeFixedRng([6, 5, 1, 2]),
+    });
+    st.players[0].cash = 10_000;
+    res = applyMonopolyAction(st, p0, { type: 'roll_dice' }, makeFixedRng([1, 3]));
+    expect(res.ok).toBe(true);
+    expect(res.state.phase).toBe('tax_choice');
+    expect(res.state.pendingTaxChoice).toMatchObject({ fixedAmount: 2000, percentAmount: 1000 });
+    res = applyMonopolyAction(res.state, p0, { type: 'choose_income_tax', taxChoice: 'percent' });
+    expect(res.ok).toBe(true);
+    expect(res.state.players[0].cash).toBe(9_000);
+
+    // Rule B: noRentInJail waives rent when owner is in Jail
+    st = createLocalMonopolyGame({
+      players: roster,
+      rules: { noRentInJail: true },
+      rng: makeFixedRng([6, 5, 1, 2]),
+    });
+    st.properties[3].ownerId = p1;
+    st.players[1].inJail = true;
+    const cashPreRent = st.players[0].cash;
+    res = applyMonopolyAction(st, p0, { type: 'roll_dice' }, makeFixedRng([1, 2]));
+    expect(res.ok).toBe(true);
+    expect(res.state.players[0].cash).toBe(cashPreRent);
+    expect(res.state.events.some((e) => e.type === 'rent_waived')).toBe(true);
+
+    // Rule C: skipAuctionOnDecline skips auction cleanly
+    st = createLocalMonopolyGame({
+      players: roster,
+      rules: { skipAuctionOnDecline: true },
+      rng: makeFixedRng([6, 5, 1, 2]),
+    });
+    st.phase = 'buy_decision';
+    st.pendingBuyTileIndex = 6;
+    res = applyMonopolyAction(st, p0, { type: 'decline_property' });
+    expect(res.ok).toBe(true);
+    expect(res.state.phase).toBe('turn_end');
+    expect(res.state.activeAuction).toBeNull();
+
+    // Rule D: vietnamQuickWin triggers instant win on all 4 Railroads OR 3 Color Monopolies
+    st = createLocalMonopolyGame({
+      players: roster,
+      rules: { vietnamQuickWin: true, turnLimit: 35 },
+      rng: makeFixedRng([6, 5, 1, 2]),
+    });
+    st.properties[5].ownerId = p0;
+    st.properties[15].ownerId = p0;
+    st.properties[25].ownerId = p0;
+    st.phase = 'buy_decision';
+    st.pendingBuyTileIndex = 35;
+    res = applyMonopolyAction(st, p0, { type: 'buy_property' });
+    expect(res.ok).toBe(true);
+    expect(res.state.phase).toBe('game_over');
+    expect(res.state.winnerId).toBe(p0);
+    expect(res.state.events.some((e) => e.type === 'vietnam_quick_win')).toBe(true);
+
+    // 6. Late-game Bot AI preserves GOOJF when facing built opponent monopolies!
+    st = createLocalMonopolyGame({
+      players: roster.map((p) => ({ ...p, playerType: 'bot', botDifficulty: 'hard' })),
+      botDifficulty: 'hard',
+      rng: makeFixedRng([6, 5, 1, 2]),
+    });
+    // Mark almost all tiles owned and give opponent a built monopoly
+    for (const idx of [1, 3, 6, 8, 9, 11, 13, 14, 16, 18, 19, 21, 23, 24, 26, 27, 29, 31, 32, 34, 37, 39, 5, 15]) {
+      st.properties[idx].ownerId = p1;
+    }
+    st.properties[37].houses = 3;
+    st.properties[39].houses = 3;
+    st.players[0].goojfCards = ['chance'];
+    st.phase = 'jail_entry_confirm';
+    st.pendingJailEntry = {
+      playerId: p0,
+      source: 'go_to_jail_tile',
+      reasonVi: 'Vào Tù',
+      goojfCount: 1,
+    };
+    expect(computeBotAction(st, p0)).toEqual({ type: 'confirm_jail_enter' });
+
+    // 7. 10 full AI games with ALL 4 Vietnamese house rules + 35-turn limit -> 0 deadlocks
+    for (let g = 0; g < 10; g += 1) {
+      let vnState = createLocalMonopolyGame({
+        players: roster.map((p) => ({ ...p, playerType: 'bot', botDifficulty: 'medium' })),
+        rules: {
+          freeParkingPot: true,
+          doubleGoSalary: true,
+          incomeTaxChoice: true,
+          noRentInJail: true,
+          skipAuctionOnDecline: g % 2 === 0,
+          vietnamQuickWin: true,
+          turnLimit: 35,
+        },
+      });
+      let steps = 0;
+      while (vnState.phase !== 'game_over' && steps < 600) {
+        const actor = getNeededActorIdForBotStep(vnState);
+        expect(actor).not.toBeNull();
+        const actPayload = computeBotAction(vnState, actor!);
+        expect(actPayload).not.toBeNull();
+        const r = applyMonopolyAction(vnState, actor!, actPayload!);
+        expect(r.ok, `VN game ${g} action ${actPayload!.type} failed: ${r.error}`).toBe(true);
+        vnState = r.state;
+        steps += 1;
+      }
+      expect(vnState.phase).toBe('game_over');
+    }
+  });
+
+  it('applies 1-click Vietnamese rule presets (Chuẩn Xếp Hạng, Cổ Điển VN, Thắng Nhanh ZingPlay) in MiniGameScreen and forwards rules to bridge', async () => {
+    const bridgeCalls: Array<{ name: string; data: Record<string, unknown> }> = [];
+    getNativeModulesHolder().NativeModules = {
+      bridge: {
+        call: vi.fn((name, data, cb) => {
+          bridgeCalls.push({ name, data });
+          cb?.({ ok: true });
+        }),
+      },
+    };
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ entries: [], total: 0, myEntry: null }), { status: 200 }),
+    ) as unknown as typeof fetch;
+
+    const { getByText } = render(
+      <AppProvider initialLocale="vi" initialRoute={{ name: 'minigame' }}>
+        <MiniGameScreen />
+      </AppProvider>,
+    );
+
+    await waitFor(() => {
+      expect(getByText('Chuẩn Xếp Hạng')).toBeTruthy();
+      expect(getByText('Cổ Điển VN')).toBeTruthy();
+      expect(getByText('Thắng Nhanh ZingPlay')).toBeTruthy();
+    });
+
+    fireEvent.tap(getByText('Thắng Nhanh ZingPlay'));
+    await waitFor(() => {
+      expect(getByText('35 lượt')).toBeTruthy();
+      expect(getByText('Thắng nhanh 3 Bộ Màu hoặc đủ 4 Nhà Ga')).toBeTruthy();
+    });
+
+    fireEvent.tap(getByText('Chơi Ngay với Bot AI'));
+    await waitFor(() => {
+      const openCall = bridgeCalls.find((c) => c.name === 'minigame.openMonopoly');
+      expect(openCall).toBeTruthy();
+      expect(openCall?.data.rules).toMatchObject({
+        doubleGoSalary: true,
+        turnLimit: 35,
+        vietnamQuickWin: true,
+      });
+    });
   });
 });

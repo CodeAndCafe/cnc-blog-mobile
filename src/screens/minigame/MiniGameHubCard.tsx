@@ -1,15 +1,26 @@
 import { memo, useState } from '@lynx-js/react';
 
 import {
+  MONOPOLY_RULE_PRESETS,
   MONOPOLY_TOKEN_OPTIONS,
   type MonopolyBotDifficulty,
   type MonopolyRuleMode,
+  type MonopolyRulePresetId,
   type MonopolyRulesConfig,
   type MonopolyTokenId,
+  type MonopolyTurnLimit,
 } from '../../api/minigames';
 import { NavIcon } from '../../components/NavIcons';
 import type { LanguageCode } from '../../types/models';
 import type { TranslateFn } from '../../utils/time';
+
+export type MonopolyRuleFlagKey =
+  | 'freeParkingPot'
+  | 'doubleGoSalary'
+  | 'incomeTaxChoice'
+  | 'noRentInJail'
+  | 'skipAuctionOnDecline'
+  | 'vietnamQuickWin';
 
 export interface MiniGameHubCardProps {
   t: TranslateFn;
@@ -23,9 +34,9 @@ export interface MiniGameHubCardProps {
   ruleMode: MonopolyRuleMode;
   onSelectRuleMode: (mode: MonopolyRuleMode) => void;
   rules: MonopolyRulesConfig;
-  onToggleFreeParking: () => void;
-  onToggleDoubleGo: () => void;
-  onSelectTurnLimit: (limit: 0 | 60 | 100) => void;
+  onApplyPreset: (preset: MonopolyRulePresetId) => void;
+  onToggleRuleFlag: (key: MonopolyRuleFlagKey) => void;
+  onSelectTurnLimit: (limit: MonopolyTurnLimit) => void;
   launching: boolean;
   onPlaySoloAi: () => void;
   onOpenCreateRoom: () => void;
@@ -38,11 +49,44 @@ const DIFFICULTIES: ReadonlyArray<{ id: MonopolyBotDifficulty; labelKey: string 
   { id: 'medium', labelKey: 'minigame.diffMedium' },
   { id: 'hard', labelKey: 'minigame.diffHard' },
 ];
-const TURN_LIMITS: ReadonlyArray<{ value: 0 | 60 | 100; labelKey: string }> = [
+const RULE_PRESETS_UI: ReadonlyArray<{ id: MonopolyRulePresetId; labelKey: string }> = [
+  { id: 'official', labelKey: 'minigame.presetOfficial' },
+  { id: 'classic_vn', labelKey: 'minigame.presetClassicVn' },
+  { id: 'zingplay_quick', labelKey: 'minigame.presetZingplay' },
+];
+const HOUSE_RULE_TOGGLES: ReadonlyArray<{ key: MonopolyRuleFlagKey; labelKey: string }> = [
+  { key: 'freeParkingPot', labelKey: 'minigame.houseFreeParking' },
+  { key: 'doubleGoSalary', labelKey: 'minigame.houseDoubleGo' },
+  { key: 'incomeTaxChoice', labelKey: 'minigame.houseIncomeTaxChoice' },
+  { key: 'noRentInJail', labelKey: 'minigame.houseNoRentInJail' },
+  { key: 'skipAuctionOnDecline', labelKey: 'minigame.houseSkipAuction' },
+  { key: 'vietnamQuickWin', labelKey: 'minigame.houseVietnamQuickWin' },
+];
+const TURN_LIMITS: ReadonlyArray<{ value: MonopolyTurnLimit; labelKey: string }> = [
   { value: 0, labelKey: 'minigame.turnUnlimited' },
+  { value: 35, labelKey: 'minigame.turn35' },
   { value: 60, labelKey: 'minigame.turn60' },
   { value: 100, labelKey: 'minigame.turn100' },
 ];
+
+function rulesMatchPreset(
+  ruleMode: MonopolyRuleMode,
+  rules: MonopolyRulesConfig,
+  presetId: MonopolyRulePresetId,
+): boolean {
+  if (presetId === 'official') return ruleMode === 'official';
+  if (ruleMode !== 'house') return false;
+  const p = MONOPOLY_RULE_PRESETS[presetId];
+  return (
+    Boolean(rules.freeParkingPot) === Boolean(p.freeParkingPot) &&
+    Boolean(rules.doubleGoSalary) === Boolean(p.doubleGoSalary) &&
+    Boolean(rules.incomeTaxChoice) === Boolean(p.incomeTaxChoice) &&
+    Boolean(rules.noRentInJail) === Boolean(p.noRentInJail) &&
+    Boolean(rules.skipAuctionOnDecline) === Boolean(p.skipAuctionOnDecline) &&
+    Boolean(rules.vietnamQuickWin) === Boolean(p.vietnamQuickWin) &&
+    rules.turnLimit === p.turnLimit
+  );
+}
 
 function getTokenLabel(
   token: (typeof MONOPOLY_TOKEN_OPTIONS)[number],
@@ -65,8 +109,8 @@ export const MiniGameHubCard = memo(function MiniGameHubCard({
   ruleMode,
   onSelectRuleMode,
   rules,
-  onToggleFreeParking,
-  onToggleDoubleGo,
+  onApplyPreset,
+  onToggleRuleFlag,
   onSelectTurnLimit,
   launching,
   onPlaySoloAi,
@@ -227,6 +271,40 @@ export const MiniGameHubCard = memo(function MiniGameHubCard({
         </view>
 
         <view className="minigame-config-block">
+          <text className="minigame-config-label">{t('minigame.presetLabel')}</text>
+          <view className="minigame-identity-actions">
+            {RULE_PRESETS_UI.map((preset) => {
+              const active = rulesMatchPreset(ruleMode, rules, preset.id);
+              const label = t(preset.labelKey);
+              return (
+                <view
+                  key={preset.id}
+                  className={
+                    active
+                      ? 'minigame-toggle-pill minigame-toggle-pill--on'
+                      : 'minigame-toggle-pill'
+                  }
+                  accessibility-element={true}
+                  accessibility-label={label}
+                  accessibility-traits={active ? 'selected' : 'button'}
+                  bindtap={() => onApplyPreset(preset.id)}
+                >
+                  <text
+                    className={
+                      active
+                        ? 'minigame-toggle-text minigame-toggle-text--on'
+                        : 'minigame-toggle-text'
+                    }
+                  >
+                    {label}
+                  </text>
+                </view>
+              );
+            })}
+          </view>
+        </view>
+
+        <view className="minigame-config-block">
           <text className="minigame-config-label">{t('minigame.ruleModeLabel')}</text>
           <view className="minigame-seg-row">
             {(['official', 'house'] as const).map((rm) => {
@@ -258,59 +336,39 @@ export const MiniGameHubCard = memo(function MiniGameHubCard({
 
           {ruleMode === 'house' && (
             <view className="minigame-house-options">
-              <view
-                className={
-                  rules.freeParkingPot
-                    ? 'minigame-toggle-pill minigame-toggle-pill--on'
-                    : 'minigame-toggle-pill'
-                }
-                accessibility-element={true}
-                accessibility-label={t('minigame.houseFreeParking')}
-                accessibility-traits={rules.freeParkingPot ? 'selected' : 'button'}
-                bindtap={onToggleFreeParking}
-              >
-                <NavIcon
-                  name="check"
-                  size={14}
-                  color={rules.freeParkingPot ? 'var(--pill-selected-fg)' : 'var(--ink-muted)'}
-                />
-                <text
-                  className={
-                    rules.freeParkingPot
-                      ? 'minigame-toggle-text minigame-toggle-text--on'
-                      : 'minigame-toggle-text'
-                  }
-                >
-                  {t('minigame.houseFreeParking')}
-                </text>
-              </view>
-
-              <view
-                className={
-                  rules.doubleGoSalary
-                    ? 'minigame-toggle-pill minigame-toggle-pill--on'
-                    : 'minigame-toggle-pill'
-                }
-                accessibility-element={true}
-                accessibility-label={t('minigame.houseDoubleGo')}
-                accessibility-traits={rules.doubleGoSalary ? 'selected' : 'button'}
-                bindtap={onToggleDoubleGo}
-              >
-                <NavIcon
-                  name="check"
-                  size={14}
-                  color={rules.doubleGoSalary ? 'var(--pill-selected-fg)' : 'var(--ink-muted)'}
-                />
-                <text
-                  className={
-                    rules.doubleGoSalary
-                      ? 'minigame-toggle-text minigame-toggle-text--on'
-                      : 'minigame-toggle-text'
-                  }
-                >
-                  {t('minigame.houseDoubleGo')}
-                </text>
-              </view>
+              {HOUSE_RULE_TOGGLES.map((item) => {
+                const enabled = Boolean(rules[item.key]);
+                const label = t(item.labelKey);
+                return (
+                  <view
+                    key={item.key}
+                    className={
+                      enabled
+                        ? 'minigame-toggle-pill minigame-toggle-pill--on'
+                        : 'minigame-toggle-pill'
+                    }
+                    accessibility-element={true}
+                    accessibility-label={label}
+                    accessibility-traits={enabled ? 'selected' : 'button'}
+                    bindtap={() => onToggleRuleFlag(item.key)}
+                  >
+                    <NavIcon
+                      name="check"
+                      size={14}
+                      color={enabled ? 'var(--pill-selected-fg)' : 'var(--ink-muted)'}
+                    />
+                    <text
+                      className={
+                        enabled
+                          ? 'minigame-toggle-text minigame-toggle-text--on'
+                          : 'minigame-toggle-text'
+                      }
+                    >
+                      {label}
+                    </text>
+                  </view>
+                );
+              })}
 
               <view className="minigame-seg-row">
                 {TURN_LIMITS.map((tl) => {

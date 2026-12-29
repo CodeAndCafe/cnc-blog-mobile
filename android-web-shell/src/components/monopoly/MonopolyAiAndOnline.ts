@@ -6,6 +6,7 @@ import {
   OWNABLE_TILE_INDICES,
   getGroupTileIndices,
   getTileSpec,
+  resolveCardSentiment,
 } from './boardData';
 import {
   canBuildOnTile,
@@ -20,9 +21,40 @@ import {
 import type {
   ActionPayload,
   BotDifficulty,
+  CardSentiment,
+  GoojfCardOrigin,
   MonopolyGameState,
   MonopolyLaunchConfig,
+  MonopolyTurnLimit,
+  PendingJailEntry,
+  PendingTaxChoice,
 } from './monopolyTypes';
+
+function countUnownedProperties(state: MonopolyGameState): number {
+  let count = 0;
+  for (const idx of OWNABLE_TILE_INDICES) {
+    if (!state.properties[idx]?.ownerId) count += 1;
+  }
+  return count;
+}
+
+function hasOpponentBuiltMonopoly(state: MonopolyGameState, botId: string): boolean {
+  for (const group of COLOR_GROUP_ORDER) {
+    const indices = getGroupTileIndices(group);
+    const firstOwner = state.properties[indices[0]]?.ownerId;
+    if (!firstOwner || firstOwner === botId) continue;
+    const owner = getPlayerById(state, firstOwner);
+    if (!owner || owner.bankrupt) continue;
+    const full = indices.every((i) => state.properties[i]?.ownerId === firstOwner);
+    if (!full) continue;
+    const hasHouses = indices.some((i) => {
+      const p = state.properties[i];
+      return Boolean(p && (p.houses > 0 || p.hotel));
+    });
+    if (hasHouses) return true;
+  }
+  return false;
+}
 
 function evaluatePropertyDesirability(
   state: MonopolyGameState,
@@ -125,6 +157,25 @@ export function computeBotAction(
     return { type: 'auction_pass' };
   }
 
+  if (state.phase === 'jail_entry_confirm' && state.pendingJailEntry?.playerId === botId) {
+    const unowned = countUnownedProperties(state);
+    const dangerLateGame = hasOpponentBuiltMonopoly(state, botId);
+    // Strategic GOOJF usage: use early when open properties exist or no opponent built monopolies;
+    // keep GOOJF & stay safely in Jail late-game when facing built opponent monopolies!
+    if (bot.goojfCards.length > 0 && (unowned >= 6 || !dangerLateGame)) {
+      return { type: 'confirm_jail_use_goojf' };
+    }
+    return { type: 'confirm_jail_enter' };
+  }
+
+  if (state.phase === 'tax_choice' && state.pendingTaxChoice?.playerId === botId) {
+    const tc = state.pendingTaxChoice;
+    return {
+      type: 'choose_income_tax',
+      taxChoice: tc.percentAmount < tc.fixedAmount ? 'percent' : 'fixed',
+    };
+  }
+
   const current = getCurrentPlayer(state);
   if (current.id !== botId) return null;
 
@@ -132,11 +183,19 @@ export function computeBotAction(
     return { type: 'acknowledge_card' };
   }
 
+  if (state.phase === 'utility_card_roll') {
+    return { type: 'roll_utility_dice' };
+  }
+
   if (state.phase === 'jail_decision') {
+    const unowned = countUnownedProperties(state);
+    const dangerLateGame = hasOpponentBuiltMonopoly(state, botId);
+    const shouldStayInJail = dangerLateGame && unowned < 6 && diff !== 'easy';
+    if (shouldStayInJail) {
+      return { type: 'roll_jail_doubles' };
+    }
     if (bot.goojfCards.length > 0) return { type: 'use_jail_card' };
-    const ownedCount = OWNABLE_TILE_INDICES.filter((i) => state.properties[i]?.ownerId !== null).length;
-    const lateGame = ownedCount >= 18;
-    if (!lateGame && bot.cash >= 2000 && diff !== 'easy') {
+    if (unowned >= 6 && bot.cash >= 2000 && diff !== 'easy') {
       return { type: 'pay_jail_bail' };
     }
     return { type: 'roll_jail_doubles' };
@@ -211,6 +270,18 @@ function pickBotBuildTile(
 
 export function getNeededActorIdForBotStep(state: MonopolyGameState): string | null {
   if (state.phase === 'game_over' || state.phase === 'lobby') return null;
+  if (state.phase === 'jail_entry_confirm' && state.pendingJailEntry?.playerId) {
+    const p = getPlayerById(state, state.pendingJailEntry.playerId);
+    return p?.playerType === 'bot' ? p.id : null;
+  }
+  if (state.phase === 'tax_choice' && state.pendingTaxChoice?.playerId) {
+    const p = getPlayerById(state, state.pendingTaxChoice.playerId);
+    return p?.playerType === 'bot' ? p.id : null;
+  }
+  if (state.phase === 'card_reveal' && state.lastDrawnCard?.playerId) {
+    const p = getPlayerById(state, state.lastDrawnCard.playerId);
+    return p?.playerType === 'bot' ? p.id : null;
+  }
   if (state.phase === 'auction' && state.activeAuction?.currentBidderId) {
     const bidder = getPlayerById(state, state.activeAuction.currentBidderId);
     return bidder?.playerType === 'bot' ? bidder.id : null;
@@ -252,7 +323,10 @@ const SERVER_EVENT_TYPE_MAP: Record<string, MonopolyGameState['events'][number][
   go_salary: 'passed_go',
   rent_charged: 'rent_paid',
   utility_card_rent: 'rent_paid',
+  no_rent_owner_in_jail: 'rent_waived',
+  rent_waived: 'rent_waived',
   tax_due: 'tax_paid',
+  tax_choice_prompt: 'tax_choice_prompt',
   free_parking_pot: 'free_parking_won',
   build_house: 'house_built',
   sell_house: 'house_sold',
@@ -261,7 +335,10 @@ const SERVER_EVENT_TYPE_MAP: Record<string, MonopolyGameState['events'][number][
   unmortgage: 'property_unmortgaged',
   mortgage_transfer_fee: 'mortgage_transfer_resolved',
   mortgage_transfer_unmortgage: 'mortgage_transfer_resolved',
+  mortgage_transfer_kept: 'mortgage_transfer_resolved',
+  mortgage_transfer_unmortgaged: 'mortgage_transfer_resolved',
   auction_no_bids: 'auction_unsold',
+  jail_entry_prompt: 'jail_entry_prompt',
   jail_bail_paid: 'left_jail',
   jail_goojf_used: 'left_jail',
   jail_doubles_escape: 'left_jail',
@@ -269,7 +346,82 @@ const SERVER_EVENT_TYPE_MAP: Record<string, MonopolyGameState['events'][number][
   bankruptcy: 'player_bankrupt',
   bankruptcy_bank: 'player_bankrupt',
   bankruptcy_multi: 'player_bankrupt',
+  bankruptcy_multi_creditor: 'player_bankrupt',
+  vietnam_quick_win: 'vietnam_quick_win',
 };
+
+function normalizeGoojfCards(raw: unknown): GoojfCardOrigin[] {
+  if (!Array.isArray(raw)) return [];
+  const out: GoojfCardOrigin[] = [];
+  for (const item of raw) {
+    if (typeof item === 'string') {
+      const s = item.trim().toLowerCase();
+      if (s === 'community_chest' || s === 'cc05' || s === 'chest') out.push('community_chest');
+      else out.push('chance');
+    } else if (item && typeof item === 'object') {
+      const rec = item as Record<string, unknown>;
+      const rawDeck = String(rec.deck ?? rec.Deck ?? rec.origin ?? rec.cardId ?? rec.id ?? '').toLowerCase();
+      if (rawDeck === 'community_chest' || rawDeck === 'cc05' || rawDeck.includes('chest')) {
+        out.push('community_chest');
+      } else {
+        out.push('chance');
+      }
+    }
+  }
+  return out;
+}
+
+function normalizeSentiment(raw: unknown): CardSentiment | undefined {
+  if (raw === 'positive' || raw === 'negative' || raw === 'neutral') return raw;
+  return undefined;
+}
+
+export function serializeWireAction(action: ActionPayload): Record<string, unknown> {
+  switch (action.type) {
+    case 'pay_jail_bail':
+      return { type: 'pay_bail' };
+    case 'use_jail_card':
+      return { type: 'use_goojf' };
+    case 'roll_jail_doubles':
+      return { type: 'roll_dice' };
+    case 'confirm_jail_use_goojf':
+      return { type: 'confirm_jail_use_goojf' };
+    case 'confirm_jail_enter':
+      return { type: 'confirm_jail_enter' };
+    case 'choose_income_tax':
+      return { type: 'choose_income_tax', taxChoice: action.taxChoice, choice: action.taxChoice };
+    case 'acknowledge_card':
+      return { type: 'acknowledge_card' };
+    case 'roll_utility_dice':
+      return { type: 'roll_utility_dice' };
+    case 'build_house':
+    case 'mortgage_property':
+    case 'unmortgage_property':
+      return { type: action.type, tileIndex: action.tileIndex, tileId: action.tileIndex };
+    case 'sell_house':
+      return {
+        type: action.type,
+        tileIndex: action.tileIndex,
+        tileId: action.tileIndex,
+        ...(action.targetLevel !== undefined ? { targetLevel: action.targetLevel } : {}),
+      };
+    case 'resolve_mortgage_transfer':
+      return {
+        type: action.type,
+        transferId: action.transferId,
+        choice: action.choice,
+        ...(action.tileIndex !== undefined ? { tileIndex: action.tileIndex, tileId: action.tileIndex } : {}),
+      };
+    case 'propose_trade':
+      return {
+        ...action,
+        offerTileIds: action.offerTiles,
+        requestTileIds: action.requestTiles,
+      };
+    default:
+      return { ...action };
+  }
+}
 
 export function normalizeServerGameState(raw: unknown): MonopolyGameState | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -279,7 +431,7 @@ export function normalizeServerGameState(raw: unknown): MonopolyGameState | null
   const base = st as unknown as MonopolyGameState;
   const players = base.players.map((p) => ({
     ...p,
-    goojfCards: Array.isArray(p.goojfCards) ? p.goojfCards : [],
+    goojfCards: normalizeGoojfCards((p as unknown as Record<string, unknown>).goojfCards),
   }));
   const events = Array.isArray(base.events)
     ? base.events.map((ev) => ({
@@ -288,20 +440,87 @@ export function normalizeServerGameState(raw: unknown): MonopolyGameState | null
       }))
     : [];
 
+  const rawRules = (st.rules && typeof st.rules === 'object' ? st.rules : {}) as Record<string, unknown>;
+  const rawLimit = typeof rawRules.turnLimit === 'number' ? rawRules.turnLimit : 0;
+  const turnLimit: MonopolyTurnLimit =
+    rawLimit === 35 ? 35 : rawLimit === 60 ? 60 : rawLimit === 100 ? 100 : 0;
+  const rules: MonopolyGameState['rules'] = {
+    freeParkingPot: Boolean(rawRules.freeParkingPot),
+    doubleGoSalary: Boolean(rawRules.doubleGoSalary),
+    turnLimit,
+    incomeTaxChoice: Boolean(rawRules.incomeTaxChoice),
+    noRentInJail: Boolean(rawRules.noRentInJail),
+    skipAuctionOnDecline: Boolean(rawRules.skipAuctionOnDecline),
+    vietnamQuickWin: Boolean(rawRules.vietnamQuickWin),
+  };
+
+  let pendingJailEntry: PendingJailEntry | null = null;
+  if (st.pendingJailEntry && typeof st.pendingJailEntry === 'object') {
+    const pje = st.pendingJailEntry as Record<string, unknown>;
+    const rawSrc = String(pje.source ?? 'go_to_jail_tile');
+    const source: PendingJailEntry['source'] =
+      rawSrc === 'card' || rawSrc === 'three_doubles' ? rawSrc : 'go_to_jail_tile';
+    pendingJailEntry = {
+      playerId: String(pje.playerId ?? ''),
+      source,
+      reasonVi: String(pje.reasonVi ?? 'Lệnh vào Nhà Tù!'),
+      ...(typeof pje.reasonEn === 'string' ? { reasonEn: pje.reasonEn } : {}),
+      ...(typeof pje.cardId === 'string' && pje.cardId ? { cardId: pje.cardId } : {}),
+      goojfCount: typeof pje.goojfCount === 'number' ? pje.goojfCount : 1,
+    };
+  }
+
+  let pendingTaxChoice: PendingTaxChoice | null = null;
+  if (st.pendingTaxChoice && typeof st.pendingTaxChoice === 'object') {
+    const ptc = st.pendingTaxChoice as Record<string, unknown>;
+    pendingTaxChoice = {
+      playerId: String(ptc.playerId ?? ''),
+      tileIndex: typeof ptc.tileIndex === 'number' ? ptc.tileIndex : 4,
+      fixedAmount: typeof ptc.fixedAmount === 'number' ? ptc.fixedAmount : 2000,
+      percentAmount: typeof ptc.percentAmount === 'number' ? ptc.percentAmount : 1500,
+    };
+  }
+
+  const pendingUtilityRoll = Boolean(st.pendingUtilityRoll);
+
+  let phase = base.phase;
+  const curIdx = typeof base.currentPlayerIndex === 'number' ? base.currentPlayerIndex : 0;
+  const curPlayer = players[curIdx];
+  if (phase === 'pre_roll' && curPlayer?.inJail) {
+    phase = 'jail_decision';
+  } else if (phase === 'card_reveal' && pendingUtilityRoll) {
+    phase = 'utility_card_roll';
+  }
+
   let lastDrawnCard = base.lastDrawnCard ?? null;
   if (lastDrawnCard && lastDrawnCard.card) {
+    const rawDrawn = lastDrawnCard as unknown as Record<string, unknown>;
     const rawCard = lastDrawnCard.card as unknown as Record<string, unknown>;
     const cardId = typeof rawCard.id === 'string' ? rawCard.id : '';
     const localSpec = CARD_SPEC_BY_ID.get(cardId);
+    const wireSentiment =
+      normalizeSentiment(rawDrawn.sentiment) ?? normalizeSentiment(rawCard.sentiment);
+    const tileIndex =
+      typeof rawDrawn.tileIndex === 'number'
+        ? rawDrawn.tileIndex
+        : curPlayer?.position;
     if (localSpec) {
-      lastDrawnCard = { ...lastDrawnCard, card: localSpec };
+      lastDrawnCard = {
+        ...lastDrawnCard,
+        card: localSpec,
+        ...(tileIndex !== undefined ? { tileIndex } : {}),
+        sentiment: wireSentiment ?? localSpec.sentiment,
+      };
     } else if (typeof rawCard.titleVi !== 'string') {
       const title = typeof rawCard.title === 'string' ? rawCard.title : cardId;
       const desc = typeof rawCard.description === 'string' ? rawCard.description : '';
       lastDrawnCard = {
         ...lastDrawnCard,
+        ...(tileIndex !== undefined ? { tileIndex } : {}),
+        sentiment: wireSentiment ?? 'neutral',
         card: {
           ...lastDrawnCard.card,
+          sentiment: wireSentiment ?? 'neutral',
           titleVi: title,
           titleEn: title,
           titleJa: title,
@@ -313,10 +532,15 @@ export function normalizeServerGameState(raw: unknown): MonopolyGameState | null
     }
   }
 
-  return {
+  const normalized: MonopolyGameState = {
     ...base,
+    rules,
+    phase,
     players,
     properties: base.properties && typeof base.properties === 'object' ? base.properties : {},
+    pendingJailEntry,
+    pendingTaxChoice,
+    pendingUtilityRoll,
     pendingMortgageTransfers: Array.isArray(base.pendingMortgageTransfers)
       ? base.pendingMortgageTransfers
       : [],
@@ -328,6 +552,19 @@ export function normalizeServerGameState(raw: unknown): MonopolyGameState | null
     communityDiscard: Array.isArray(base.communityDiscard) ? base.communityDiscard : [],
     lastDrawnCard,
   };
+
+  if (normalized.lastDrawnCard && !normalized.lastDrawnCard.sentiment) {
+    normalized.lastDrawnCard = {
+      ...normalized.lastDrawnCard,
+      sentiment: resolveCardSentiment(
+        normalized,
+        normalized.lastDrawnCard.card,
+        normalized.lastDrawnCard.playerId,
+      ),
+    };
+  }
+
+  return normalized;
 }
 
 function extractGameStateFromRoomJson(raw: unknown): MonopolyGameState | null {
@@ -389,12 +626,13 @@ export async function postOnlineRoomAction(
   action: ActionPayload,
 ): Promise<MonopolyGameState | null> {
   if (!cfg.roomId) return null;
+  const wirePayload = serializeWireAction(action);
   const res = await fetch(
     `${cfg.apiBaseUrl}/api/minigames/monopoly/rooms/${encodeURIComponent(cfg.roomId)}/action`,
     {
       method: 'POST',
       headers: buildHeaders(cfg),
-      body: JSON.stringify(action),
+      body: JSON.stringify(wirePayload),
     },
   );
   if (!res.ok) throw new OnlineHttpError(res.status, `action_http_${res.status}`);
@@ -499,19 +737,42 @@ function getAudioContext(): AudioContext | null {
   }
 }
 
-export type SoundFxKind = 'dice' | 'cash' | 'build' | 'card' | 'gavel' | 'jail' | 'win';
+export type SoundFxKind =
+  | 'dice'
+  | 'cash'
+  | 'build'
+  | 'card'
+  | 'card_tile_glow'
+  | 'card_roulette_tick'
+  | 'card_positive'
+  | 'card_negative'
+  | 'jail_confirm_prompt'
+  | 'vn_quick_win'
+  | 'gavel'
+  | 'jail'
+  | 'win';
 
-export function playMonopolySound(kind: SoundFxKind, muted: boolean): void {
+export function playMonopolySound(kind: SoundFxKind, muted: boolean, pitchProgress = 0): void {
   if (muted) return;
   const ctx = getAudioContext();
   if (!ctx) return;
   try {
     const now = ctx.currentTime;
-    const playTone = (freq: number, start: number, dur: number, type: OscillatorType, gainVal: number) => {
+    const playTone = (
+      freq: number,
+      start: number,
+      dur: number,
+      type: OscillatorType,
+      gainVal: number,
+      endFreq?: number,
+    ) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = type;
       osc.frequency.setValueAtTime(freq, start);
+      if (endFreq !== undefined) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), start + dur);
+      }
       gain.gain.setValueAtTime(gainVal, start);
       gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
       osc.connect(gain);
@@ -533,6 +794,35 @@ export function playMonopolySound(kind: SoundFxKind, muted: boolean): void {
     } else if (kind === 'card') {
       playTone(520, now, 0.08, 'sine', 0.08);
       playTone(680, now + 0.05, 0.1, 'sine', 0.08);
+    } else if (kind === 'card_tile_glow') {
+      playTone(587, now, 0.14, 'sine', 0.08);
+      playTone(880, now + 0.08, 0.16, 'triangle', 0.09);
+      playTone(1174, now + 0.16, 0.24, 'sine', 0.09);
+    } else if (kind === 'card_roulette_tick') {
+      const clamped = Math.max(0, Math.min(1, pitchProgress));
+      const baseHz = 620 + clamped * 320;
+      playTone(baseHz, now, 0.032, 'triangle', 0.095, baseHz * 0.72);
+      playTone(baseHz * 1.5, now, 0.018, 'sine', 0.045);
+    } else if (kind === 'card_positive') {
+      playTone(523.25, now, 0.12, 'triangle', 0.1);
+      playTone(659.25, now + 0.07, 0.14, 'triangle', 0.1);
+      playTone(783.99, now + 0.14, 0.16, 'sine', 0.11);
+      playTone(987.77, now + 0.21, 0.2, 'sine', 0.11);
+      playTone(1174.66, now + 0.28, 0.34, 'sine', 0.12);
+    } else if (kind === 'card_negative') {
+      playTone(311.13, now, 0.18, 'sawtooth', 0.085, 293.66);
+      playTone(261.63, now + 0.14, 0.2, 'sawtooth', 0.085, 233.08);
+      playTone(220.0, now + 0.28, 0.32, 'sawtooth', 0.09, 174.61);
+      playTone(82, now + 0.06, 0.44, 'triangle', 0.14, 42);
+    } else if (kind === 'jail_confirm_prompt') {
+      playTone(330, now, 0.12, 'triangle', 0.11);
+      playTone(440, now + 0.13, 0.18, 'triangle', 0.11);
+    } else if (kind === 'vn_quick_win') {
+      playTone(523.25, now, 0.11, 'triangle', 0.12);
+      playTone(659.25, now + 0.1, 0.11, 'triangle', 0.12);
+      playTone(783.99, now + 0.2, 0.13, 'triangle', 0.12);
+      playTone(1046.5, now + 0.32, 0.2, 'sine', 0.14);
+      playTone(1318.5, now + 0.48, 0.38, 'sine', 0.14);
     } else if (kind === 'gavel') {
       playTone(160, now, 0.1, 'triangle', 0.16);
       playTone(130, now + 0.14, 0.12, 'triangle', 0.16);

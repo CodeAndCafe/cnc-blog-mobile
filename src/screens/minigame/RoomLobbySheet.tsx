@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useState } from '@lynx-js/react';
 
 import {
+  MONOPOLY_RULE_PRESETS,
   createMonopolyRoom,
   getMonopolyRoom,
   joinMonopolyRoom,
@@ -9,6 +10,8 @@ import {
   startMonopolyRoom,
   type MonopolyBotDifficulty,
   type MonopolyRoomSummary,
+  type MonopolyRuleMode,
+  type MonopolyRulePresetId,
   type MonopolyRulesConfig,
   type MonopolyTokenId,
 } from '../../api/minigames';
@@ -17,6 +20,31 @@ import { NavIcon } from '../../components/NavIcons';
 import type { TranslateFn } from '../../utils/time';
 
 export type RoomLobbyMode = 'create' | 'join';
+
+const LOBBY_PRESETS: ReadonlyArray<{ id: MonopolyRulePresetId; labelKey: string }> = [
+  { id: 'official', labelKey: 'minigame.presetOfficial' },
+  { id: 'classic_vn', labelKey: 'minigame.presetClassicVn' },
+  { id: 'zingplay_quick', labelKey: 'minigame.presetZingplay' },
+];
+
+function isLobbyPresetActive(
+  ruleMode: MonopolyRuleMode,
+  rules: MonopolyRulesConfig,
+  presetId: MonopolyRulePresetId,
+): boolean {
+  if (presetId === 'official') return ruleMode === 'official';
+  if (ruleMode !== 'house') return false;
+  const p = MONOPOLY_RULE_PRESETS[presetId];
+  return (
+    Boolean(rules.freeParkingPot) === Boolean(p.freeParkingPot) &&
+    Boolean(rules.doubleGoSalary) === Boolean(p.doubleGoSalary) &&
+    Boolean(rules.incomeTaxChoice) === Boolean(p.incomeTaxChoice) &&
+    Boolean(rules.noRentInJail) === Boolean(p.noRentInJail) &&
+    Boolean(rules.skipAuctionOnDecline) === Boolean(p.skipAuctionOnDecline) &&
+    Boolean(rules.vietnamQuickWin) === Boolean(p.vietnamQuickWin) &&
+    rules.turnLimit === p.turnLimit
+  );
+}
 
 export interface RoomLobbySheetProps {
   open: boolean;
@@ -28,7 +56,9 @@ export interface RoomLobbySheetProps {
   selectedToken: MonopolyTokenId;
   maxPlayers: number;
   botDifficulty: MonopolyBotDifficulty;
+  ruleMode?: MonopolyRuleMode;
   rules: MonopolyRulesConfig;
+  onApplyPreset?: (preset: MonopolyRulePresetId) => void;
   onCopyCode: (code: string) => Promise<boolean>;
   onLaunchOnlineRoom: (room: MonopolyRoomSummary) => void;
   onClose: () => void;
@@ -44,7 +74,9 @@ export const RoomLobbySheet = memo(function RoomLobbySheet({
   selectedToken,
   maxPlayers,
   botDifficulty,
+  ruleMode = 'official',
   rules,
+  onApplyPreset,
   onCopyCode,
   onLaunchOnlineRoom,
   onClose,
@@ -380,6 +412,41 @@ export const RoomLobbySheet = memo(function RoomLobbySheet({
 
             {mode === 'create' ? (
               <view className="minigame-lobby-create-pane">
+                {onApplyPreset && (
+                  <view className="minigame-config-block">
+                    <text className="minigame-config-label">{t('minigame.presetLabel')}</text>
+                    <view className="minigame-identity-actions">
+                      {LOBBY_PRESETS.map((preset) => {
+                        const active = isLobbyPresetActive(ruleMode, rules, preset.id);
+                        const label = t(preset.labelKey);
+                        return (
+                          <view
+                            key={preset.id}
+                            className={
+                              active
+                                ? 'minigame-toggle-pill minigame-toggle-pill--on'
+                                : 'minigame-toggle-pill'
+                            }
+                            accessibility-element={true}
+                            accessibility-label={label}
+                            accessibility-traits={active ? 'selected' : 'button'}
+                            bindtap={() => onApplyPreset(preset.id)}
+                          >
+                            <text
+                              className={
+                                active
+                                  ? 'minigame-toggle-text minigame-toggle-text--on'
+                                  : 'minigame-toggle-text'
+                              }
+                            >
+                              {label}
+                            </text>
+                          </view>
+                        );
+                      })}
+                    </view>
+                  </view>
+                )}
                 <text className="muted-text minigame-lobby-hint">
                   {t('minigame.playersCountValue', { count: maxPlayers })} ·{' '}
                   {t('minigame.fillWithBotsHint')}

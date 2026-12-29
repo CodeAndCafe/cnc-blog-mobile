@@ -1,0 +1,366 @@
+.minigame-game-switcher {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 5px;
+  border-radius: 16px;
+  background-color: var(--surface-control-tonal);
+  box-shadow: var(--tonal-specular-inset);
+}
+
+.minigame-game-tab {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1;
+  min-height: 44px;
+  padding: 6px 10px;
+  border-radius: 12px;
+  background-color: transparent;
+}
+
+.minigame-game-tab--active {
+  background-color: var(--surface-card);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+}
+
+.minigame-game-tab--gunny {
+  background-image: linear-gradient(135deg, #c2410c 0%, #ea580c 55%, #dc2626 100%);
+  box-shadow: 0 3px 10px rgba(220, 38, 38, 0.32);
+}
+
+.minigame-game-tab-text {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-05);
+}
+
+.minigame-game-tab-text--active {
+  color: var(--color-01);
+}
+
+.minigame-game-tab-text--gunny {
+  color: #ffffff;
+}
+
+.gunny-hero-banner {
+  background-color: #1f1429;
+}
+
+.gunny-hero-fallback {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  background-image: linear-gradient(135deg, #3b1024 0%, #9a3412 52%, #1d4ed8 100%);
+}
+
+.gunny-hero-scrim {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-image: linear-gradient(
+    180deg,
+    rgba(16, 12, 24, 0.12) 0%,
+    rgba(22, 14, 28, 0.48) 46%,
+    rgba(18, 10, 22, 0.92) 100%
+  );
+}
+
+.gunny-featured-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background-color: rgba(194, 65, 12, 0.86);
+}
+
+.gunny-featured-text {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.6px;
+  color: #fef08a;
+}
+
+.gunny-seg-btn--active {
+  background-color: #ea580c;
+}
+
+.gunny-seg-text--active {
+  color: #ffffff;
+}
+
+.gunny-chip-btn--active {
+  background-color: #ea580c;
+}
+
+.gunny-chip-text--active {
+  color: #ffffff;
+}
+
+.gunny-picker-scroll {
+  width: 100%;
+  height: 102px;
+}
+
+.gunny-picker-strip {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 8px;
+  padding-right: 8px;
+}
+
+.gunny-picker-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 92px;
+  min-width: 92px;
+  height: 94px;
+  padding: 8px 6px;
+  border-radius: 14px;
+  background-color: var(--surface-control-tonal);
+  border-width: 1.5px;
+  border-style: solid;
+  border-color: transparent;
+  flex-shrink: 0;
+}
+
+.gunny-picker-pill--active {
+  background-color: rgba(234, 88, 12, 0.14);
+  border-color: #ea580c;
+}
+
+.gunny-picker-name {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
+  color: var(--color-01);
+  text-align: center;
+  width: 80px;
+}
+
+.gunny-picker-name--active {
+  color: #c2410c;
+}
+
+.theme-dark .gunny-picker-name--active {
+  color: #fdba74;
+}
+
+.gunny-picker-thumb {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.gunny-picker-img {
+  width: 40px;
+  height: 40px;
+}
+
+.gunny-weapon-spec-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background-color: var(--surface-control-tonal);
+}
+
+.gunny-weapon-spec-chip {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--color-01);
+  padding: 2px 7px;
+  border-radius: 8px;
+  background-color: var(--surface-card);
+}
+
+.gunny-weapon-spec-pow {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #ea580c;
+  flex: 1;
+}
+
+.gunny-boss-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gunny-boss-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 14px;
+  background-color: var(--surface-control-tonal);
+  border-width: 1.5px;
+  border-style: solid;
+  border-color: transparent;
+}
+
+.gunny-boss-card--active {
+  background-color: rgba(220, 38, 38, 0.12);
+  border-color: #dc2626;
+}
+
+.gunny-boss-avatar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.gunny-boss-img {
+  width: 44px;
+  height: 44px;
+}
+
+.gunny-boss-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.gunny-boss-title-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gunny-boss-name {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--color-01);
+}
+
+.gunny-boss-hp-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: rgba(220, 38, 38, 0.18);
+}
+
+.gunny-boss-hp-text {
+  font-size: 11px;
+  font-weight: 700;
+  color: #dc2626;
+}
+
+.gunny-boss-sub {
+  font-size: 12px;
+  color: var(--color-05);
+}
+
+.gunny-boss-arena-note {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+}
+
+.gunny-map-scroll {
+  width: 100%;
+  height: 122px;
+}
+
+.gunny-map-strip {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 10px;
+  padding-right: 8px;
+}
+
+.gunny-map-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 136px;
+  padding: 6px;
+  border-radius: 14px;
+  background-color: var(--surface-control-tonal);
+  border-width: 1.5px;
+  border-style: solid;
+  border-color: transparent;
+  flex-shrink: 0;
+}
+
+.gunny-map-card--active {
+  background-color: rgba(234, 88, 12, 0.14);
+  border-color: #ea580c;
+}
+
+.gunny-map-thumb {
+  width: 122px;
+  height: 60px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.gunny-map-img {
+  width: 122px;
+  height: 60px;
+}
+
+.gunny-map-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--color-01);
+}
+
+.gunny-map-tag {
+  font-size: 11px;
+  color: var(--color-05);
+}
+
+.gunny-play-primary {
+  background-image: linear-gradient(135deg, #c2410c 0%, #ea580c 52%, #dc2626 100%);
+}
+
+.gunny-lobby-player-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.gunny-lobby-player-sub {
+  font-size: 11.5px;
+  color: var(--color-05);
+}

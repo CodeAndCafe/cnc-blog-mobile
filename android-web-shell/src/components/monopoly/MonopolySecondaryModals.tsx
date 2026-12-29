@@ -171,6 +171,8 @@ export const TradeModal = memo(function TradeModal({
   const [requestCash, setRequestCash] = useState<number>(0);
   const [offerTiles, setOfferTiles] = useState<number[]>([]);
   const [requestTiles, setRequestTiles] = useState<number[]>([]);
+  const [offerGoojf, setOfferGoojf] = useState<number>(0);
+  const [requestGoojf, setRequestGoojf] = useState<number>(0);
 
   // Incoming trade takes precedence
   if (state.phase === 'trade_pending' && state.activeTrade) {
@@ -195,6 +197,7 @@ export const TradeModal = memo(function TradeModal({
                 {tr.offerTiles.length > 0
                   ? ` + ${tr.offerTiles.map((i) => getTileSpec(i).shortNameVi).join(', ')}`
                   : ''}
+                {tr.offerGoojf > 0 ? ` + ${tr.offerGoojf} Thẻ Miễn Tù` : ''}
               </strong>
             </div>
             <div className="mp-deed-meta-row">
@@ -204,6 +207,7 @@ export const TradeModal = memo(function TradeModal({
                 {tr.requestTiles.length > 0
                   ? ` + ${tr.requestTiles.map((i) => getTileSpec(i).shortNameVi).join(', ')}`
                   : ''}
+                {tr.requestGoojf > 0 ? ` + ${tr.requestGoojf} Thẻ Miễn Tù` : ''}
               </strong>
             </div>
           </div>
@@ -280,6 +284,7 @@ export const TradeModal = memo(function TradeModal({
                 onClick={() => {
                   setTargetId(o.id);
                   setRequestTiles([]);
+                  setRequestGoojf(0);
                 }}
               >
                 {o.displayName} ({formatVndK(o.cash)})
@@ -309,6 +314,22 @@ export const TradeModal = memo(function TradeModal({
                 </button>
               ))}
             </div>
+            {me.goojfCards.length > 0 && (
+              <div className="mp-trade-goojf-row">
+                <span>🔑 Thẻ Ra Tù Miễn Phí ({me.goojfCards.length})</span>
+                <div className="mp-trade-goojf-ctrls">
+                  <button
+                    type="button"
+                    className={offerGoojf > 0 ? 'mp-chip mp-chip--active' : 'mp-chip'}
+                    onClick={() =>
+                      setOfferGoojf((prev) => (prev >= me.goojfCards.length ? 0 : prev + 1))
+                    }
+                  >
+                    {offerGoojf > 0 ? `Đưa ${offerGoojf} thẻ` : '+ Thêm Thẻ Miễn Tù'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="mp-trade-section">
@@ -335,6 +356,22 @@ export const TradeModal = memo(function TradeModal({
                 </button>
               ))}
             </div>
+            {target.goojfCards.length > 0 && (
+              <div className="mp-trade-goojf-row">
+                <span>🔑 Thẻ Ra Tù Miễn Phí ({target.goojfCards.length})</span>
+                <div className="mp-trade-goojf-ctrls">
+                  <button
+                    type="button"
+                    className={requestGoojf > 0 ? 'mp-chip mp-chip--active' : 'mp-chip'}
+                    onClick={() =>
+                      setRequestGoojf((prev) => (prev >= target.goojfCards.length ? 0 : prev + 1))
+                    }
+                  >
+                    {requestGoojf > 0 ? `Xin ${requestGoojf} thẻ` : '+ Xin Thẻ Miễn Tù'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -346,7 +383,9 @@ export const TradeModal = memo(function TradeModal({
               offerCash === 0 &&
               requestCash === 0 &&
               offerTiles.length === 0 &&
-              requestTiles.length === 0
+              requestTiles.length === 0 &&
+              offerGoojf === 0 &&
+              requestGoojf === 0
             }
             onClick={() => {
               onAction({
@@ -356,8 +395,8 @@ export const TradeModal = memo(function TradeModal({
                 requestCash,
                 offerTiles,
                 requestTiles,
-                offerGoojf: 0,
-                requestGoojf: 0,
+                offerGoojf: Math.min(offerGoojf, me.goojfCards.length),
+                requestGoojf: Math.min(requestGoojf, target.goojfCards.length),
               });
               onClose();
             }}

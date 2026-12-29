@@ -4,15 +4,20 @@ import {
   OWNABLE_TILE_INDICES,
   formatVndK,
   getTileSpec,
+  resolveCardSentiment,
 } from './boardData';
 import {
   calculateTileRent,
   computeFinalStandings,
+  computePlayerNetWorth,
+  countOwnedRailroads,
+  countPlayerMonopolies,
   getActivePlayers,
   getCurrentPlayer,
   getPlayerById,
   nowIso,
   pushEvent,
+  returnGoojfToOriginDeck,
   type RngProvider,
 } from './MonopolyEngineHelpers';
 import type {
@@ -21,8 +26,54 @@ import type {
   MonopolyGameState,
   PendingCreditorShare,
   PendingDebt,
+  PendingJailEntry,
   PlayerState,
 } from './monopolyTypes';
+
+export function checkVietnamQuickWin(
+  state: MonopolyGameState,
+  candidatePlayerId: string | null | undefined,
+): boolean {
+  if (!state.rules.vietnamQuickWin || !candidatePlayerId || state.phase === 'game_over') {
+    return false;
+  }
+  const player = getPlayerById(state, candidatePlayerId);
+  if (!player || player.bankrupt) return false;
+  const monopolies = countPlayerMonopolies(state, candidatePlayerId);
+  const railroads = countOwnedRailroads(state, candidatePlayerId);
+  if (monopolies < 3 && railroads < 4) return false;
+
+  const reasonVi =
+    monopolies >= 3 ? 'sở hữu đủ 3 Bộ Màu Độc Quyền' : 'sở hữu trọn 4 Nhà Ga Xuyên Việt';
+  const reasonEn =
+    monopolies >= 3 ? 'owning 3 complete Color Monopolies' : 'owning all 4 Railroads';
+  state.phase = 'game_over';
+  state.pendingBuyTileIndex = null;
+  state.pendingJailEntry = null;
+  state.pendingTaxChoice = null;
+  state.pendingUtilityRoll = false;
+  state.pendingUtilityTileIndex = null;
+  state.activeAuction = null;
+  state.activeTrade = null;
+  state.standings = computeFinalStandings(state, candidatePlayerId);
+  state.winnerId = candidatePlayerId;
+  state.finishedAt = nowIso();
+  pushEvent(
+    state,
+    'vietnam_quick_win',
+    `THẮNG NHANH! ${player.displayName} chiến thắng lập tức nhờ ${reasonVi}!`,
+    `QUICK WIN! ${player.displayName} wins immediately by ${reasonEn}!`,
+    { actorId: candidatePlayerId },
+  );
+  pushEvent(
+    state,
+    'game_over',
+    `${player.displayName} trở thành Tỷ Phú số 1 Việt Nam (${reasonVi})!`,
+    `${player.displayName} wins the match (${reasonEn})!`,
+    { actorId: candidatePlayerId },
+  );
+  return true;
+}
 
 export function finalizeGameIfOver(state: MonopolyGameState): boolean {
   const active = getActivePlayers(state);
@@ -50,13 +101,39 @@ export function sendPlayerToJail(
   player: PlayerState,
   reasonVi: string,
   reasonEn: string,
+  source: PendingJailEntry['source'] = 'go_to_jail_tile',
+  cardId?: string,
 ): void {
-  player.position = MONOPOLY_CONSTANTS.JAIL_TILE;
-  player.inJail = true;
-  player.jailTurns = 0;
   player.doublesCount = 0;
   state.canRollAgain = false;
   state.hasRolledThisTurn = true;
+  state.pendingBuyTileIndex = null;
+
+  // NEVER auto-consume Get Out of Jail Free! Pause in jail_entry_confirm for explicit player choice.
+  if (player.goojfCards.length > 0) {
+    state.pendingJailEntry = {
+      playerId: player.id,
+      source,
+      reasonVi,
+      reasonEn,
+      ...(cardId ? { cardId } : {}),
+      goojfCount: player.goojfCards.length,
+    };
+    state.phase = 'jail_entry_confirm';
+    pushEvent(
+      state,
+      'jail_entry_prompt',
+      `${reasonVi} (${player.displayName} có thể chọn dùng Thẻ Ra Tù Miễn Phí ngay hoặc giữ lại)`,
+      `${reasonEn} (${player.displayName} may choose to use a Get Out of Jail Free card now or keep it)`,
+      { actorId: player.id, tileIndex: player.position, ...(cardId ? { cardId } : {}) },
+    );
+    return;
+  }
+
+  player.position = MONOPOLY_CONSTANTS.JAIL_TILE;
+  player.inJail = true;
+  player.jailTurns = 0;
+  state.pendingJailEntry = null;
   state.phase = 'turn_end';
   pushEvent(state, 'sent_to_jail', reasonVi, reasonEn, {
     actorId: player.id,
@@ -202,6 +279,7 @@ export function resolveTileLanding(
       player,
       `${player.displayName} vào ô Vào Tù!`,
       `${player.displayName} landed on Go To Jail!`,
+      'go_to_jail_tile',
     );
     return;
   }
@@ -222,6 +300,25 @@ export function resolveTileLanding(
     return;
   }
   if (tile.type === 'tax') {
+    if (tile.index === 4 && state.rules.incomeTaxChoice) {
+      const fixedAmount = tile.taxAmount ?? 2000;
+      const percentAmount = Math.round(computePlayerNetWorth(state, player.id) * 0.1);
+      state.pendingTaxChoice = {
+        playerId: player.id,
+        tileIndex: tile.index,
+        fixedAmount,
+        percentAmount,
+      };
+      state.phase = 'tax_choice';
+      pushEvent(
+        state,
+        'tax_choice_prompt',
+        `${player.displayName} chọn cách nộp Thuế Thu Nhập: cố định ${formatVndK(fixedAmount)} hoặc 10% (${formatVndK(percentAmount)}).`,
+        `${player.displayName} must choose Income Tax: fixed ${formatVndK(fixedAmount)} or 10% (${formatVndK(percentAmount)}).`,
+        { actorId: player.id, tileIndex: tile.index },
+      );
+      return;
+    }
     const tax = tile.taxAmount ?? 1000;
     const paid = chargePlayerOrCreateDebt(
       state,
@@ -246,14 +343,15 @@ export function resolveTileLanding(
   }
   if (tile.type === 'chance' || tile.type === 'community_chest') {
     const card = drawCardFromDeck(state, tile.type, rng);
-    state.lastDrawnCard = { card, playerId: player.id };
+    const sentiment = resolveCardSentiment(state, card, player.id);
+    state.lastDrawnCard = { card, playerId: player.id, tileIndex: tile.index, sentiment };
     state.phase = 'card_reveal';
     pushEvent(
       state,
       'card_drawn',
       `${player.displayName} rút thẻ ${tile.nameVi}: ${card.titleVi}`,
       `${player.displayName} drew ${tile.nameEn}: ${card.titleEn}`,
-      { actorId: player.id, cardId: card.id, tileIndex: tile.index },
+      { actorId: player.id, cardId: card.id, tileIndex: tile.index, deck: tile.type, sentiment },
     );
     return;
   }
@@ -273,16 +371,35 @@ export function resolveTileLanding(
     return;
   }
 
-  let chanceUtilityRollSum: number | undefined;
-  if (options?.fromChanceUtility && tile.type === 'utility') {
-    chanceUtilityRollSum = rng.rollDie() + rng.rollDie();
+  const owner = getPlayerById(state, prop.ownerId);
+  if (!owner || owner.bankrupt) {
+    advancePhaseAfterLanding(state);
+    return;
   }
+
+  if (state.rules.noRentInJail && owner.inJail) {
+    pushEvent(
+      state,
+      'rent_waived',
+      `${owner.displayName} đang ở trong Tù: miễn tiền thuê tại ${tile.nameVi}!`,
+      `${owner.displayName} is in Jail: rent waived at ${tile.nameEn}!`,
+      { actorId: player.id, targetId: owner.id, tileIndex: tile.index, amount: 0 },
+    );
+    advancePhaseAfterLanding(state);
+    return;
+  }
+
+  if (options?.fromChanceUtility && tile.type === 'utility') {
+    state.pendingUtilityRoll = true;
+    state.pendingUtilityTileIndex = tile.index;
+    state.phase = 'utility_card_roll';
+    return;
+  }
+
   const rent = calculateTileRent(state, tile.index, diceSum, {
     doubleRailroadRent: options?.doubleRailroadRent,
-    chanceUtilityRollSum,
   });
-  const owner = getPlayerById(state, prop.ownerId);
-  if (rent <= 0 || !owner || owner.bankrupt) {
+  if (rent <= 0) {
     advancePhaseAfterLanding(state);
     return;
   }
@@ -412,6 +529,8 @@ export function executeCardEffect(state: MonopolyGameState, rng: RngProvider): v
         player,
         `${player.displayName} vào thẳng Nhà Tù theo lệnh thẻ!`,
         `${player.displayName} sent directly to Jail by card!`,
+        'card',
+        card.id,
       );
       return;
     case 'collect_bank':
@@ -551,6 +670,10 @@ export function advanceTurnToNextPlayer(state: MonopolyGameState): void {
   state.hasRolledThisTurn = false;
   state.lastDiceWasDoubles = false;
   state.pendingBuyTileIndex = null;
+  state.pendingJailEntry = null;
+  state.pendingTaxChoice = null;
+  state.pendingUtilityRoll = false;
+  state.pendingUtilityTileIndex = null;
   const nextPlayer = state.players[nextIdx];
   nextPlayer.doublesCount = 0;
   if (finalizeGameIfOver(state)) return;
@@ -607,6 +730,7 @@ export function handleBankruptcy(state: MonopolyGameState, debtor: PlayerState):
       { actorId: debtor.id, targetId: creditor.id },
     );
     if (finalizeGameIfOver(state)) return;
+    if (checkVietnamQuickWin(state, creditor.id)) return;
     if (state.pendingMortgageTransfers.length > 0) {
       state.phaseBeforeInterrupt =
         state.pendingDebtQueue && state.pendingDebtQueue.length > 0 ? 'debt_resolution' : 'turn_end';
@@ -652,8 +776,7 @@ export function handleBankruptcy(state: MonopolyGameState, debtor: PlayerState):
   }
   debtor.cash = 0;
   for (const deck of debtor.goojfCards) {
-    if (deck === 'chance') state.chanceDiscard.push('CH10');
-    else state.communityDiscard.push('CC05');
+    returnGoojfToOriginDeck(state, deck);
   }
   debtor.goojfCards = [];
 

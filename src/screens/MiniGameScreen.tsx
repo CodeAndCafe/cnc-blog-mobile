@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from '@lynx-js/react';
 
 import {
+  MONOPOLY_RULE_PRESETS,
   claimGuestSessionToAccount,
   createFallbackGuestProfile,
   createMonopolyRoom,
@@ -24,17 +25,24 @@ import {
   type MonopolyLeaderboardSort,
   type MonopolyRoomSummary,
   type MonopolyRuleMode,
+  type MonopolyRulePresetId,
   type MonopolyRulesConfig,
   type MonopolyTokenId,
+  type MonopolyTurnLimit,
 } from '../api/minigames';
 import { LynxInput } from '../components/LynxInput';
 import { NavIcon } from '../components/NavIcons';
 import { useSuppressSnowfallOnSurface } from '../lib/snowfallSurface';
 import { useAuth, useNavigation, useThemeLocale } from '../store/AppContext';
+import { GunnyHubCard } from './minigame/GunnyHubCard';
+import { GunnyLeaderboardSection } from './minigame/GunnyLeaderboardSection';
+import { GunnyLobbySheet } from './minigame/GunnyLobbySheet';
 import { LeaderboardSection } from './minigame/LeaderboardSection';
 import { MiniGameHubCard } from './minigame/MiniGameHubCard';
 import { RoomLobbySheet, type RoomLobbyMode } from './minigame/RoomLobbySheet';
+import { useGunnyHubState } from './minigame/useGunnyHubState';
 import './minigame/MiniGameScreen.scss';
+import './minigame/GunnyHub.scss';
 
 function getAvatarInitials(name: string): string {
   const clean = name.trim();
@@ -71,9 +79,7 @@ export function MiniGameScreen() {
   const [botDifficulty, setBotDifficulty] = useState<MonopolyBotDifficulty>('medium');
   const [ruleMode, setRuleMode] = useState<MonopolyRuleMode>('official');
   const [houseRules, setHouseRules] = useState<MonopolyRulesConfig>({
-    freeParkingPot: true,
-    doubleGoSalary: false,
-    turnLimit: 0,
+    ...MONOPOLY_RULE_PRESETS.classic_vn,
   });
   const [launching, setLaunching] = useState(false);
 
@@ -88,6 +94,7 @@ export function MiniGameScreen() {
 
   const [lobbyOpen, setLobbyOpen] = useState(false);
   const [lobbyMode, setLobbyMode] = useState<RoomLobbyMode>('create');
+  const [activeGame, setActiveGame] = useState<'monopoly' | 'gunny'>('monopoly');
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -124,6 +131,31 @@ export function MiniGameScreen() {
 
   const effectiveGuestToken = auth.isLoggedIn ? null : guestProfile?.guestToken || readStoredGuestToken();
 
+  const selfDisplayName = auth.isLoggedIn
+    ? auth.user?.fullName?.trim() || auth.user?.username?.trim() || t('minigame.memberBadge')
+    : guestProfile?.displayName || t('minigame.guestBadge');
+
+  const selfPlayerId = auth.isLoggedIn
+    ? auth.userId || auth.user?.id || 'member-self'
+    : guestProfile?.id || 'guest-self';
+
+  const gunny = useGunnyHubState({
+    active: activeGame === 'gunny',
+    mountedRef,
+    isLoggedIn: auth.isLoggedIn,
+    authToken: auth.token,
+    effectiveGuestToken,
+    guestProfile,
+    setGuestProfile,
+    selfDisplayName,
+    selfPlayerId,
+    locale,
+    theme,
+    themePreset,
+    t,
+    setStatusNote,
+  });
+
   const fetchLeaderboard = useCallback(async () => {
     'background only';
     setLbLoading(true);
@@ -154,43 +186,74 @@ export function MiniGameScreen() {
     void fetchLeaderboard();
   }, [fetchLeaderboard]);
 
-  // Listen for Monopoly overlay close / match completion events from host shell
+  // Listen for Monopoly & Gunny overlay close / match completion events from host shell
   useEffect(() => {
     'background only';
     return subscribeMinigameHostEvents({
-      onClosed: () => {
+      onClosed: (payload) => {
+        if (payload?.game === 'gunny') {
+          gunny.handleClosedEvent();
+          return;
+        }
         setLocalStats(readLocalMonopolyStats());
         void fetchLeaderboard();
       },
       onScoreUpdated: (evt) => {
+        if (evt.game === 'gunny') {
+          gunny.handleScoreEvent(evt);
+          return;
+        }
         const updated = recordLocalMonopolyResult(evt);
         setLocalStats(updated);
         void fetchLeaderboard();
       },
     });
-  }, [fetchLeaderboard]);
+  }, [fetchLeaderboard, gunny.handleClosedEvent, gunny.handleScoreEvent]);
 
   // Register Android back button when lobby sheet is open
   useEffect(() => {
-    if (!lobbyOpen) return;
+    if (!lobbyOpen && !gunny.lobbyOpen) return;
     return registerBackHandler('minigame-lobby-sheet', 45, () => {
       setLobbyOpen(false);
+      gunny.setLobbyOpen(false);
       return true;
     });
-  }, [lobbyOpen, registerBackHandler]);
+  }, [lobbyOpen, gunny.lobbyOpen, gunny.setLobbyOpen, registerBackHandler]);
 
   const activeRules: MonopolyRulesConfig =
     ruleMode === 'official'
-      ? { freeParkingPot: false, doubleGoSalary: false, turnLimit: 0 }
+      ? { ...MONOPOLY_RULE_PRESETS.official }
       : houseRules;
 
-  const selfDisplayName = auth.isLoggedIn
-    ? auth.user?.fullName?.trim() || auth.user?.username?.trim() || t('minigame.memberBadge')
-    : guestProfile?.displayName || t('minigame.guestBadge');
+  const handleApplyRulePreset = useCallback((presetId: MonopolyRulePresetId) => {
+    if (presetId === 'official') {
+      setRuleMode('official');
+      return;
+    }
+    setRuleMode('house');
+    setHouseRules({ ...MONOPOLY_RULE_PRESETS[presetId] });
+  }, []);
 
-  const selfPlayerId = auth.isLoggedIn
-    ? auth.userId || auth.user?.id || 'member-self'
-    : guestProfile?.id || 'guest-self';
+  const handleToggleRuleFlag = useCallback(
+    (
+      key:
+        | 'freeParkingPot'
+        | 'doubleGoSalary'
+        | 'incomeTaxChoice'
+        | 'noRentInJail'
+        | 'skipAuctionOnDecline'
+        | 'vietnamQuickWin',
+    ) => {
+      setRuleMode('house');
+      setHouseRules((prev) => ({ ...prev, [key]: !prev[key] }));
+    },
+    [],
+  );
+
+  const handleSelectTurnLimit = useCallback((limit: MonopolyTurnLimit) => {
+    setRuleMode('house');
+    setHouseRules((prev) => ({ ...prev, turnLimit: limit }));
+  }, []);
 
   const handleStartEditGuestName = useCallback(() => {
     setGuestNameDraft(guestProfile?.displayName || '');
@@ -506,6 +569,72 @@ export function MiniGameScreen() {
             )}
           </view>
 
+          {/* 2-Game Switcher Strip: Ai Là Tỷ Phú? | Gunny II */}
+          <view className="minigame-game-switcher">
+            <view
+              className={
+                activeGame === 'monopoly'
+                  ? 'minigame-game-tab minigame-game-tab--active'
+                  : 'minigame-game-tab'
+              }
+              accessibility-element={true}
+              accessibility-label={t('minigame.switchMonopoly')}
+              accessibility-traits={activeGame === 'monopoly' ? 'selected' : 'button'}
+              bindtap={() => {
+                setActiveGame('monopoly');
+                setStatusNote(null);
+              }}
+            >
+              <NavIcon
+                name="dice"
+                size={16}
+                color={activeGame === 'monopoly' ? 'var(--color-01)' : 'var(--color-05)'}
+              />
+              <text
+                className={
+                  activeGame === 'monopoly'
+                    ? 'minigame-game-tab-text minigame-game-tab-text--active'
+                    : 'minigame-game-tab-text'
+                }
+                text-maxline="1"
+              >
+                {t('minigame.switchMonopoly')}
+              </text>
+            </view>
+
+            <view
+              className={
+                activeGame === 'gunny'
+                  ? 'minigame-game-tab minigame-game-tab--gunny'
+                  : 'minigame-game-tab'
+              }
+              accessibility-element={true}
+              accessibility-label={t('minigame.switchGunny')}
+              accessibility-traits={activeGame === 'gunny' ? 'selected' : 'button'}
+              bindtap={() => {
+                setActiveGame('gunny');
+                setStatusNote(null);
+              }}
+            >
+              <NavIcon
+                name="star"
+                size={16}
+                color={activeGame === 'gunny' ? '#fef08a' : 'var(--color-05)'}
+                filled={activeGame === 'gunny'}
+              />
+              <text
+                className={
+                  activeGame === 'gunny'
+                    ? 'minigame-game-tab-text minigame-game-tab-text--gunny'
+                    : 'minigame-game-tab-text'
+                }
+                text-maxline="1"
+              >
+                {t('minigame.switchGunny')}
+              </text>
+            </view>
+          </view>
+
           {statusNote && (
             <view
               className={
@@ -526,62 +655,113 @@ export function MiniGameScreen() {
             </view>
           )}
 
-          {/* Featured Collector's Card: Ai Là Tỷ Phú? */}
-          <MiniGameHubCard
-            t={t}
-            locale={locale}
-            selectedToken={selectedToken}
-            onSelectToken={setSelectedToken}
-            playerCount={playerCount}
-            onSelectPlayerCount={setPlayerCount}
-            botDifficulty={botDifficulty}
-            onSelectDifficulty={setBotDifficulty}
-            ruleMode={ruleMode}
-            onSelectRuleMode={setRuleMode}
-            rules={activeRules}
-            onToggleFreeParking={() =>
-              setHouseRules((prev) => ({ ...prev, freeParkingPot: !prev.freeParkingPot }))
-            }
-            onToggleDoubleGo={() =>
-              setHouseRules((prev) => ({ ...prev, doubleGoSalary: !prev.doubleGoSalary }))
-            }
-            onSelectTurnLimit={(limit) =>
-              setHouseRules((prev) => ({ ...prev, turnLimit: limit }))
-            }
-            launching={launching}
-            onPlaySoloAi={() => {
-              void handlePlaySoloAi();
-            }}
-            onOpenCreateRoom={() => {
-              setLobbyMode('create');
-              setLobbyOpen(true);
-            }}
-            onOpenJoinRoom={() => {
-              setLobbyMode('join');
-              setLobbyOpen(true);
-            }}
-          />
+          {activeGame === 'monopoly' ? (
+            <>
+              {/* Featured Collector's Card: Ai Là Tỷ Phú? */}
+              <MiniGameHubCard
+                t={t}
+                locale={locale}
+                selectedToken={selectedToken}
+                onSelectToken={setSelectedToken}
+                playerCount={playerCount}
+                onSelectPlayerCount={setPlayerCount}
+                botDifficulty={botDifficulty}
+                onSelectDifficulty={setBotDifficulty}
+                ruleMode={ruleMode}
+                onSelectRuleMode={setRuleMode}
+                rules={activeRules}
+                onApplyPreset={handleApplyRulePreset}
+                onToggleRuleFlag={handleToggleRuleFlag}
+                onSelectTurnLimit={handleSelectTurnLimit}
+                launching={launching}
+                onPlaySoloAi={() => {
+                  void handlePlaySoloAi();
+                }}
+                onOpenCreateRoom={() => {
+                  setLobbyMode('create');
+                  setLobbyOpen(true);
+                }}
+                onOpenJoinRoom={() => {
+                  setLobbyMode('join');
+                  setLobbyOpen(true);
+                }}
+              />
 
-          {/* Bảng Xếp Hạng Tỷ Phú */}
-          <LeaderboardSection
-            t={t}
-            entries={lbEntries}
-            myEntry={lbMyEntry}
-            localStats={localStats}
-            selfDisplayName={selfDisplayName}
-            selfIsGuest={!auth.isLoggedIn}
-            filter={lbFilter}
-            onChangeFilter={setLbFilter}
-            ruleMode={lbRuleMode}
-            onChangeRuleMode={setLbRuleMode}
-            sort={lbSort}
-            onChangeSort={setLbSort}
-            loading={lbLoading}
-            error={lbError}
-            onRefresh={() => {
-              void fetchLeaderboard();
-            }}
-          />
+              {/* Bảng Xếp Hạng Tỷ Phú */}
+              <LeaderboardSection
+                t={t}
+                entries={lbEntries}
+                myEntry={lbMyEntry}
+                localStats={localStats}
+                selfDisplayName={selfDisplayName}
+                selfIsGuest={!auth.isLoggedIn}
+                filter={lbFilter}
+                onChangeFilter={setLbFilter}
+                ruleMode={lbRuleMode}
+                onChangeRuleMode={setLbRuleMode}
+                sort={lbSort}
+                onChangeSort={setLbSort}
+                loading={lbLoading}
+                error={lbError}
+                onRefresh={() => {
+                  void fetchLeaderboard();
+                }}
+              />
+            </>
+          ) : (
+            <>
+              {/* Featured Artillery Card: Gunny II: Huyền Thoại Gà */}
+              <GunnyHubCard
+                t={t}
+                locale={locale}
+                mode={gunny.mode}
+                onSelectMode={gunny.setMode}
+                weaponId={gunny.weaponId}
+                onSelectWeapon={gunny.setWeaponId}
+                avatarId={gunny.avatarId}
+                onSelectAvatar={gunny.setAvatarId}
+                mapId={gunny.mapId}
+                onSelectMap={gunny.setMapId}
+                bossId={gunny.bossId}
+                onSelectBoss={gunny.setBossId}
+                teamSize={gunny.teamSize}
+                onSelectTeamSize={gunny.setTeamSize}
+                botDifficulty={gunny.botDifficulty}
+                onSelectDifficulty={gunny.setBotDifficulty}
+                launching={gunny.launching}
+                onLaunchBattle={() => {
+                  void gunny.handleLaunchBattle();
+                }}
+                onOpenCreateRoom={() => {
+                  gunny.setLobbyMode('create');
+                  gunny.setLobbyOpen(true);
+                }}
+                onOpenJoinRoom={() => {
+                  gunny.setLobbyMode('join');
+                  gunny.setLobbyOpen(true);
+                }}
+              />
+
+              {/* Gunny II Hall of Fame Leaderboard */}
+              <GunnyLeaderboardSection
+                t={t}
+                entries={gunny.lbEntries}
+                myEntry={gunny.lbMyEntry}
+                localStats={gunny.localStats}
+                selfDisplayName={selfDisplayName}
+                selfIsGuest={!auth.isLoggedIn}
+                filter={gunny.lbFilter}
+                onChangeFilter={gunny.setLbFilter}
+                sort={gunny.lbSort}
+                onChangeSort={gunny.setLbSort}
+                loading={gunny.lbLoading}
+                error={gunny.lbError}
+                onRefresh={() => {
+                  void gunny.fetchLeaderboard();
+                }}
+              />
+            </>
+          )}
         </view>
       </scroll-view>
 
@@ -595,12 +775,36 @@ export function MiniGameScreen() {
         selectedToken={selectedToken}
         maxPlayers={playerCount}
         botDifficulty={botDifficulty}
+        ruleMode={ruleMode}
         rules={activeRules}
+        onApplyPreset={handleApplyRulePreset}
         onCopyCode={copyTextToClipboard}
         onLaunchOnlineRoom={(room) => {
           void handleLaunchOnlineRoom(room);
         }}
         onClose={() => setLobbyOpen(false)}
+      />
+
+      <GunnyLobbySheet
+        open={gunny.lobbyOpen}
+        initialMode={gunny.lobbyMode}
+        t={t}
+        locale={locale}
+        authToken={auth.token}
+        guestToken={effectiveGuestToken}
+        selfPlayerId={selfPlayerId}
+        gameMode={gunny.mode}
+        mapId={gunny.mapId}
+        bossId={gunny.bossId}
+        weaponId={gunny.weaponId}
+        avatarId={gunny.avatarId}
+        teamSize={gunny.teamSize}
+        botDifficulty={gunny.botDifficulty}
+        onCopyCode={copyTextToClipboard}
+        onLaunchOnlineRoom={(room) => {
+          void gunny.handleLaunchOnlineRoom(room);
+        }}
+        onClose={() => gunny.setLobbyOpen(false)}
       />
     </>
   );

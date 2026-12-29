@@ -10,7 +10,7 @@ import type { LocaleCode, ThemeMode } from '../../../shell/shellTypes';
 import { BOARD_TILES, getTileName } from '../boardData';
 import { hitTestTileFromNorm, isInCenterDiceZone } from '../monopolyBoardMath';
 import { getMonopolyStrings } from '../monopolyStrings';
-import type { MonopolyGameState } from '../monopolyTypes';
+import type { CardDeckType, CardSentiment, GameSpeed, MonopolyGameState } from '../monopolyTypes';
 import { Board3DSimulation, worldXZToNorm } from './mobileBoard3dSim';
 import { MobileCanvas3dFallback } from './mobileCanvas3dFallback';
 import { MobileWebglScene } from './mobileWebglScene';
@@ -24,6 +24,9 @@ export interface MobileBoardWebGL3DProps {
   onSelectTile: (tileIndex: number) => void;
   isRollingDice: boolean;
   diceRollNonce?: number;
+  gameSpeed?: GameSpeed;
+  cardSpotlight?: { tileIndex: number; deck: CardDeckType; nonce: number } | null;
+  cardMoodBurst?: { tileIndex: number; sentiment: CardSentiment; nonce: number } | null;
   canQuickRoll: boolean;
   onQuickRoll: () => void;
   resetSignal?: number;
@@ -47,6 +50,9 @@ const MobileBoardWebGL3D = memo(function MobileBoardWebGL3D({
   onSelectTile,
   isRollingDice,
   diceRollNonce = 0,
+  gameSpeed = 'normal',
+  cardSpotlight = null,
+  cardMoodBurst = null,
   canQuickRoll,
   onQuickRoll,
   resetSignal = 0,
@@ -103,6 +109,26 @@ const MobileBoardWebGL3D = memo(function MobileBoardWebGL3D({
     simRef.current?.syncState(state, reducedMotion);
     markDirtyAndWake();
   }, [state, locale, theme, selectedTileIndex, markDirtyAndWake]);
+
+  useEffect(() => {
+    simRef.current?.setGameSpeed(gameSpeed);
+  }, [gameSpeed]);
+
+  const lastSpotNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!cardSpotlight || cardSpotlight.nonce === lastSpotNonceRef.current) return;
+    lastSpotNonceRef.current = cardSpotlight.nonce;
+    simRef.current?.triggerCardSpotlight(cardSpotlight.tileIndex, cardSpotlight.deck);
+    markDirtyAndWake();
+  }, [cardSpotlight, markDirtyAndWake]);
+
+  const lastMoodNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!cardMoodBurst || cardMoodBurst.nonce === lastMoodNonceRef.current) return;
+    lastMoodNonceRef.current = cardMoodBurst.nonce;
+    simRef.current?.triggerCardMoodBurst(cardMoodBurst.tileIndex, cardMoodBurst.sentiment);
+    markDirtyAndWake();
+  }, [cardMoodBurst, markDirtyAndWake]);
 
   // Trigger 3D dice tumble on local or remote SSE roll triggers
   useEffect(() => {

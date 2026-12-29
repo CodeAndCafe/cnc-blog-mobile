@@ -1,10 +1,12 @@
 import type { LocaleCode } from '../../shell/shellTypes';
 import type {
   BoardTileSpec,
+  CardSentiment,
   ColorGroup,
   ColorGroupPalette,
   GameRulesConfig,
   MonopolyCardSpec,
+  MonopolyGameState,
   RegionKey,
   TokenId,
   TokenSpec,
@@ -38,6 +40,10 @@ export const DEFAULT_GAME_RULES: GameRulesConfig = {
   freeParkingPot: false,
   doubleGoSalary: false,
   turnLimit: 0,
+  incomeTaxChoice: false,
+  noRentInJail: false,
+  skipAuctionOnDecline: false,
+  vietnamQuickWin: false,
 };
 
 export function resolveMonopolyAssetUrl(fileName: string): string {
@@ -271,46 +277,108 @@ export const OWNABLE_TILE_INDICES: readonly number[] = BOARD_TILES.filter(
 ).map((t) => t.index);
 
 export const CHANCE_CARDS: readonly MonopolyCardSpec[] = [
-  { id: 'CH01', deck: 'chance', titleVi: 'Tiến Về Bắt Đầu', titleEn: 'Advance to GO', titleJa: 'スタートへ進む', textVi: 'Di chuyển thẳng tới ô Bắt Đầu và nhận 2.000K lương.', textEn: 'Advance to GO and collect 2,000K.', textJa: 'スタートに進み、2,000Kを受け取る。', effect: 'move_to', targetTile: 0, passGoSalary: true },
-  { id: 'CH02', deck: 'chance', titleVi: 'Du Ngoạn Vịnh Hạ Long', titleEn: 'Visit Ha Long Bay', titleJa: 'ハロン湾へ進む', textVi: 'Tiến tới Vịnh Hạ Long (ô 24). Qua Bắt Đầu nhận 2.000K.', textEn: 'Advance to Ha Long Bay (tile 24). Pass GO to collect 2,000K.', textJa: 'ハロン湾（24）へ進む。スタート通過で2,000K。', effect: 'move_to', targetTile: 24, passGoSalary: true },
-  { id: 'CH03', deck: 'chance', titleVi: 'Về Cố Đô Huế', titleEn: 'Advance to Imperial Hue', titleJa: 'フエ王宮へ進む', textVi: 'Tiến tới Cố Đô Huế (ô 11). Qua Bắt Đầu nhận 2.000K.', textEn: 'Advance to Imperial City Hue (tile 11). Pass GO to collect 2,000K.', textJa: 'フエ王宮（11）へ進む。スタート通過で2,000K。', effect: 'move_to', targetTile: 11, passGoSalary: true },
-  { id: 'CH04', deck: 'chance', titleVi: 'Chinh Phục Landmark 81', titleEn: 'Advance to Landmark 81', titleJa: 'ランドマーク81へ', textVi: 'Tiến thẳng tới Landmark 81 (ô 39).', textEn: 'Advance directly to Landmark 81 (tile 39).', textJa: 'ランドマーク81（39）へ直接進む。', effect: 'move_to', targetTile: 39, passGoSalary: false },
-  { id: 'CH05', deck: 'chance', titleVi: 'Chuyến Tàu Về Ga Hà Nội', titleEn: 'Trip to Hanoi Station', titleJa: 'ハノイ駅へ進む', textVi: 'Tiến tới Ga Hà Nội (ô 5). Nếu đi qua Bắt Đầu, nhận 2.000K.', textEn: 'Take a trip to Hanoi Station (tile 5). Pass GO to collect 2,000K.', textJa: 'ハノイ駅（5）へ進む。スタート通過で2,000K。', effect: 'move_to', targetTile: 5, passGoSalary: true },
-  { id: 'CH06', deck: 'chance', titleVi: 'Tàu Tốc Hành (1)', titleEn: 'Express Railroad (1)', titleJa: '最寄りの駅へ (1)', textVi: 'Tiến tới Nhà Ga gần nhất. Nếu đã có chủ, trả gấp đôi tiền thuê!', textEn: 'Advance to nearest Railroad. Pay double rent if owned!', textJa: '最寄りの駅へ進む。所有者がいる場合は家賃2倍！', effect: 'move_nearest_railroad', passGoSalary: true },
-  { id: 'CH07', deck: 'chance', titleVi: 'Tàu Tốc Hành (2)', titleEn: 'Express Railroad (2)', titleJa: '最寄りの駅へ (2)', textVi: 'Tiến tới Nhà Ga gần nhất. Nếu đã có chủ, trả gấp đôi tiền thuê!', textEn: 'Advance to nearest Railroad. Pay double rent if owned!', textJa: '最寄りの駅へ進む。所有者がいる場合は家賃2倍！', effect: 'move_nearest_railroad', passGoSalary: true },
-  { id: 'CH08', deck: 'chance', titleVi: 'Công Ty Tiện Ích Gần Nhất', titleEn: 'Nearest Utility', titleJa: '最寄りの公共会社へ', textVi: 'Tiến tới Công Ty Điện/Nước gần nhất. Nếu có chủ, tung xúc xắc mới và trả 100K x tổng điểm!', textEn: 'Advance to nearest Utility. If owned, roll 2 dice and pay 100K times roll!', textJa: '最寄りの電力・水道会社へ進む。所有時は新ダイス×100K支払い！', effect: 'move_nearest_utility', passGoSalary: true },
-  { id: 'CH09', deck: 'chance', titleVi: 'Cổ Tức Ngân Hàng', titleEn: 'Bank Dividend', titleJa: '銀行配当', textVi: 'Ngân hàng trả cổ tức 500K cho bạn.', textEn: 'Bank pays you a dividend of 500K.', textJa: '銀行から配当金500Kを受け取る。', effect: 'collect_bank', amount: 500 },
-  { id: 'CH10', deck: 'chance', titleVi: 'Thẻ Ra Tù Miễn Phí', titleEn: 'Get Out of Jail Free', titleJa: '釈放カード', textVi: 'Giữ thẻ này để ra Tù miễn phí hoặc giao dịch với người chơi khác.', textEn: 'Keep this card to leave Jail free or trade it.', textJa: '刑務所から無料で出られるカード。取引も可能。', effect: 'get_out_of_jail_free' },
-  { id: 'CH11', deck: 'chance', titleVi: 'Lùi Lại 3 Ô', titleEn: 'Go Back 3 Spaces', titleJa: '3マス戻る', textVi: 'Lùi lại 3 ô và thực hiện hiệu ứng của ô mới dừng.', textEn: 'Go back 3 spaces and resolve the tile.', textJa: '3マス戻り、止まったマスの効果を適用する。', effect: 'move_back', steps: 3 },
-  { id: 'CH12', deck: 'chance', titleVi: 'Lệnh Tạm Giam', titleEn: 'Go Directly to Jail', titleJa: '刑務所へ直行', textVi: 'Vào thẳng Nhà Tù. Không qua Bắt Đầu, không nhận 2.000K.', textEn: 'Go directly to Jail. Do not pass GO, do not collect 2,000K.', textJa: '刑務所へ直行。スタート通過ボーナスなし。', effect: 'go_to_jail' },
-  { id: 'CH13', deck: 'chance', titleVi: 'Bảo Trì Toàn Bộ Bất Động Sản', titleEn: 'General Property Repairs', titleJa: '不動産の修繕費', textVi: 'Nộp 250K cho mỗi Nhà và 1.000K cho mỗi Khách Sạn bạn đang sở hữu.', textEn: 'Pay 250K per House and 1,000K per Hotel.', textJa: '家1軒につき250K、ホテル1軒につき1,000Kを支払う。', effect: 'street_repairs', perHouse: 250, perHotel: 1000 },
-  { id: 'CH14', deck: 'chance', titleVi: 'Phạt Tốc Độ', titleEn: 'Speeding Fine', titleJa: 'スピード違反罰金', textVi: 'Nộp phạt vi phạm giao thông 150K.', textEn: 'Pay a speeding fine of 150K.', textJa: '交通違反の罰金150Kを支払う。', effect: 'pay_bank', amount: 150 },
-  { id: 'CH15', deck: 'chance', titleVi: 'Chủ Tịch Hội Đồng', titleEn: 'Chairman of the Board', titleJa: '取締役会長に就任', textVi: 'Bạn được bầu làm Chủ Tịch! Mời mỗi người chơi khác 500K.', textEn: 'Elected Chairman! Pay every other player 500K.', textJa: '会長に就任！他の全プレイヤーに500Kずつ支払う。', effect: 'pay_each_player', amount: 500 },
-  { id: 'CH16', deck: 'chance', titleVi: 'Đáo Hạn Quỹ Đầu Tư', titleEn: 'Building Loan Matures', titleJa: '投資信託が満期', textVi: 'Quỹ đầu tư bất động sản đáo hạn. Nhận ngay 1.500K!', textEn: 'Your building loan matures. Collect 1,500K!', textJa: '不動産ローンが満期を迎え、1,500Kを受け取る！', effect: 'collect_bank', amount: 1500 },
+  { id: 'CH01', deck: 'chance', titleVi: 'Tiến Về Bắt Đầu', titleEn: 'Advance to GO', titleJa: 'スタートへ進む', textVi: 'Di chuyển thẳng tới ô Bắt Đầu và nhận 2.000K lương.', textEn: 'Advance to GO and collect 2,000K.', textJa: 'スタートに進み、2,000Kを受け取る。', effect: 'move_to', sentiment: 'positive', targetTile: 0, passGoSalary: true },
+  { id: 'CH02', deck: 'chance', titleVi: 'Du Ngoạn Vịnh Hạ Long', titleEn: 'Visit Ha Long Bay', titleJa: 'ハロン湾へ進む', textVi: 'Tiến tới Vịnh Hạ Long (ô 24). Qua Bắt Đầu nhận 2.000K.', textEn: 'Advance to Ha Long Bay (tile 24). Pass GO to collect 2,000K.', textJa: 'ハロン湾（24）へ進む。スタート通過で2,000K。', effect: 'move_to', sentiment: 'neutral', targetTile: 24, passGoSalary: true },
+  { id: 'CH03', deck: 'chance', titleVi: 'Về Cố Đô Huế', titleEn: 'Advance to Imperial Hue', titleJa: 'フエ王宮へ進む', textVi: 'Tiến tới Cố Đô Huế (ô 11). Qua Bắt Đầu nhận 2.000K.', textEn: 'Advance to Imperial City Hue (tile 11). Pass GO to collect 2,000K.', textJa: 'フエ王宮（11）へ進む。スタート通過で2,000K。', effect: 'move_to', sentiment: 'neutral', targetTile: 11, passGoSalary: true },
+  { id: 'CH04', deck: 'chance', titleVi: 'Chinh Phục Landmark 81', titleEn: 'Advance to Landmark 81', titleJa: 'ランドマーク81へ', textVi: 'Tiến thẳng tới Landmark 81 (ô 39).', textEn: 'Advance directly to Landmark 81 (tile 39).', textJa: 'ランドマーク81（39）へ直接進む。', effect: 'move_to', sentiment: 'neutral', targetTile: 39, passGoSalary: false },
+  { id: 'CH05', deck: 'chance', titleVi: 'Chuyến Tàu Về Ga Hà Nội', titleEn: 'Trip to Hanoi Station', titleJa: 'ハノイ駅へ進む', textVi: 'Tiến tới Ga Hà Nội (ô 5). Nếu đi qua Bắt Đầu, nhận 2.000K.', textEn: 'Take a trip to Hanoi Station (tile 5). Pass GO to collect 2,000K.', textJa: 'ハノイ駅（5）へ進む。スタート通過で2,000K。', effect: 'move_to', sentiment: 'neutral', targetTile: 5, passGoSalary: true },
+  { id: 'CH06', deck: 'chance', titleVi: 'Tàu Tốc Hành (1)', titleEn: 'Express Railroad (1)', titleJa: '最寄りの駅へ (1)', textVi: 'Tiến tới Nhà Ga gần nhất. Nếu đã có chủ, trả gấp đôi tiền thuê!', textEn: 'Advance to nearest Railroad. Pay double rent if owned!', textJa: '最寄りの駅へ進む。所有者がいる場合は家賃2倍！', effect: 'move_nearest_railroad', sentiment: 'neutral', passGoSalary: true },
+  { id: 'CH07', deck: 'chance', titleVi: 'Tàu Tốc Hành (2)', titleEn: 'Express Railroad (2)', titleJa: '最寄りの駅へ (2)', textVi: 'Tiến tới Nhà Ga gần nhất. Nếu đã có chủ, trả gấp đôi tiền thuê!', textEn: 'Advance to nearest Railroad. Pay double rent if owned!', textJa: '最寄りの駅へ進む。所有者がいる場合は家賃2倍！', effect: 'move_nearest_railroad', sentiment: 'neutral', passGoSalary: true },
+  { id: 'CH08', deck: 'chance', titleVi: 'Công Ty Tiện Ích Gần Nhất', titleEn: 'Nearest Utility', titleJa: '最寄りの公共会社へ', textVi: 'Tiến tới Công Ty Điện/Nước gần nhất. Nếu có chủ, tung xúc xắc mới và trả 100K x tổng điểm!', textEn: 'Advance to nearest Utility. If owned, roll 2 dice and pay 100K times roll!', textJa: '最寄りの電力・水道会社へ進む。所有時は新ダイス×100K支払い！', effect: 'move_nearest_utility', sentiment: 'neutral', passGoSalary: true },
+  { id: 'CH09', deck: 'chance', titleVi: 'Cổ Tức Ngân Hàng', titleEn: 'Bank Dividend', titleJa: '銀行配当', textVi: 'Ngân hàng trả cổ tức 500K cho bạn.', textEn: 'Bank pays you a dividend of 500K.', textJa: '銀行から配当金500Kを受け取る。', effect: 'collect_bank', sentiment: 'positive', amount: 500 },
+  { id: 'CH10', deck: 'chance', titleVi: 'Thẻ Ra Tù Miễn Phí', titleEn: 'Get Out of Jail Free', titleJa: '釈放カード', textVi: 'Giữ thẻ này để ra Tù miễn phí hoặc giao dịch với người chơi khác.', textEn: 'Keep this card to leave Jail free or trade it.', textJa: '刑務所から無料で出られるカード。取引も可能。', effect: 'get_out_of_jail_free', sentiment: 'positive' },
+  { id: 'CH11', deck: 'chance', titleVi: 'Lùi Lại 3 Ô', titleEn: 'Go Back 3 Spaces', titleJa: '3マス戻る', textVi: 'Lùi lại 3 ô và thực hiện hiệu ứng của ô mới dừng.', textEn: 'Go back 3 spaces and resolve the tile.', textJa: '3マス戻り、止まったマスの効果を適用する。', effect: 'move_back', sentiment: 'neutral', steps: 3 },
+  { id: 'CH12', deck: 'chance', titleVi: 'Lệnh Tạm Giam', titleEn: 'Go Directly to Jail', titleJa: '刑務所へ直行', textVi: 'Vào thẳng Nhà Tù. Không qua Bắt Đầu, không nhận 2.000K.', textEn: 'Go directly to Jail. Do not pass GO, do not collect 2,000K.', textJa: '刑務所へ直行。スタート通過ボーナスなし。', effect: 'go_to_jail', sentiment: 'negative' },
+  { id: 'CH13', deck: 'chance', titleVi: 'Bảo Trì Toàn Bộ Bất Động Sản', titleEn: 'General Property Repairs', titleJa: '不動産の修繕費', textVi: 'Nộp 250K cho mỗi Nhà và 1.000K cho mỗi Khách Sạn bạn đang sở hữu.', textEn: 'Pay 250K per House and 1,000K per Hotel.', textJa: '家1軒につき250K、ホテル1軒につき1,000Kを支払う。', effect: 'street_repairs', sentiment: 'negative', perHouse: 250, perHotel: 1000 },
+  { id: 'CH14', deck: 'chance', titleVi: 'Phạt Tốc Độ', titleEn: 'Speeding Fine', titleJa: 'スピード違反罰金', textVi: 'Nộp phạt vi phạm giao thông 150K.', textEn: 'Pay a speeding fine of 150K.', textJa: '交通違反の罰金150Kを支払う。', effect: 'pay_bank', sentiment: 'negative', amount: 150 },
+  { id: 'CH15', deck: 'chance', titleVi: 'Chủ Tịch Hội Đồng', titleEn: 'Chairman of the Board', titleJa: '取締役会長に就任', textVi: 'Bạn được bầu làm Chủ Tịch! Mời mỗi người chơi khác 500K.', textEn: 'Elected Chairman! Pay every other player 500K.', textJa: '会長に就任！他の全プレイヤーに500Kずつ支払う。', effect: 'pay_each_player', sentiment: 'negative', amount: 500 },
+  { id: 'CH16', deck: 'chance', titleVi: 'Đáo Hạn Quỹ Đầu Tư', titleEn: 'Building Loan Matures', titleJa: '投資信託が満期', textVi: 'Quỹ đầu tư bất động sản đáo hạn. Nhận ngay 1.500K!', textEn: 'Your building loan matures. Collect 1,500K!', textJa: '不動産ローンが満期を迎え、1,500Kを受け取る！', effect: 'collect_bank', sentiment: 'positive', amount: 1500 },
 ];
 
 export const COMMUNITY_CHEST_CARDS: readonly MonopolyCardSpec[] = [
-  { id: 'CC01', deck: 'community_chest', titleVi: 'Tiến Về Bắt Đầu', titleEn: 'Advance to GO', titleJa: 'スタートへ進む', textVi: 'Tiến thẳng về ô Bắt Đầu và nhận 2.000K.', textEn: 'Advance to GO and collect 2,000K.', textJa: 'スタートに進み2,000Kを受け取る。', effect: 'move_to', targetTile: 0, passGoSalary: true },
-  { id: 'CC02', deck: 'community_chest', titleVi: 'Lỗi Ngân Hàng Có Lợi', titleEn: 'Bank Error in Your Favor', titleJa: '銀行の手違い', textVi: 'Ngân hàng chuyển nhầm có lợi cho bạn. Nhận 2.000K!', textEn: 'Bank error in your favor. Collect 2,000K!', textJa: '銀行の計算ミスで2,000Kを受け取る！', effect: 'collect_bank', amount: 2000 },
-  { id: 'CC03', deck: 'community_chest', titleVi: 'Phí Khám Sức Khỏe', titleEn: 'Doctor Fee', titleJa: '診察料', textVi: 'Thanh toán phí khám sức khỏe định kỳ 500K.', textEn: 'Pay doctor fee of 500K.', textJa: '診察料500Kを支払う。', effect: 'pay_bank', amount: 500 },
-  { id: 'CC04', deck: 'community_chest', titleVi: 'Chốt Lời Cổ Phiếu', titleEn: 'Stock Sale Profit', titleJa: '株式売却益', textVi: 'Bán cổ phiếu công nghệ thu lời 500K.', textEn: 'From sale of stock you get 500K.', textJa: '株式の売却で500Kを得る。', effect: 'collect_bank', amount: 500 },
-  { id: 'CC05', deck: 'community_chest', titleVi: 'Thẻ Ra Tù Miễn Phí', titleEn: 'Get Out of Jail Free', titleJa: '釈放カード', textVi: 'Giữ thẻ này để ra Tù miễn phí hoặc giao dịch.', textEn: 'Keep this card to leave Jail free or trade it.', textJa: '刑務所から無料で出られるカード。', effect: 'get_out_of_jail_free' },
-  { id: 'CC06', deck: 'community_chest', titleVi: 'Lệnh Tạm Giam', titleEn: 'Go Directly to Jail', titleJa: '刑務所へ直行', textVi: 'Vào thẳng Nhà Tù. Không qua Bắt Đầu, không nhận lương.', textEn: 'Go directly to Jail. Do not pass GO.', textJa: '刑務所へ直行。スタート通過なし。', effect: 'go_to_jail' },
-  { id: 'CC07', deck: 'community_chest', titleVi: 'Quỹ Nghỉ Dưỡng Đáo Hạn', titleEn: 'Holiday Fund Matures', titleJa: '旅行積立が満期', textVi: 'Quỹ tiết kiệm nghỉ dưỡng đến kỳ tất toán: nhận 1.000K.', textEn: 'Holiday fund matures. Receive 1,000K!', textJa: '旅行積立が満期となり1,000Kを受け取る！', effect: 'collect_bank', amount: 1000 },
-  { id: 'CC08', deck: 'community_chest', titleVi: 'Hoàn Thuế Thu Nhập', titleEn: 'Income Tax Refund', titleJa: '所得税還付', textVi: 'Nhận tiền hoàn thuế thu nhập cá nhân 200K.', textEn: 'Income tax refund. Collect 200K.', textJa: '所得税の還付金200Kを受け取る。', effect: 'collect_bank', amount: 200 },
-  { id: 'CC09', deck: 'community_chest', titleVi: 'Chúc Mừng Sinh Nhật', titleEn: 'It Is Your Birthday', titleJa: '誕生日おめでとう', textVi: 'Hôm nay là sinh nhật bạn! Nhận 100K từ mỗi người chơi khác.', textEn: 'Happy birthday! Collect 100K from every other player.', textJa: 'お誕生日！他の全プレイヤーから100Kずつ受け取る。', effect: 'collect_each_player', amount: 100 },
-  { id: 'CC10', deck: 'community_chest', titleVi: 'Bảo Hiểm Nhân Thọ Đáo Hạn', titleEn: 'Life Insurance Matures', titleJa: '生命保険が満期', textVi: 'Hợp đồng bảo hiểm nhân thọ đáo hạn: nhận 1.000K.', textEn: 'Life insurance matures. Collect 1,000K.', textJa: '生命保険が満期となり1,000Kを受け取る。', effect: 'collect_bank', amount: 1000 },
-  { id: 'CC11', deck: 'community_chest', titleVi: 'Đóng Học Phí', titleEn: 'School Fees', titleJa: '学費の支払い', textVi: 'Đóng học phí khóa đào tạo quản trị: trả 500K.', textEn: 'Pay school fees of 500K.', textJa: '学費500Kを支払う。', effect: 'pay_bank', amount: 500 },
-  { id: 'CC12', deck: 'community_chest', titleVi: 'Phí Tư Vấn Pháp Lý', titleEn: 'Consultancy Fee', titleJa: 'コンサルティング報酬', textVi: 'Nhận thù lao tư vấn dự án 250K.', textEn: 'Receive 250K consultancy fee.', textJa: 'コンサルティング報酬250Kを受け取る。', effect: 'collect_bank', amount: 250 },
-  { id: 'CC13', deck: 'community_chest', titleVi: 'Khám Sức Khỏe Tổng Quát', titleEn: 'Hospital Fees', titleJa: '健康診断・入院費', textVi: 'Thanh toán gói khám sức khỏe cao cấp 1.000K.', textEn: 'Pay hospital fees of 1,000K.', textJa: '病院の費用1,000Kを支払う。', effect: 'pay_bank', amount: 1000 },
-  { id: 'CC14', deck: 'community_chest', titleVi: 'Chỉnh Trang Đô Thị', titleEn: 'Street Repairs Assessment', titleJa: '道路修繕費', textVi: 'Nộp 400K cho mỗi Nhà và 1.150K cho mỗi Khách Sạn.', textEn: 'Pay 400K per House and 1,150K per Hotel.', textJa: '家1軒につき400K、ホテル1軒につき1,150Kを支払う。', effect: 'street_repairs', perHouse: 400, perHotel: 1150 },
-  { id: 'CC15', deck: 'community_chest', titleVi: 'Giải Nhì Kiến Trúc', titleEn: 'Architecture Award', titleJa: '建築賞2位', textVi: 'Đoạt giải Nhì kiến trúc xanh. Nhận 100K!', textEn: 'Won second prize in green architecture. Collect 100K!', textJa: 'グリーン建築賞2位で100Kを受け取る！', effect: 'collect_bank', amount: 100 },
-  { id: 'CC16', deck: 'community_chest', titleVi: 'Thừa Kế Gia Sản', titleEn: 'You Inherit 1,000K', titleJa: '遺産相続', textVi: 'Bạn được thừa kế 1.000K từ quỹ gia đình.', textEn: 'You inherit 1,000K.', textJa: '遺産として1,000Kを受け取る。', effect: 'collect_bank', amount: 1000 },
+  { id: 'CC01', deck: 'community_chest', titleVi: 'Tiến Về Bắt Đầu', titleEn: 'Advance to GO', titleJa: 'スタートへ進む', textVi: 'Tiến thẳng về ô Bắt Đầu và nhận 2.000K.', textEn: 'Advance to GO and collect 2,000K.', textJa: 'スタートに進み2,000Kを受け取る。', effect: 'move_to', sentiment: 'positive', targetTile: 0, passGoSalary: true },
+  { id: 'CC02', deck: 'community_chest', titleVi: 'Lỗi Ngân Hàng Có Lợi', titleEn: 'Bank Error in Your Favor', titleJa: '銀行の手違い', textVi: 'Ngân hàng chuyển nhầm có lợi cho bạn. Nhận 2.000K!', textEn: 'Bank error in your favor. Collect 2,000K!', textJa: '銀行の計算ミスで2,000Kを受け取る！', effect: 'collect_bank', sentiment: 'positive', amount: 2000 },
+  { id: 'CC03', deck: 'community_chest', titleVi: 'Phí Khám Sức Khỏe', titleEn: 'Doctor Fee', titleJa: '診察料', textVi: 'Thanh toán phí khám sức khỏe định kỳ 500K.', textEn: 'Pay doctor fee of 500K.', textJa: '診察料500Kを支払う。', effect: 'pay_bank', sentiment: 'negative', amount: 500 },
+  { id: 'CC04', deck: 'community_chest', titleVi: 'Chốt Lời Cổ Phiếu', titleEn: 'Stock Sale Profit', titleJa: '株式売却益', textVi: 'Bán cổ phiếu công nghệ thu lời 500K.', textEn: 'From sale of stock you get 500K.', textJa: '株式の売却で500Kを得る。', effect: 'collect_bank', sentiment: 'positive', amount: 500 },
+  { id: 'CC05', deck: 'community_chest', titleVi: 'Thẻ Ra Tù Miễn Phí', titleEn: 'Get Out of Jail Free', titleJa: '釈放カード', textVi: 'Giữ thẻ này để ra Tù miễn phí hoặc giao dịch.', textEn: 'Keep this card to leave Jail free or trade it.', textJa: '刑務所から無料で出られるカード。', effect: 'get_out_of_jail_free', sentiment: 'positive' },
+  { id: 'CC06', deck: 'community_chest', titleVi: 'Lệnh Tạm Giam', titleEn: 'Go Directly to Jail', titleJa: '刑務所へ直行', textVi: 'Vào thẳng Nhà Tù. Không qua Bắt Đầu, không nhận lương.', textEn: 'Go directly to Jail. Do not pass GO.', textJa: '刑務所へ直行。スタート通過なし。', effect: 'go_to_jail', sentiment: 'negative' },
+  { id: 'CC07', deck: 'community_chest', titleVi: 'Quỹ Nghỉ Dưỡng Đáo Hạn', titleEn: 'Holiday Fund Matures', titleJa: '旅行積立が満期', textVi: 'Quỹ tiết kiệm nghỉ dưỡng đến kỳ tất toán: nhận 1.000K.', textEn: 'Holiday fund matures. Receive 1,000K!', textJa: '旅行積立が満期となり1,000Kを受け取る！', effect: 'collect_bank', sentiment: 'positive', amount: 1000 },
+  { id: 'CC08', deck: 'community_chest', titleVi: 'Hoàn Thuế Thu Nhập', titleEn: 'Income Tax Refund', titleJa: '所得税還付', textVi: 'Nhận tiền hoàn thuế thu nhập cá nhân 200K.', textEn: 'Income tax refund. Collect 200K.', textJa: '所得税の還付金200Kを受け取る。', effect: 'collect_bank', sentiment: 'positive', amount: 200 },
+  { id: 'CC09', deck: 'community_chest', titleVi: 'Chúc Mừng Sinh Nhật', titleEn: 'It Is Your Birthday', titleJa: '誕生日おめでとう', textVi: 'Hôm nay là sinh nhật bạn! Nhận 100K từ mỗi người chơi khác.', textEn: 'Happy birthday! Collect 100K from every other player.', textJa: 'お誕生日！他の全プレイヤーから100Kずつ受け取る。', effect: 'collect_each_player', sentiment: 'positive', amount: 100 },
+  { id: 'CC10', deck: 'community_chest', titleVi: 'Bảo Hiểm Nhân Thọ Đáo Hạn', titleEn: 'Life Insurance Matures', titleJa: '生命保険が満期', textVi: 'Hợp đồng bảo hiểm nhân thọ đáo hạn: nhận 1.000K.', textEn: 'Life insurance matures. Collect 1,000K.', textJa: '生命保険が満期となり1,000Kを受け取る。', effect: 'collect_bank', sentiment: 'positive', amount: 1000 },
+  { id: 'CC11', deck: 'community_chest', titleVi: 'Đóng Học Phí', titleEn: 'School Fees', titleJa: '学費の支払い', textVi: 'Đóng học phí khóa đào tạo quản trị: trả 500K.', textEn: 'Pay school fees of 500K.', textJa: '学費500Kを支払う。', effect: 'pay_bank', sentiment: 'negative', amount: 500 },
+  { id: 'CC12', deck: 'community_chest', titleVi: 'Phí Tư Vấn Pháp Lý', titleEn: 'Consultancy Fee', titleJa: 'コンサルティング報酬', textVi: 'Nhận thù lao tư vấn dự án 250K.', textEn: 'Receive 250K consultancy fee.', textJa: 'コンサルティング報酬250Kを受け取る。', effect: 'collect_bank', sentiment: 'positive', amount: 250 },
+  { id: 'CC13', deck: 'community_chest', titleVi: 'Khám Sức Khỏe Tổng Quát', titleEn: 'Hospital Fees', titleJa: '健康診断・入院費', textVi: 'Thanh toán gói khám sức khỏe cao cấp 1.000K.', textEn: 'Pay hospital fees of 1,000K.', textJa: '病院の費用1,000Kを支払う。', effect: 'pay_bank', sentiment: 'negative', amount: 1000 },
+  { id: 'CC14', deck: 'community_chest', titleVi: 'Chỉnh Trang Đô Thị', titleEn: 'Street Repairs Assessment', titleJa: '道路修繕費', textVi: 'Nộp 400K cho mỗi Nhà và 1.150K cho mỗi Khách Sạn.', textEn: 'Pay 400K per House and 1,150K per Hotel.', textJa: '家1軒につき400K、ホテル1軒につき1,150Kを支払う。', effect: 'street_repairs', sentiment: 'negative', perHouse: 400, perHotel: 1150 },
+  { id: 'CC15', deck: 'community_chest', titleVi: 'Giải Nhì Kiến Trúc', titleEn: 'Architecture Award', titleJa: '建築賞2位', textVi: 'Đoạt giải Nhì kiến trúc xanh. Nhận 100K!', textEn: 'Won second prize in green architecture. Collect 100K!', textJa: 'グリーン建築賞2位で100Kを受け取る！', effect: 'collect_bank', sentiment: 'positive', amount: 100 },
+  { id: 'CC16', deck: 'community_chest', titleVi: 'Thừa Kế Gia Sản', titleEn: 'You Inherit 1,000K', titleJa: '遺産相続', textVi: 'Bạn được thừa kế 1.000K từ quỹ gia đình.', textEn: 'You inherit 1,000K.', textJa: '遺産として1,000Kを受け取る。', effect: 'collect_bank', sentiment: 'positive', amount: 1000 },
 ];
 
 export const CARD_BY_ID: Record<string, MonopolyCardSpec> = Object.fromEntries(
   [...CHANCE_CARDS, ...COMMUNITY_CHEST_CARDS].map((c) => [c.id, c]),
 );
+
+/**
+ * Evaluates runtime card sentiment so travel cards dynamically reflect whether the
+ * player is heading into an opponent's unmortgaged rent trap ('negative') vs
+ * passing GO / landing on an unowned or self-owned tile ('positive').
+ */
+export function resolveCardSentiment(
+  state: MonopolyGameState,
+  card: MonopolyCardSpec,
+  playerId: string,
+): CardSentiment {
+  if (card.effect === 'go_to_jail' || card.effect === 'pay_bank' || card.effect === 'pay_each_player') {
+    return 'negative';
+  }
+  if (
+    card.effect === 'collect_bank' ||
+    card.effect === 'collect_each_player' ||
+    card.effect === 'get_out_of_jail_free'
+  ) {
+    return 'positive';
+  }
+  if (card.effect === 'street_repairs') {
+    let totalCost = 0;
+    for (const idx of OWNABLE_TILE_INDICES) {
+      const prop = state.properties[idx];
+      if (prop?.ownerId === playerId) {
+        totalCost += prop.hotel ? card.perHotel ?? 0 : prop.houses * (card.perHouse ?? 0);
+      }
+    }
+    return totalCost > 0 ? 'negative' : 'neutral';
+  }
+
+  const player = state.players.find((p) => p.id === playerId);
+  if (!player) return card.sentiment;
+
+  let dest = player.position;
+  if (card.effect === 'move_to') {
+    dest = card.targetTile ?? 0;
+  } else if (card.effect === 'move_nearest_railroad') {
+    dest = MONOPOLY_CONSTANTS.RAILROAD_TILES.find((i) => i > player.position) ?? MONOPOLY_CONSTANTS.RAILROAD_TILES[0];
+  } else if (card.effect === 'move_nearest_utility') {
+    dest = MONOPOLY_CONSTANTS.UTILITY_TILES.find((i) => i > player.position) ?? MONOPOLY_CONSTANTS.UTILITY_TILES[0];
+  } else if (card.effect === 'move_back') {
+    dest = (player.position - (card.steps ?? 3) + 40) % 40;
+  }
+
+  if (dest === 0) return 'positive';
+  if (dest === 30 || dest === 4 || dest === 38) return 'negative';
+
+  const prop = state.properties[dest];
+  if (prop && prop.ownerId) {
+    if (prop.ownerId === playerId || prop.mortgaged) return 'positive';
+    const owner = state.players.find((p) => p.id === prop.ownerId);
+    if (owner && !owner.bankrupt) {
+      if (state.rules.noRentInJail && owner.inJail) return 'neutral';
+      return 'negative';
+    }
+  }
+  if (prop && !prop.ownerId) return 'positive';
+  if (card.passGoSalary !== false && dest < player.position) return 'positive';
+  return card.sentiment;
+}
 
 export function getTileSpec(index: number): BoardTileSpec {
   const safe = ((index % 40) + 40) % 40;

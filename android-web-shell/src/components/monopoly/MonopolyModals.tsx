@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import type { LocaleCode } from '../../shell/shellTypes';
 import './MonopolyModals.css';
 import {
@@ -23,6 +23,14 @@ import {
 } from './MonopolyEngine';
 import { getMonopolyStrings } from './monopolyStrings';
 import type { ActionPayload, MonopolyGameState } from './monopolyTypes';
+
+export {
+  CardFlipModal,
+  JailEntryConfirmModal,
+  TaxChoiceModal,
+  UtilityCardRollModal,
+  type CardFlipModalProps,
+} from './MonopolyCardAndRuleModals';
 
 export {
   LeaveConfirmModal,
@@ -193,7 +201,7 @@ export const TitleDeedModal = memo(function TitleDeedModal({
                   onClose();
                 }}
               >
-                {str.deedMandatoryAuction}
+                {state.rules.skipAuctionOnDecline ? str.skipBuyBtn : str.deedMandatoryAuction}
               </button>
             </>
           )}
@@ -234,83 +242,6 @@ export const TitleDeedModal = memo(function TitleDeedModal({
               {str.deedUnmortgageBtn} (-{formatVndK(unmortCost)})
             </button>
           )}
-        </div>
-      </div>
-    </div>
-  );
-});
-
-export const CardFlipModal = memo(function CardFlipModal({
-  state,
-  locale,
-  canAcknowledge,
-  onAcknowledge,
-}: {
-  state: MonopolyGameState;
-  locale: LocaleCode;
-  canAcknowledge: boolean;
-  onAcknowledge: () => void;
-}) {
-  const drawn = state.lastDrawnCard;
-  if (state.phase !== 'card_reveal' || !drawn) return null;
-  const str = getMonopolyStrings(locale);
-  const isChance = drawn.card.deck === 'chance';
-  const title =
-    locale === 'en' ? drawn.card.titleEn : locale === 'ja' ? drawn.card.titleJa : drawn.card.titleVi;
-  const text =
-    locale === 'en' ? drawn.card.textEn : locale === 'ja' ? drawn.card.textJa : drawn.card.textVi;
-  const player = getPlayerById(state, drawn.playerId);
-  const backImg = resolveMonopolyAssetUrl(isChance ? 'deck-chance.webp' : 'deck-chest.webp');
-
-  return (
-    <div className="mp-modal-backdrop">
-      <div className="mp-card-flip-stage">
-        <div
-          key={`${drawn.card.id}-${drawn.playerId}`}
-          className="mp-flip-card-3d"
-        >
-          {/* Back Face: authentic deck-chance.webp / deck-chest.webp artwork */}
-          <div
-            className={
-              isChance
-                ? 'mp-flip-face mp-flip-face--back mp-flip-card--chance'
-                : 'mp-flip-face mp-flip-face--back mp-flip-card--chest'
-            }
-            aria-hidden="true"
-          >
-            <img
-              src={backImg}
-              alt=""
-              className="mp-flip-back-art"
-              decoding="async"
-              onError={(e) => {
-                e.currentTarget.style.display = 'none';
-              }}
-            />
-            <span className="mp-flip-back-badge">
-              {isChance ? str.deckChance : str.deckChest}
-            </span>
-          </div>
-
-          {/* Front Face: revealed card details */}
-          <div
-            className={
-              isChance
-                ? 'mp-flip-face mp-flip-face--front mp-flip-card mp-flip-card--chance'
-                : 'mp-flip-face mp-flip-face--front mp-flip-card mp-flip-card--chest'
-            }
-          >
-            <span className="mp-flip-eyebrow">
-              {isChance ? str.cardChanceEyebrow : str.cardChestEyebrow} · {player?.displayName}
-            </span>
-            <h3 className="mp-flip-title">{title}</h3>
-            <p className="mp-flip-text">{text}</p>
-            {canAcknowledge && (
-              <button type="button" className="mp-btn mp-btn--primary" onClick={onAcknowledge}>
-                {str.cardContinue}
-              </button>
-            )}
-          </div>
         </div>
       </div>
     </div>
@@ -405,28 +336,82 @@ export const AuctionModal = memo(function AuctionModal({
 export const JailModal = memo(function JailModal({
   state,
   localPlayerId,
+  locale,
   onAction,
+  onClose,
 }: {
   state: MonopolyGameState;
   localPlayerId: string;
+  locale: LocaleCode;
   onAction: (action: ActionPayload) => void;
+  onClose?: () => void;
 }) {
+  const [confirmingGoojf, setConfirmingGoojf] = useState(false);
   const cur = state.players[state.currentPlayerIndex];
   if (state.phase !== 'jail_decision' || cur?.id !== localPlayerId) return null;
+  const str = getMonopolyStrings(locale);
+  const currentTurnIdx = Math.min(3, cur.jailTurns + 1);
+  const isFinalTurn = currentTurnIdx >= 3;
 
   return (
-    <div className="mp-modal-backdrop">
-      <div className="mp-modal-card">
+    <div className="mp-modal-backdrop" onClick={onClose} data-testid="mp-jail-decision-modal">
+      <div className="mp-modal-card" onClick={(e) => e.stopPropagation()}>
         <div className="mp-modal-header">
           <div>
-            <span className="mp-deed-eyebrow">NHÀ TÙ · LƯỢT {cur.jailTurns + 1}/3</span>
-            <h3 className="mp-modal-title">Chọn cách ra Tù</h3>
+            <span className="mp-deed-eyebrow">
+              {str.jailModalEyebrowPrefix} {currentTurnIdx}/3
+            </span>
+            <h3 className="mp-modal-title">{str.jailModalTitle}</h3>
           </div>
+          {onClose && (
+            <button type="button" className="mp-modal-close" onClick={onClose} aria-label="Close">
+              ×
+            </button>
+          )}
         </div>
         <div className="mp-modal-body">
+          <div className="mp-jail-dots-row" aria-label={`${currentTurnIdx}/3`}>
+            {[1, 2, 3].map((dot) => (
+              <span
+                key={dot}
+                className={
+                  dot < currentTurnIdx
+                    ? 'mp-jail-dot mp-jail-dot--used'
+                    : dot === currentTurnIdx
+                      ? 'mp-jail-dot mp-jail-dot--current'
+                      : 'mp-jail-dot'
+                }
+              />
+            ))}
+          </div>
           <p className="mp-modal-desc">
-            Trong Tù bạn vẫn được thu tiền thuê, tham gia đấu giá, giao dịch và xây dựng bình thường.
+            {state.rules.noRentInJail ? str.jailModalNoRentNote : str.jailModalDesc}
           </p>
+          {isFinalTurn && <div className="mp-jail-warn-box">⚠️ {str.jailModalTurn3Warn}</div>}
+          {confirmingGoojf && cur.goojfCards.length > 0 && (
+            <div className="mp-jail-goojf-confirm" data-testid="mp-jail-goojf-confirm-box">
+              <p className="mp-modal-desc">{str.jailConfirmGoojfAsk}</p>
+              <div className="mp-jail-goojf-confirm-btns">
+                <button
+                  type="button"
+                  className="mp-btn mp-btn--primary"
+                  onClick={() => {
+                    setConfirmingGoojf(false);
+                    onAction({ type: 'use_jail_card' });
+                  }}
+                >
+                  {str.jailConfirmGoojfYes}
+                </button>
+                <button
+                  type="button"
+                  className="mp-btn mp-btn--secondary"
+                  onClick={() => setConfirmingGoojf(false)}
+                >
+                  {str.jailConfirmGoojfNo}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
         <div className="mp-modal-footer mp-modal-footer--col">
           <button
@@ -434,7 +419,7 @@ export const JailModal = memo(function JailModal({
             className="mp-btn mp-btn--primary"
             onClick={() => onAction({ type: 'roll_jail_doubles' })}
           >
-            Tung xúc xắc tìm Đôi ra Tù
+            🎲 {str.jailRollDoublesBtn}
           </button>
           <button
             type="button"
@@ -442,15 +427,15 @@ export const JailModal = memo(function JailModal({
             disabled={cur.cash < MONOPOLY_CONSTANTS.JAIL_BAIL}
             onClick={() => onAction({ type: 'pay_jail_bail' })}
           >
-            Nộp bảo lãnh 500K
+            💰 {str.jailPayBailBtn}
           </button>
-          {cur.goojfCards.length > 0 && (
+          {cur.goojfCards.length > 0 && !confirmingGoojf && (
             <button
               type="button"
               className="mp-btn mp-btn--secondary"
-              onClick={() => onAction({ type: 'use_jail_card' })}
+              onClick={() => setConfirmingGoojf(true)}
             >
-              Dùng Thẻ Ra Tù Miễn Phí ({cur.goojfCards.length})
+              🔑 {str.jailUseGoojfBtn} ({cur.goojfCards.length})
             </button>
           )}
         </div>

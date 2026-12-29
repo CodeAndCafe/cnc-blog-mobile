@@ -7,11 +7,13 @@ import {
   OnlineHttpError,
   normalizeServerGameState,
   postOnlineRoomAction,
+  serializeWireAction,
   subscribeOnlineRoomStream,
 } from '../components/monopoly/MonopolyAiAndOnline';
 import {
   CAMERA_MODE_STORAGE_KEY,
 } from '../components/monopoly/MonopolyHudComponents';
+import { GAME_SPEED_STORAGE_KEY } from '../components/monopoly/monopolyPacing';
 import { CHANCE_CARDS } from '../components/monopoly/boardData';
 import { createLocalMonopolyGame, buildSoloBotRoster } from '../components/monopoly/MonopolyEngine';
 import { FACE_EULER_TOP, normToWorldXZ, worldXZToNorm } from '../components/monopoly/board3d/mobileBoard3dSim';
@@ -487,7 +489,8 @@ describe('MonopolyGameOverlay & useLynxHostBridge minigame bridge actions', () =
     expect(container.textContent).toContain('TITLE DEED');
   });
 
-  it('syncs Dice3DMini roll animation on remote SSE PvP dice_rolled events, renders 2-sided CardFlipModal, and flashes rolling cash delta pills', async () => {
+  it('syncs Dice3DMini roll animation on remote SSE PvP dice_rolled events, plays Sequence Lock -> Tile/Deck Glow -> Card Roulette -> 2-sided Flip + Positive/Negative Mood FX, and flashes cash delta pills', async () => {
+    vi.useFakeTimers();
     const spyCtx = {
       clearRect: vi.fn(),
       beginPath: vi.fn(),
@@ -572,7 +575,7 @@ describe('MonopolyGameOverlay & useLynxHostBridge minigame bridge actions', () =
 
     rafSpy.mockClear();
 
-    // Remote SSE delivers opponent's dice_rolled + passed_go + card_reveal + cash change
+    // Remote SSE delivers opponent's dice_rolled + card_drawn + card_reveal + cash change
     const remoteNext = {
       ...baseState,
       version: baseState.version + 1,
@@ -582,6 +585,8 @@ describe('MonopolyGameOverlay & useLynxHostBridge minigame bridge actions', () =
       lastDrawnCard: {
         playerId: 'p-remote',
         card: CHANCE_CARDS[0],
+        tileIndex: 7,
+        sentiment: 'positive' as const,
       },
       players: baseState.players.map((p) =>
         p.id === 'p-remote' ? { ...p, position: 7, cash: p.cash + 2000 } : p,
@@ -599,11 +604,14 @@ describe('MonopolyGameOverlay & useLynxHostBridge minigame bridge actions', () =
         },
         {
           seq: baseState.nextEventSeq + 1,
-          type: 'player_moved' as const,
+          type: 'card_drawn' as const,
           actorId: 'p-remote',
           tileIndex: 7,
-          messageVi: 'Lan di chuyển tới Cơ Hội',
-          messageEn: 'Lan moved to Chance',
+          deck: 'chance' as const,
+          sentiment: 'positive' as const,
+          cardId: CHANCE_CARDS[0].id,
+          messageVi: 'Lan rút thẻ Cơ Hội',
+          messageEn: 'Lan drew Chance',
           timestamp: new Date().toISOString(),
         },
       ],
@@ -624,11 +632,310 @@ describe('MonopolyGameOverlay & useLynxHostBridge minigame bridge actions', () =
     // Rolling cash delta pill flashed +2.000K on remote player's chip
     expect(container.querySelector('.mp-cash-delta--gain')?.textContent).toBe('+2.000K');
 
-    // True 2-sided CardFlipModal renders BOTH back artwork face and front content face
+    // Sequence Lock keeps CardFlipModal hidden while dice & token hop animate AND masks ticker spoiler!
+    expect(container.querySelector('.mp-flip-card-3d')).toBeNull();
+    expect(container.querySelector('.mp-ticker')?.textContent).toContain('チャンスカードを抽選中');
+
+    // Advance past dice + 7 hops (777 + 1155 = 1932ms) -> Stage 1 Tile & Center Deck Spotlight Glow activates!
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(container.querySelector('.mp-tile--spotlight-chance')).not.toBeNull();
+    expect(container.querySelector('.mp-deck-card--glow-chance')).not.toBeNull();
+    expect(container.querySelector('.mp-ticker')?.textContent).toContain('チャンスカードを抽選中');
+
+    // Advance past 600ms Tile/Deck Glow -> Stage 2 CardFlipModal opens in Roulette mode (ticker STILL masked!)
+    act(() => {
+      vi.advanceTimersByTime(650);
+    });
+    expect(container.querySelector('[data-card-stage="roulette"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="mp-card-roulette-title"]')).not.toBeNull();
+    expect(container.querySelector('.mp-ticker')?.textContent).toContain('チャンスカードを抽選中');
     expect(container.querySelector('.mp-flip-card-3d .mp-flip-face--back')).not.toBeNull();
     expect(container.querySelector('.mp-flip-card-3d .mp-flip-face--front')).not.toBeNull();
 
+    // Advance past 1250ms roulette + flip -> Stage 3 Positive Sunburst Mood Reveal (ticker unmasks!)
+    act(() => {
+      vi.advanceTimersByTime(1950);
+    });
+    expect(container.querySelector('[data-card-stage="revealed"]')).not.toBeNull();
+    expect(container.querySelector('.mp-card-aura--positive')).not.toBeNull();
+    expect(container.querySelector('[data-testid="mp-card-sentiment-badge"]')?.textContent).toContain('幸運');
+    expect(container.querySelector('.mp-ticker')?.textContent).not.toContain('チャンスカードを抽選中');
+
+    vi.useRealTimers();
     (globalThis as unknown as { EventSource: unknown }).EventSource = origES;
+  });
+
+  it('verifies Speed Switcher persistence, JailEntryConfirmModal, dismissible 2-step JailModal, TaxChoiceModal, GOOJF chip/trade, and Online Wire Action Mapping', async () => {
+    const roster = buildSoloBotRoster({
+      playerId: 'p-human',
+      playerType: 'guest',
+      playerName: 'Hùng',
+      tokenId: 'nonla',
+      maxPlayers: 2,
+      botDifficulty: 'easy',
+    });
+
+    // 1. Speed switcher chip + JailEntryConfirmModal + GOOJF badge on PlayerWealthChip
+    const fixedRng = (() => {
+      const rolls = [6, 6, 1, 1];
+      let i = 0;
+      return {
+        rollDie: () => rolls[i++ % rolls.length],
+        shuffle: <T,>(arr: readonly T[]) => [...arr],
+      };
+    })();
+    const jailEntryState = createLocalMonopolyGame({ players: roster, rng: fixedRng });
+    const humanEntry = jailEntryState.players.find((p) => p.id === 'p-human')!;
+    humanEntry.goojfCards = ['chance'];
+    jailEntryState.phase = 'jail_entry_confirm';
+    jailEntryState.pendingJailEntry = {
+      playerId: 'p-human',
+      source: 'go_to_jail_tile',
+      reasonVi: 'Hùng vào ô Vào Tù!',
+      goojfCount: 1,
+    };
+
+    act(() => {
+      root!.render(
+        <MonopolyGameOverlay
+          config={{
+            mode: 'solo_ai',
+            apiBaseUrl: 'https://api.codeandcafe.com',
+            playerType: 'guest',
+            playerId: 'p-human',
+            playerName: 'Hùng',
+            tokenId: 'nonla',
+            maxPlayers: 2,
+            botDifficulty: 'easy',
+            rules: { freeParkingPot: false, doubleGoSalary: false, turnLimit: 0 },
+            locale: 'vi',
+            theme: 'dark',
+            themePreset: 'apple-glass',
+            initialGameState: jailEntryState,
+          }}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+    await flushMicrotasks();
+
+    // Speed chip defaults to 'normal' ('1x Vừa'), cycles to 'fast' -> 'relaxed' and persists
+    const speedBtn = container.querySelector('[data-testid="mp-speed-switcher"]') as HTMLButtonElement;
+    expect(speedBtn.getAttribute('data-game-speed')).toBe('normal');
+    act(() => speedBtn.click());
+    expect(speedBtn.getAttribute('data-game-speed')).toBe('fast');
+    expect(window.localStorage.getItem(GAME_SPEED_STORAGE_KEY)).toBe('fast');
+    act(() => speedBtn.click());
+    expect(speedBtn.getAttribute('data-game-speed')).toBe('relaxed');
+    expect(window.localStorage.getItem(GAME_SPEED_STORAGE_KEY)).toBe('relaxed');
+
+    // GOOJF badge visible on PlayerWealthChip
+    expect(container.querySelector('.mp-goojf-badge')).not.toBeNull();
+
+    // Explicit JailEntryConfirmModal asks before spending GOOJF -> clicking Keep enters Jail keeping card
+    expect(container.querySelector('[data-testid="mp-jail-entry-confirm-modal"]')).not.toBeNull();
+    expect(container.textContent).toContain('Bạn có muốn dùng Thẻ Ra Tù Miễn Phí ngay hay giữ lại?');
+    const keepBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Giữ Lại Thẻ (Vào Tù)'),
+    )!;
+    act(() => keepBtn.click());
+    expect(container.querySelector('[data-testid="mp-jail-entry-confirm-modal"]')).toBeNull();
+    expect(container.querySelector('.mp-goojf-badge')).not.toBeNull();
+
+    // 2. Subsequent Jail turn (jail_decision): dismissible JailModal + dock button + 2-step GOOJF confirm!
+    const jailTurnState = createLocalMonopolyGame({ players: roster, rng: fixedRng });
+    const humanIdx = jailTurnState.players.findIndex((p) => p.id === 'p-human');
+    jailTurnState.currentPlayerIndex = humanIdx;
+    jailTurnState.players[humanIdx].inJail = true;
+    jailTurnState.players[humanIdx].jailTurns = 2; // Turn 3/3 warning!
+    jailTurnState.players[humanIdx].goojfCards = ['chance'];
+    jailTurnState.phase = 'jail_decision';
+
+    act(() => {
+      root!.render(
+        <MonopolyGameOverlay
+          config={{
+            mode: 'solo_ai',
+            apiBaseUrl: 'https://api.codeandcafe.com',
+            playerType: 'guest',
+            playerId: 'p-human',
+            playerName: 'Hùng',
+            tokenId: 'nonla',
+            maxPlayers: 2,
+            botDifficulty: 'easy',
+            rules: { freeParkingPot: false, doubleGoSalary: false, turnLimit: 0 },
+            locale: 'vi',
+            theme: 'dark',
+            themePreset: 'apple-glass',
+            initialGameState: jailTurnState,
+          }}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+    await flushMicrotasks();
+
+    expect(container.querySelector('[data-testid="mp-jail-decision-modal"]')).not.toBeNull();
+    expect(container.textContent).toContain('Lượt 3/3 cuối cùng');
+
+    // Dismiss JailModal -> dock button "Giải Quyết Nhà Tù" appears and reopens it
+    const closeJailBtn = container.querySelector('[data-testid="mp-jail-decision-modal"] .mp-modal-close') as HTMLButtonElement;
+    act(() => closeJailBtn.click());
+    expect(container.querySelector('[data-testid="mp-jail-decision-modal"]')).toBeNull();
+    const resolveDockBtn = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Giải Quyết Nhà Tù'),
+    )!;
+    expect(resolveDockBtn).toBeTruthy();
+    act(() => resolveDockBtn.click());
+    expect(container.querySelector('[data-testid="mp-jail-decision-modal"]')).not.toBeNull();
+
+    // Clicking "Dùng Thẻ Ra Tù Miễn Phí" requires 2-step confirmation (never spends on 1st click!)
+    const useCardStep1 = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Dùng Thẻ Ra Tù Miễn Phí'),
+    )!;
+    act(() => useCardStep1.click());
+    expect(container.querySelector('[data-testid="mp-jail-goojf-confirm-box"]')).not.toBeNull();
+    const useCardStep2 = Array.from(container.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Xác Nhận Dùng Thẻ'),
+    )!;
+    act(() => useCardStep2.click());
+    expect(container.querySelector('[data-testid="mp-jail-decision-modal"]')).toBeNull();
+
+    // 3. TaxChoiceModal renders fixed vs 10% and dispatches choose_income_tax
+    const taxState = createLocalMonopolyGame({
+      players: roster,
+      rules: { incomeTaxChoice: true },
+      rng: fixedRng,
+    });
+    const taxHumanIdx = taxState.players.findIndex((p) => p.id === 'p-human');
+    taxState.currentPlayerIndex = taxHumanIdx;
+    taxState.phase = 'tax_choice';
+    taxState.pendingTaxChoice = {
+      playerId: 'p-human',
+      tileIndex: 4,
+      fixedAmount: 2000,
+      percentAmount: 1500,
+    };
+    act(() => {
+      root!.render(
+        <MonopolyGameOverlay
+          config={{
+            mode: 'solo_ai',
+            apiBaseUrl: 'https://api.codeandcafe.com',
+            playerType: 'guest',
+            playerId: 'p-human',
+            playerName: 'Hùng',
+            tokenId: 'nonla',
+            maxPlayers: 2,
+            botDifficulty: 'easy',
+            rules: { freeParkingPot: false, doubleGoSalary: false, turnLimit: 0, incomeTaxChoice: true },
+            locale: 'vi',
+            theme: 'dark',
+            themePreset: 'apple-glass',
+            initialGameState: taxState,
+          }}
+          onClose={vi.fn()}
+        />,
+      );
+    });
+    await flushMicrotasks();
+    expect(container.querySelector('[data-testid="mp-tax-choice-modal"]')).not.toBeNull();
+    const pctBtn = Array.from(
+      container.querySelectorAll('[data-testid="mp-tax-choice-modal"] button'),
+    ).find((b) => b.textContent?.includes('1.500K')) as HTMLButtonElement;
+    expect(pctBtn).toBeTruthy();
+    act(() => pctBtn.click());
+    expect(container.querySelector('[data-testid="mp-tax-choice-modal"]')).toBeNull();
+
+    // 4. Online Wire Action Mapping & Server State Normalization
+    expect(serializeWireAction({ type: 'pay_jail_bail' })).toEqual({ type: 'pay_bail' });
+    expect(serializeWireAction({ type: 'use_jail_card' })).toEqual({ type: 'use_goojf' });
+    expect(serializeWireAction({ type: 'roll_jail_doubles' })).toEqual({ type: 'roll_dice' });
+    expect(serializeWireAction({ type: 'confirm_jail_use_goojf' })).toEqual({ type: 'confirm_jail_use_goojf' });
+    expect(serializeWireAction({ type: 'confirm_jail_enter' })).toEqual({ type: 'confirm_jail_enter' });
+    expect(serializeWireAction({ type: 'choose_income_tax', taxChoice: 'percent' })).toMatchObject({
+      type: 'choose_income_tax',
+      taxChoice: 'percent',
+    });
+    expect(serializeWireAction({ type: 'acknowledge_card' })).toEqual({ type: 'acknowledge_card' });
+    expect(serializeWireAction({ type: 'roll_utility_dice' })).toEqual({ type: 'roll_utility_dice' });
+
+    const normOnline = normalizeServerGameState({
+      gameId: 'g-online',
+      roomCode: 'VN2026',
+      mode: 'online_pvp',
+      ruleMode: 'house',
+      rules: {
+        freeParkingPot: true,
+        doubleGoSalary: true,
+        turnLimit: 35,
+        incomeTaxChoice: true,
+        noRentInJail: true,
+        skipAuctionOnDecline: true,
+        vietnamQuickWin: true,
+      },
+      botDifficulty: 'medium',
+      phase: 'pre_roll',
+      turnNumber: 4,
+      roundNumber: 2,
+      currentPlayerIndex: 0,
+      players: [
+        {
+          id: 'p-human',
+          playerType: 'user',
+          displayName: 'Hùng',
+          tokenId: 'nonla',
+          seatIndex: 0,
+          position: 10,
+          cash: 12000,
+          inJail: true,
+          jailTurns: 1,
+          goojfCards: [{ deck: 'community_chest', cardId: 'CC05' }, { Deck: 'chance' }],
+          doublesCount: 0,
+          bankrupt: false,
+          bankruptciesInflicted: 0,
+          connected: true,
+          ready: true,
+        },
+      ],
+      properties: {},
+      bankHousesRemaining: 32,
+      bankHotelsRemaining: 12,
+      freeParkingPot: 500,
+      lastDice: null,
+      lastDiceWasDoubles: false,
+      canRollAgain: false,
+      hasRolledThisTurn: false,
+      pendingBuyTileIndex: null,
+      pendingJailEntry: { playerId: 'p-human', source: 'card', reasonVi: 'Lệnh Tạm Giam', goojfCount: 2 },
+      pendingTaxChoice: { playerId: 'p-human', tileIndex: 4, fixedAmount: 2000, percentAmount: 1200 },
+      pendingUtilityRoll: false,
+      activeAuction: null,
+      activeTrade: null,
+      pendingDebt: null,
+      pendingMortgageTransfers: [],
+      lastDrawnCard: null,
+      events: [],
+      nextEventSeq: 1,
+      winnerId: null,
+      standings: [],
+      startedAt: new Date().toISOString(),
+      version: 5,
+    });
+    expect(normOnline).not.toBeNull();
+    expect(normOnline!.phase).toBe('jail_decision');
+    expect(normOnline!.players[0].goojfCards).toEqual(['community_chest', 'chance']);
+    expect(normOnline!.rules).toMatchObject({
+      turnLimit: 35,
+      incomeTaxChoice: true,
+      noRentInJail: true,
+      skipAuctionOnDecline: true,
+      vietnamQuickWin: true,
+    });
+    expect(normOnline!.pendingJailEntry?.source).toBe('card');
+    expect(normOnline!.pendingTaxChoice?.percentAmount).toBe(1200);
   });
 
   it('verifies exact 3D die face +Y orientation for all 6 faces under arbitrary yaw and 40-tile 3D ray-pick unprojection roundtrip', () => {

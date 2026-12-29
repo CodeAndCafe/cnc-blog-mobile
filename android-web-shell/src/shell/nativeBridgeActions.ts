@@ -7,6 +7,10 @@ import {
   type ChatCallDto,
 } from '../call/callBridgeTypes';
 import {
+  parseGunnyLaunchConfig,
+  type GunnyLaunchConfig,
+} from '../components/gunny/gunnyTypes';
+import {
   parseMonopolyLaunchConfig,
   type MonopolyLaunchConfig,
 } from '../components/monopoly/monopolyTypes';
@@ -487,7 +491,12 @@ export function applyStorageSetBridgeAction(params: {
 }
 
 export function applyOverlayBridgeAction(params: {
-  name: 'media.openViewer' | 'minigame.openMonopoly' | 'minigame.closeMonopoly';
+  name:
+    | 'media.openViewer'
+    | 'minigame.openMonopoly'
+    | 'minigame.closeMonopoly'
+    | 'minigame.openGunny'
+    | 'minigame.closeGunny';
   data: Record<string, unknown> | undefined;
   activeLocaleRef: MutableRefObject<'en' | 'vi' | 'ja'>;
   activeThemeRef: MutableRefObject<ThemeMode>;
@@ -498,6 +507,8 @@ export function applyOverlayBridgeAction(params: {
   setMediaViewerState: (state: MediaViewerState | null) => void;
   monopolyConfigRef: MutableRefObject<MonopolyLaunchConfig | null>;
   setMonopolyConfig: (cfg: MonopolyLaunchConfig | null) => void;
+  gunnyConfigRef: MutableRefObject<GunnyLaunchConfig | null>;
+  setGunnyConfig: (cfg: GunnyLaunchConfig | null) => void;
   syncCanGoBack: () => void;
 }) {
   if (params.name === 'media.openViewer') {
@@ -520,10 +531,29 @@ export function applyOverlayBridgeAction(params: {
     params.syncCanGoBack();
     return { ok: true };
   }
-  params.monopolyConfigRef.current = null;
-  params.setMonopolyConfig(null);
+  if (params.name === 'minigame.closeMonopoly') {
+    params.monopolyConfigRef.current = null;
+    params.setMonopolyConfig(null);
+    params.syncCanGoBack();
+    params.lynxView?.sendGlobalEvent('minigameClosed', [{ game: 'monopoly' }]);
+    return { ok: true };
+  }
+  if (params.name === 'minigame.openGunny') {
+    const parsed = parseGunnyLaunchConfig(params.data, {
+      locale: params.activeLocaleRef.current,
+      theme: params.activeThemeRef.current,
+      themePreset: params.themePresetRef.current,
+      apiBaseUrl: params.apiBaseUrl,
+    });
+    params.gunnyConfigRef.current = parsed;
+    params.setGunnyConfig(parsed);
+    params.syncCanGoBack();
+    return { ok: true };
+  }
+  params.gunnyConfigRef.current = null;
+  params.setGunnyConfig(null);
   params.syncCanGoBack();
-  params.lynxView?.sendGlobalEvent('minigameClosed', [{}]);
+  params.lynxView?.sendGlobalEvent('minigameClosed', [{ game: 'gunny' }]);
   return { ok: true };
 }
 

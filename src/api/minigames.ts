@@ -22,11 +22,48 @@ export type MonopolyLeaderboardFilter = 'all' | 'registered' | 'guest';
 export type MonopolyLeaderboardRuleFilter = 'official' | 'all';
 export type MonopolyLeaderboardSort = 'elo' | 'best_score' | 'wins' | 'peak_net_worth';
 
+export type MonopolyTurnLimit = 0 | 35 | 60 | 100;
+export type MonopolyRulePresetId = 'official' | 'classic_vn' | 'zingplay_quick';
+
 export interface MonopolyRulesConfig {
   freeParkingPot: boolean;
   doubleGoSalary: boolean;
-  turnLimit: 0 | 60 | 100;
+  turnLimit: MonopolyTurnLimit;
+  incomeTaxChoice?: boolean;
+  noRentInJail?: boolean;
+  skipAuctionOnDecline?: boolean;
+  vietnamQuickWin?: boolean;
 }
+
+export const MONOPOLY_RULE_PRESETS: Record<MonopolyRulePresetId, MonopolyRulesConfig> = {
+  official: {
+    freeParkingPot: false,
+    doubleGoSalary: false,
+    turnLimit: 0,
+    incomeTaxChoice: false,
+    noRentInJail: false,
+    skipAuctionOnDecline: false,
+    vietnamQuickWin: false,
+  },
+  classic_vn: {
+    freeParkingPot: true,
+    doubleGoSalary: true,
+    turnLimit: 0,
+    incomeTaxChoice: true,
+    noRentInJail: true,
+    skipAuctionOnDecline: false,
+    vietnamQuickWin: false,
+  },
+  zingplay_quick: {
+    freeParkingPot: false,
+    doubleGoSalary: true,
+    turnLimit: 35,
+    incomeTaxChoice: false,
+    noRentInJail: false,
+    skipAuctionOnDecline: false,
+    vietnamQuickWin: true,
+  },
+};
 
 export interface MiniGameGuestStats {
   elo: number;
@@ -146,13 +183,19 @@ export interface OpenMonopolyOverlayPayload {
 }
 
 export interface MinigameScoreUpdatedEvent {
+  game?: 'monopoly' | 'gunny';
   winnerId?: string;
   myScore?: number;
+  score?: number;
   myNetWorth?: number;
   myEloDelta?: number;
+  eloDelta?: number;
+  damageDealt?: number;
+  pitKos?: number;
+  bossCleared?: boolean;
   won?: boolean;
   ruleMode?: MonopolyRuleMode;
-  mode?: MonopolyGameMode;
+  mode?: MonopolyGameMode | 'solo_pvp' | 'boss_raid';
   isOfflineLocal?: boolean;
 }
 
@@ -260,11 +303,16 @@ function normalizeTokenId(raw: unknown): MonopolyTokenId {
 function normalizeRules(raw: unknown): MonopolyRulesConfig {
   const rec = asRecord(raw);
   const rawLimit = asNumber(rec?.turnLimit, 0);
-  const turnLimit: 0 | 60 | 100 = rawLimit === 60 ? 60 : rawLimit === 100 ? 100 : 0;
+  const turnLimit: MonopolyTurnLimit =
+    rawLimit === 35 ? 35 : rawLimit === 60 ? 60 : rawLimit === 100 ? 100 : 0;
   return {
     freeParkingPot: asBoolean(rec?.freeParkingPot, false),
     doubleGoSalary: asBoolean(rec?.doubleGoSalary, false),
     turnLimit,
+    incomeTaxChoice: asBoolean(rec?.incomeTaxChoice, false),
+    noRentInJail: asBoolean(rec?.noRentInJail, false),
+    skipAuctionOnDecline: asBoolean(rec?.skipAuctionOnDecline, false),
+    vietnamQuickWin: asBoolean(rec?.vietnamQuickWin, false),
   };
 }
 
@@ -854,7 +902,7 @@ export function openMonopolyOverlay(
 }
 
 export function subscribeMinigameHostEvents(handlers: {
-  onClosed?: () => void;
+  onClosed?: (payload?: { game?: 'monopoly' | 'gunny' }) => void;
   onScoreUpdated?: (payload: MinigameScoreUpdatedEvent) => void;
 }): () => void {
   'background only';
@@ -880,22 +928,37 @@ export function subscribeMinigameHostEvents(handlers: {
       return () => {};
     }
 
-    const handleClosed = () => {
-      handlers.onClosed?.();
+    const handleClosed = (...args: unknown[]) => {
+      const raw = Array.isArray(args[0]) ? args[0][0] : args[0];
+      const rec = asRecord(raw);
+      const game = rec?.game === 'gunny' ? 'gunny' : 'monopoly';
+      handlers.onClosed?.({ game });
     };
     const handleScore = (...args: unknown[]) => {
       const raw = Array.isArray(args[0]) ? args[0][0] : args[0];
       const rec = asRecord(raw);
       if (rec) {
+        const game = rec.game === 'gunny' ? 'gunny' : 'monopoly';
         handlers.onScoreUpdated?.({
+          game,
           winnerId: asString(rec.winnerId) || undefined,
-          myScore: asNumber(rec.myScore, 0),
+          myScore: asNumber(rec.myScore ?? rec.score, 0),
+          score: asNumber(rec.score ?? rec.myScore, 0),
           myNetWorth: asNumber(rec.myNetWorth, 0),
-          myEloDelta: asNumber(rec.myEloDelta, 0),
+          myEloDelta: asNumber(rec.myEloDelta ?? rec.eloDelta, 0),
+          eloDelta: asNumber(rec.eloDelta ?? rec.myEloDelta, 0),
+          damageDealt: asNumber(rec.damageDealt, 0),
+          pitKos: asNumber(rec.pitKos, 0),
+          bossCleared: asBoolean(rec.bossCleared, false),
           won: asBoolean(rec.won, false),
           ruleMode: rec.ruleMode === 'house' ? 'house' : 'official',
           mode:
-            rec.mode === 'online_pvp' || rec.mode === 'online_mixed' ? rec.mode : 'solo_ai',
+            rec.mode === 'online_pvp' ||
+            rec.mode === 'online_mixed' ||
+            rec.mode === 'solo_pvp' ||
+            rec.mode === 'boss_raid'
+              ? rec.mode
+              : 'solo_ai',
           isOfflineLocal: asBoolean(rec.isOfflineLocal, false),
         });
       }

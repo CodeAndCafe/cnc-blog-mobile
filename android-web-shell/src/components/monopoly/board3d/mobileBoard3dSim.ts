@@ -5,7 +5,27 @@ import {
   getTokenSlotNorm,
 } from '../monopolyBoardMath';
 import { PLAYER_COLORS } from '../boardData';
-import type { ColorGroup, GameEvent, MonopolyGameState, TokenId } from '../monopolyTypes';
+import { getPacingTimings, type PacingTimings } from '../monopolyPacing';
+import type {
+  CardDeckType,
+  CardSentiment,
+  ColorGroup,
+  GameEvent,
+  GameSpeed,
+  MonopolyGameState,
+  TokenId,
+} from '../monopolyTypes';
+
+export interface CardSpotlight3D {
+  tileIndex: number;
+  deck: CardDeckType;
+  wx: number;
+  wz: number;
+  deckWx: number;
+  deckWz: number;
+  age: number;
+  dur: number;
+}
 
 export interface Camera3DState {
   yaw: number;
@@ -37,6 +57,7 @@ export interface Token3DVisual {
   segEndZ: number;
   segProgress: number;
   segDur: number;
+  waitSec: number;
   moving: boolean;
   lastTile: number;
   lastInJail: boolean;
@@ -167,6 +188,8 @@ export class Board3DSimulation {
 
   followCam = true;
   timeSec = 0;
+  pacing: PacingTimings = getPacingTimings('normal');
+  cardSpotlight: CardSpotlight3D | null = null;
   tokens = new Map<string, Token3DVisual>();
   buildingDropTimers = new Map<number, number>();
   prevBuildingLevels = new Map<number, number>();
@@ -177,7 +200,7 @@ export class Board3DSimulation {
     isDoubles: false,
     rolling: false,
     elapsed: 0,
-    duration: 0.72,
+    duration: 1.08,
     x1: -0.068,
     z1: 0.11,
     y1: 0.028,
@@ -225,15 +248,142 @@ export class Board3DSimulation {
     );
   }
 
+  setGameSpeed(speed: GameSpeed): void {
+    this.pacing = getPacingTimings(speed);
+    this.dice.duration = this.pacing.diceRollSec;
+  }
+
   triggerDiceRoll(values: [number, number] | null, isDoubles: boolean): void {
     if (values) {
       this.dice.values = [values[0], values[1]];
       this.dice.hasRolled = true;
     }
+    this.dice.duration = this.pacing.diceRollSec;
     this.dice.isDoubles = isDoubles;
     this.dice.rolling = true;
     this.dice.elapsed = 0;
     this.dice.shockProgress = 0;
+  }
+
+  triggerCardSpotlight(tileIndex: number, deck: CardDeckType, durSec?: number): void {
+    const tc = getTileCenterNorm(tileIndex, false);
+    const tileW = normToWorldXZ(tc.x, tc.y);
+    // Match center Chance/Chest deck coords in mobileBoardAtlas.ts
+    const deckW = deck === 'chance' ? normToWorldXZ(0.28, 0.36) : normToWorldXZ(0.72, 0.36);
+    const dur = Math.max(0.35, durSec ?? this.pacing.tileDeckGlowSec + 0.35);
+    this.cardSpotlight = {
+      tileIndex,
+      deck,
+      wx: tileW.x,
+      wz: tileW.z,
+      deckWx: deckW.x,
+      deckWz: deckW.z,
+      age: 0,
+      dur,
+    };
+    const isChance = deck === 'chance';
+    const colA: [number, number, number, number] = isChance
+      ? [0.98, 0.75, 0.14, 0.95]
+      : [0.22, 0.74, 0.97, 0.95];
+    const colB: [number, number, number, number] = isChance
+      ? [0.93, 0.27, 0.27, 0.92]
+      : [0.08, 0.72, 0.65, 0.92];
+    for (const pt of [tileW, deckW]) {
+      this.spawnRipple(pt.x, pt.z, colA, 0.22);
+      for (let i = 0; i < 10; i += 1) {
+        const a = (Math.PI * 2 * i) / 10;
+        this.particles.push({
+          kind: 'spark',
+          x: pt.x,
+          y: 0.03,
+          z: pt.z,
+          vx: Math.cos(a) * 0.09,
+          vy: 0.26 + Math.random() * 0.18,
+          vz: Math.sin(a) * 0.09,
+          sx: 0,
+          sz: 0,
+          cx: 0,
+          cz: 0,
+          ex: 0,
+          ez: 0,
+          delay: i * 0.02,
+          age: 0,
+          life: 0.75,
+          scale: 0.015,
+          rotY: a,
+          spin: 7,
+          color: i % 2 === 0 ? colA : colB,
+        });
+      }
+    }
+    if (this.particles.length > 165) {
+      this.particles.splice(0, this.particles.length - 165);
+    }
+  }
+
+  triggerCardMoodBurst(tileIndex: number, sentiment: CardSentiment): void {
+    const tc = getTileCenterNorm(tileIndex, false);
+    const w = normToWorldXZ(tc.x, tc.y);
+    if (sentiment === 'positive') {
+      this.spawnCoinFountain(w.x, w.z, 16);
+      this.spawnRipple(w.x, w.z, [0.98, 0.82, 0.16, 0.95], 0.3);
+      for (let i = 0; i < 12; i += 1) {
+        const a = (Math.PI * 2 * i) / 12;
+        this.particles.push({
+          kind: 'spark',
+          x: w.x,
+          y: 0.04,
+          z: w.z,
+          vx: Math.cos(a) * 0.14,
+          vy: 0.34 + Math.random() * 0.2,
+          vz: Math.sin(a) * 0.14,
+          sx: 0,
+          sz: 0,
+          cx: 0,
+          cz: 0,
+          ex: 0,
+          ez: 0,
+          delay: 0,
+          age: 0,
+          life: 0.8,
+          scale: 0.016,
+          rotY: a,
+          spin: 8,
+          color: i % 2 === 0 ? [0.99, 0.88, 0.28, 1] : [0.2, 0.83, 0.6, 1],
+        });
+      }
+    } else if (sentiment === 'negative') {
+      this.spawnRipple(w.x, w.z, [0.94, 0.22, 0.26, 0.95], 0.34);
+      this.spawnRipple(w.x, w.z, [0.66, 0.33, 0.97, 0.9], 0.26);
+      for (let i = 0; i < 14; i += 1) {
+        const a = (Math.PI * 2 * i) / 14;
+        this.particles.push({
+          kind: 'spark',
+          x: w.x,
+          y: 0.05,
+          z: w.z,
+          vx: Math.cos(a) * 0.16,
+          vy: 0.24 + Math.random() * 0.16,
+          vz: Math.sin(a) * 0.16,
+          sx: 0,
+          sz: 0,
+          cx: 0,
+          cz: 0,
+          ex: 0,
+          ez: 0,
+          delay: 0,
+          age: 0,
+          life: 0.72,
+          scale: 0.017,
+          rotY: a,
+          spin: 9,
+          color: i % 2 === 0 ? [0.96, 0.25, 0.25, 1] : [0.75, 0.52, 0.99, 1],
+        });
+      }
+    }
+    if (this.particles.length > 165) {
+      this.particles.splice(0, this.particles.length - 165);
+    }
   }
 
   syncState(state: MonopolyGameState, reducedMotion: boolean): void {
@@ -288,7 +438,8 @@ export class Board3DSimulation {
             segEndX: world.x,
             segEndZ: world.z,
             segProgress: 1,
-            segDur: 0.12,
+            segDur: this.pacing.tokenStepSec,
+            waitSec: 0,
             moving: false,
             lastTile: p.position,
             lastInJail: p.inJail,
@@ -311,6 +462,7 @@ export class Board3DSimulation {
             existing.z = world.z;
             existing.y = 0;
             existing.queue = [];
+            existing.waitSec = 0;
             existing.moving = false;
           } else {
             const q: Array<{ x: number; z: number }> = [];
@@ -325,7 +477,12 @@ export class Board3DSimulation {
             existing.segEndX = first.x;
             existing.segEndZ = first.z;
             existing.segProgress = 0;
-            existing.segDur = directJail ? 0.25 : steps.length > 10 ? 0.06 : steps.length > 5 ? 0.09 : 0.12;
+            existing.segDur = directJail
+              ? this.pacing.tokenDirectJailMs / 1000
+              : steps.length > 12
+                ? this.pacing.tokenLongStepSec
+                : this.pacing.tokenStepSec;
+            existing.waitSec = this.dice.rolling ? this.pacing.diceRollSec * 0.72 : 0;
             existing.queue = q;
             existing.moving = true;
           }
@@ -556,6 +713,13 @@ export class Board3DSimulation {
         });
       }
       this.spawnRipple(w.x, w.z, [0.92, 0.2, 0.2, 0.92], 0.22);
+    } else if (ev.type === 'rent_waived' && ev.tileIndex !== undefined) {
+      const c = getTileCenterNorm(ev.tileIndex, false);
+      const w = normToWorldXZ(c.x, c.y);
+      this.spawnRipple(w.x, w.z, [0.08, 0.72, 0.65, 0.9], 0.2);
+    } else if (ev.type === 'vietnam_quick_win') {
+      this.spawnCoinFountain(0, 0, 24);
+      this.spawnRipple(0, 0, [0.98, 0.82, 0.16, 0.95], 0.48);
     } else if (ev.type === 'player_bankrupt') {
       this.spawnRipple(0, 0, [0.9, 0.18, 0.18, 0.9], 0.48);
     } else if (ev.type === 'game_over') {
@@ -643,6 +807,10 @@ export class Board3DSimulation {
     for (const tok of this.tokens.values()) {
       if (!tok.moving) continue;
       activeAnim = true;
+      if (tok.waitSec > 0) {
+        tok.waitSec = Math.max(0, tok.waitSec - dt);
+        continue;
+      }
       tok.segProgress += dt / tok.segDur;
       if (tok.segProgress >= 1) {
         tok.x = tok.segEndX;
@@ -736,6 +904,16 @@ export class Board3DSimulation {
     if (d.shockProgress > 0 && d.shockProgress < 1) {
       d.shockProgress = Math.min(1, d.shockProgress + dt * 2.2);
       activeAnim = true;
+    }
+
+    // 4b. Card Spotlight Glow timer
+    if (this.cardSpotlight) {
+      this.cardSpotlight.age += dt;
+      if (this.cardSpotlight.age >= this.cardSpotlight.dur) {
+        this.cardSpotlight = null;
+      } else {
+        activeAnim = true;
+      }
     }
 
     // 5. Update 3D VFX particles

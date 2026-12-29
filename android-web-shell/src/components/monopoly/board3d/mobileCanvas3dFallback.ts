@@ -185,12 +185,28 @@ export class MobileCanvas3dFallback {
       const isSelected = selectedTileIndex === tile.index;
       const isMono = Boolean(tile.colorGroup && monopolies.has(tile.colorGroup));
       const isActive = Boolean(activePlayer && !activePlayer.bankrupt && activePlayer.position === tile.index);
+      const isSpotlightTile = Boolean(sim.cardSpotlight && sim.cardSpotlight.tileIndex === tile.index);
+      const spotIsChance = sim.cardSpotlight?.deck === 'chance';
 
       fillPoly(
         [p0, p1, p2, p3],
-        isActive ? (isLight ? '#fef3c7' : '#332c19') : tileFill,
-        isSelected ? '#facc15' : ownerColor ?? 'rgba(202, 152, 64, 0.48)',
-        isSelected ? 2.4 : ownerColor ? (isMono ? 2.2 : 1.7) : 0.85,
+        isSpotlightTile
+          ? spotIsChance
+            ? 'rgba(251, 191, 36, 0.85)'
+            : 'rgba(56, 189, 248, 0.82)'
+          : isActive
+            ? isLight
+              ? '#fef3c7'
+              : '#332c19'
+            : tileFill,
+        isSpotlightTile
+          ? spotIsChance
+            ? '#ef4444'
+            : '#14b8a6'
+          : isSelected
+            ? '#facc15'
+            : ownerColor ?? 'rgba(202, 152, 64, 0.48)',
+        isSpotlightTile ? 3.2 : isSelected ? 2.4 : ownerColor ? (isMono ? 2.2 : 1.7) : 0.85,
       );
 
       // Inward color band
@@ -240,7 +256,23 @@ export class MobileCanvas3dFallback {
       }
     }
 
-    // Center emblem label
+    // Center emblem label + matching center deck spotlight glow
+    if (sim.cardSpotlight) {
+      const sp = sim.cardSpotlight;
+      const dp = proj(sp.deckWx, 0.005, sp.deckWz);
+      const isCh = sp.deck === 'chance';
+      const pulse = 0.85 + 0.2 * Math.sin(sim.timeSec * 9);
+      ctx.save();
+      ctx.beginPath();
+      ctx.ellipse(dp.x, dp.y, cssW * 0.08 * pulse, cssW * 0.048 * pulse, 0, 0, Math.PI * 2);
+      ctx.fillStyle = isCh ? 'rgba(251, 191, 36, 0.36)' : 'rgba(56, 189, 248, 0.36)';
+      ctx.fill();
+      ctx.lineWidth = 2.6;
+      ctx.strokeStyle = isCh ? '#ef4444' : '#14b8a6';
+      ctx.stroke();
+      ctx.restore();
+    }
+
     const cMid = proj(0, 0.002, -0.08);
     ctx.save();
     ctx.fillStyle = '#e8c374';

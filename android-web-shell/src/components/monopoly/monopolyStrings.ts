@@ -52,9 +52,56 @@ export interface MonopolyUiStrings {
   fxMonopoly: string;
   fxBankrupt: string;
   fxWin: string;
+  fxPositiveCard: string;
+  fxNegativeCard: string;
+  fxRentWaived: string;
+  fxQuickWin: string;
+  speedSlow: string;
+  speedNormal: string;
+  speedFast: string;
+  speedAria: string;
+  goojfShortBadge: string;
   cardChanceEyebrow: string;
   cardChestEyebrow: string;
+  cardDrawingChance: string;
+  cardDrawingChest: string;
+  cardRouletteLabel: string;
+  cardPositiveBadge: string;
+  cardNegativeBadge: string;
+  cardNeutralBadge: string;
+  cardAcceptBtn: string;
   cardContinue: string;
+  utilityRollTitle: string;
+  utilityRollDesc: string;
+  utilityRollBtn: string;
+  jailResolveDockBtn: string;
+  jailModalEyebrowPrefix: string;
+  jailModalTitle: string;
+  jailModalDesc: string;
+  jailModalNoRentNote: string;
+  jailModalTurn3Warn: string;
+  jailRollDoublesBtn: string;
+  jailPayBailBtn: string;
+  jailUseGoojfBtn: string;
+  jailConfirmGoojfAsk: string;
+  jailConfirmGoojfYes: string;
+  jailConfirmGoojfNo: string;
+  jailEntryEyebrow: string;
+  jailEntryTitle: string;
+  jailEntryQuestion: string;
+  jailEntryHoldPrefix: string;
+  jailEntryUseNowBtn: string;
+  jailEntryKeepBtn: string;
+  jailTriggerTile: string;
+  jailTriggerCard: string;
+  jailTriggerDoubles: string;
+  taxChoiceEyebrow: string;
+  taxChoiceTitle: string;
+  taxChoiceDesc: string;
+  taxChoiceFixedBtn: string;
+  taxChoicePercentBtn: string;
+  taxChoiceCheaperTag: string;
+  skipBuyBtn: string;
   deedEyebrow: string;
   deedBuyPrice: string;
   deedOwner: string;
@@ -133,9 +180,56 @@ const STRINGS: Record<LocaleCode, MonopolyUiStrings> = {
     fxMonopoly: 'ĐỘC QUYỀN!',
     fxBankrupt: 'PHÁ SẢN!',
     fxWin: 'CHIẾN THẮNG!',
+    fxPositiveCard: 'LỘC PHÁT!',
+    fxNegativeCard: 'RỦI RO!',
+    fxRentWaived: 'MIỄN THUÊ!',
+    fxQuickWin: 'THẮNG NHANH!',
+    speedSlow: '0.7x Chậm',
+    speedNormal: '1x Vừa',
+    speedFast: '1.5x Nhanh',
+    speedAria: 'Đổi tốc độ ván cờ',
+    goojfShortBadge: 'Miễn Tù',
     cardChanceEyebrow: 'THẺ CƠ HỘI',
     cardChestEyebrow: 'THẺ KHÍ VẬN',
-    cardContinue: 'Tiếp tục',
+    cardDrawingChance: 'Đang bốc lá bài Cơ Hội...',
+    cardDrawingChest: 'Đang bốc lá bài Khí Vận...',
+    cardRouletteLabel: 'ĐANG BỐC THẺ NGẪU NHIÊN...',
+    cardPositiveBadge: 'LỘC PHÁT · MAY MẮN',
+    cardNegativeBadge: 'RỦI RO · BẤT LỢI',
+    cardNeutralBadge: 'BIẾN ĐỘNG BÀN CỜ',
+    cardAcceptBtn: 'Nhận Thẻ',
+    cardContinue: 'Nhận Thẻ',
+    utilityRollTitle: 'Tung Xúc Xắc Công Ty Tiện Ích',
+    utilityRollDesc: 'Tung 2 viên xúc xắc mới để tính tiền thuê 100K x tổng điểm cho chủ sở hữu.',
+    utilityRollBtn: 'Tung Xúc Xắc (100K x điểm)',
+    jailResolveDockBtn: 'Giải Quyết Nhà Tù',
+    jailModalEyebrowPrefix: 'NHÀ TÙ · LƯỢT',
+    jailModalTitle: 'Chọn cách ra Tù',
+    jailModalDesc: 'Trong Tù bạn vẫn có thể xem bàn cờ, tham gia đấu giá, giao dịch và xây dựng.',
+    jailModalNoRentNote: 'Luật ở Tù không thu tiền thuê đang bật: bạn sẽ không thu được tiền thuê khi ở trong Tù.',
+    jailModalTurn3Warn: 'Lượt 3/3 cuối cùng! Nếu không tung được Đôi, bạn sẽ bắt buộc nộp 500K bảo lãnh.',
+    jailRollDoublesBtn: 'Tung xúc xắc tìm Đôi ra Tù',
+    jailPayBailBtn: 'Nộp bảo lãnh 500K',
+    jailUseGoojfBtn: 'Dùng Thẻ Ra Tù Miễn Phí',
+    jailConfirmGoojfAsk: 'Xác nhận dùng 1 Thẻ Ra Tù Miễn Phí ngay bây giờ? Thẻ sẽ trả về đáy bộ bài gốc.',
+    jailConfirmGoojfYes: 'Xác Nhận Dùng Thẻ',
+    jailConfirmGoojfNo: 'Hủy (Giữ Thẻ)',
+    jailEntryEyebrow: 'LỆNH VÀO NHÀ TÙ',
+    jailEntryTitle: 'Dùng Thẻ Ra Tù Miễn Phí?',
+    jailEntryQuestion: 'Bạn có muốn dùng Thẻ Ra Tù Miễn Phí ngay hay giữ lại?',
+    jailEntryHoldPrefix: 'Đang sở hữu',
+    jailEntryUseNowBtn: 'Dùng Thẻ Miễn Tù Ngay',
+    jailEntryKeepBtn: 'Giữ Lại Thẻ (Vào Tù)',
+    jailTriggerTile: 'Dừng tại ô Vào Tù (Ô 30)',
+    jailTriggerCard: 'Lệnh Tạm Giam từ bộ thẻ',
+    jailTriggerDoubles: 'Tung Đôi 3 lần liên tiếp',
+    taxChoiceEyebrow: 'THUẾ THU NHẬP · Ô 04',
+    taxChoiceTitle: 'Chọn Mức Nộp Thuế Thu Nhập',
+    taxChoiceDesc: 'Luật Cờ Tỷ Phú Việt Nam cho phép chọn nộp mức cố định 2.000K hoặc 10% tổng giá trị tài sản.',
+    taxChoiceFixedBtn: 'Nộp cố định',
+    taxChoicePercentBtn: 'Nộp 10% tài sản',
+    taxChoiceCheaperTag: 'Tiết kiệm hơn',
+    skipBuyBtn: 'Bỏ Qua',
     deedEyebrow: 'SỔ ĐỎ ĐỊA DANH',
     deedBuyPrice: 'Giá mua',
     deedOwner: 'Chủ sở hữu',
@@ -212,9 +306,56 @@ const STRINGS: Record<LocaleCode, MonopolyUiStrings> = {
     fxMonopoly: 'MONOPOLY!',
     fxBankrupt: 'BANKRUPT!',
     fxWin: 'VICTORY!',
+    fxPositiveCard: 'LUCKY!',
+    fxNegativeCard: 'HAZARD!',
+    fxRentWaived: 'RENT WAIVED!',
+    fxQuickWin: 'QUICK WIN!',
+    speedSlow: '0.7x Slow',
+    speedNormal: '1x Normal',
+    speedFast: '1.5x Fast',
+    speedAria: 'Change game speed',
+    goojfShortBadge: 'GOOJF',
     cardChanceEyebrow: 'CHANCE CARD',
     cardChestEyebrow: 'COMMUNITY CHEST',
-    cardContinue: 'Continue',
+    cardDrawingChance: 'Drawing a Chance card...',
+    cardDrawingChest: 'Drawing a Community Chest card...',
+    cardRouletteLabel: 'SPINNING RANDOM CARD...',
+    cardPositiveBadge: 'FORTUNE · LUCKY',
+    cardNegativeBadge: 'RISK · SETBACK',
+    cardNeutralBadge: 'BOARD SHIFT',
+    cardAcceptBtn: 'Accept Card',
+    cardContinue: 'Accept Card',
+    utilityRollTitle: 'Utility Card Dice Roll',
+    utilityRollDesc: 'Roll 2 fresh dice and pay 100K times the total to the utility owner.',
+    utilityRollBtn: 'Roll Dice (100K x sum)',
+    jailResolveDockBtn: 'Resolve Jail Turn',
+    jailModalEyebrowPrefix: 'JAIL · TURN',
+    jailModalTitle: 'Choose How to Leave Jail',
+    jailModalDesc: 'While in Jail you can still inspect the board, bid in auctions, trade, and build.',
+    jailModalNoRentNote: 'No Rent in Jail rule is active: you will not collect rent while staying in Jail.',
+    jailModalTurn3Warn: 'Final turn 3/3! Failing to roll doubles requires paying mandatory 500K bail.',
+    jailRollDoublesBtn: 'Roll Dice for Doubles',
+    jailPayBailBtn: 'Pay 500K Bail',
+    jailUseGoojfBtn: 'Use Get Out of Jail Free',
+    jailConfirmGoojfAsk: 'Confirm using 1 Get Out of Jail Free card now? It returns to its origin deck.',
+    jailConfirmGoojfYes: 'Confirm Use Card',
+    jailConfirmGoojfNo: 'Cancel (Keep Card)',
+    jailEntryEyebrow: 'SENT TO JAIL',
+    jailEntryTitle: 'Use Get Out of Jail Free?',
+    jailEntryQuestion: 'Do you want to use your Get Out of Jail Free card now or save it?',
+    jailEntryHoldPrefix: 'Currently holding',
+    jailEntryUseNowBtn: 'Use Free Card Now',
+    jailEntryKeepBtn: 'Keep Card (Enter Jail)',
+    jailTriggerTile: 'Landed on Go To Jail (Tile 30)',
+    jailTriggerCard: 'Go Directly to Jail card',
+    jailTriggerDoubles: 'Rolled 3 consecutive doubles',
+    taxChoiceEyebrow: 'INCOME TAX · TILE 04',
+    taxChoiceTitle: 'Choose Income Tax Method',
+    taxChoiceDesc: 'Classic Vietnam rule: pay a fixed 2,000K or 10% of your total net worth.',
+    taxChoiceFixedBtn: 'Pay Fixed',
+    taxChoicePercentBtn: 'Pay 10% Net Worth',
+    taxChoiceCheaperTag: 'Saves cash',
+    skipBuyBtn: 'Skip',
     deedEyebrow: 'TITLE DEED',
     deedBuyPrice: 'Purchase price',
     deedOwner: 'Owner',
@@ -291,9 +432,56 @@ const STRINGS: Record<LocaleCode, MonopolyUiStrings> = {
     fxMonopoly: '独占!',
     fxBankrupt: '破産!',
     fxWin: '優勝!',
+    fxPositiveCard: '大吉!',
+    fxNegativeCard: '不運!',
+    fxRentWaived: '家賃免除!',
+    fxQuickWin: '速攻勝利!',
+    speedSlow: '0.7x ゆっくり',
+    speedNormal: '1x 標準',
+    speedFast: '1.5x 高速',
+    speedAria: 'ゲーム速度を切替',
+    goojfShortBadge: '釈放券',
     cardChanceEyebrow: 'チャンスカード',
     cardChestEyebrow: '共同基金カード',
-    cardContinue: '続ける',
+    cardDrawingChance: 'チャンスカードを抽選中...',
+    cardDrawingChest: '共同基金カードを抽選中...',
+    cardRouletteLabel: 'ランダム抽選中...',
+    cardPositiveBadge: '幸運 · ラッキー',
+    cardNegativeBadge: 'リスク · ピンチ',
+    cardNeutralBadge: 'ボード移動',
+    cardAcceptBtn: 'カードを受け取る',
+    cardContinue: 'カードを受け取る',
+    utilityRollTitle: '公共会社ダイス判定',
+    utilityRollDesc: '新しいサイコロを2個振り、合計×100Kを所有者に支払います。',
+    utilityRollBtn: 'サイコロを振る (100K x 合計)',
+    jailResolveDockBtn: '刑務所ターンを解決',
+    jailModalEyebrowPrefix: '刑務所 · ターン',
+    jailModalTitle: '出所方法を選択',
+    jailModalDesc: '収監中でも盤面確認、競売参加、取引、建設は可能です。',
+    jailModalNoRentNote: '収監中家賃なしルール有効: 刑務所にいる間は家賃収入を得られません。',
+    jailModalTurn3Warn: '最終3/3ターン! ゾロ目が出ない場合は500K保釈金が必須になります。',
+    jailRollDoublesBtn: 'ゾロ目を狙って振る',
+    jailPayBailBtn: '保釈金 500K を支払う',
+    jailUseGoojfBtn: '釈放カードを使う',
+    jailConfirmGoojfAsk: '釈放カードを1枚使用しますか？カードは元の山札の下に戻ります。',
+    jailConfirmGoojfYes: 'カード使用を確定',
+    jailConfirmGoojfNo: 'キャンセル (温存)',
+    jailEntryEyebrow: '収監コマンド',
+    jailEntryTitle: '釈放カードを今すぐ使う？',
+    jailEntryQuestion: '釈放カードを今すぐ使用しますか？それとも温存しますか？',
+    jailEntryHoldPrefix: '所持枚数',
+    jailEntryUseNowBtn: '今すぐ釈放カードを使う',
+    jailEntryKeepBtn: '温存して刑務所へ入る',
+    jailTriggerTile: '刑務所へ行くマス (マス30)',
+    jailTriggerCard: '刑務所直行カード',
+    jailTriggerDoubles: '3回連続ゾロ目',
+    taxChoiceEyebrow: '所得税 · マス04',
+    taxChoiceTitle: '所得税の納付方法を選択',
+    taxChoiceDesc: '固定2,000Kまたは総資産の10%から有利な方を選べます。',
+    taxChoiceFixedBtn: '固定額を支払う',
+    taxChoicePercentBtn: '総資産の10%を支払う',
+    taxChoiceCheaperTag: 'お得',
+    skipBuyBtn: 'パス',
     deedEyebrow: '土地権利書',
     deedBuyPrice: '購入価格',
     deedOwner: '所有者',

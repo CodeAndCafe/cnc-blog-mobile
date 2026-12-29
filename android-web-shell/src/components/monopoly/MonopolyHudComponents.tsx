@@ -32,6 +32,7 @@ export interface PlayerWealthChipProps {
   inJailSuffix: string;
   bankruptLabel: string;
   tilesUnit: string;
+  goojfLabel?: string;
 }
 
 /**
@@ -46,6 +47,7 @@ export const PlayerWealthChip = memo(function PlayerWealthChip({
   inJailSuffix,
   bankruptLabel,
   tilesUnit,
+  goojfLabel = 'Miễn Tù',
 }: PlayerWealthChipProps) {
   const cashSpanRef = useRef<HTMLSpanElement | null>(null);
   const prevCashRef = useRef<number>(player.cash);
@@ -132,9 +134,20 @@ export const PlayerWealthChip = memo(function PlayerWealthChip({
         />
       </span>
       <div className="mp-player-chip-text">
-        <span className="mp-player-name">
-          {player.displayName}
-          {player.inJail ? inJailSuffix : ''}
+        <span className="mp-player-name-row">
+          <span className="mp-player-name">
+            {player.displayName}
+            {player.inJail ? inJailSuffix : ''}
+          </span>
+          {player.goojfCards.length > 0 && !player.bankrupt && (
+            <span
+              className="mp-goojf-badge"
+              title={`${goojfLabel} x${player.goojfCards.length}`}
+              aria-label={`${goojfLabel} x${player.goojfCards.length}`}
+            >
+              🔑{player.goojfCards.length > 1 ? `x${player.goojfCards.length}` : ''}
+            </span>
+          )}
         </span>
         <span className="mp-player-cash">
           {player.bankrupt ? (

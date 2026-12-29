@@ -28,12 +28,28 @@ import {
   getTokenSlotNorm,
 } from './monopolyBoardMath';
 import { getMonopolyStrings } from './monopolyStrings';
+import { getPacingTimings } from './monopolyPacing';
 import type {
   BoardTileSpec,
+  CardDeckType,
+  CardSentiment,
+  GameSpeed,
   MonopolyGameState,
   PlayerState,
   PropertyState,
 } from './monopolyTypes';
+
+export interface CardSpotlightEffect {
+  tileIndex: number;
+  deck: CardDeckType;
+  nonce: number;
+}
+
+export interface CardMoodBurstEffect {
+  tileIndex: number;
+  sentiment: CardSentiment;
+  nonce: number;
+}
 
 export interface MobileBoardCanvasProps {
   state: MonopolyGameState;
@@ -42,6 +58,9 @@ export interface MobileBoardCanvasProps {
   onSelectTile: (tileIndex: number) => void;
   isRollingDice: boolean;
   diceRollNonce?: number;
+  gameSpeed?: GameSpeed;
+  cardSpotlight?: CardSpotlightEffect | null;
+  cardMoodBurst?: CardMoodBurstEffect | null;
   canQuickRoll: boolean;
   onQuickRoll: () => void;
   perspective25d: boolean;
@@ -80,6 +99,7 @@ interface MobileTileCellProps {
   isSelected: boolean;
   isCurrentPos: boolean;
   isMonopoly: boolean;
+  spotlightDeck: CardDeckType | null;
   imgFailed: boolean;
   mortgagedLabel: string;
   jailCellLabel: string;
@@ -96,6 +116,7 @@ const MobileTileCell = memo(function MobileTileCell({
   isSelected,
   isCurrentPos,
   isMonopoly,
+  spotlightDeck,
   imgFailed,
   mortgagedLabel,
   jailCellLabel,
@@ -119,6 +140,8 @@ const MobileTileCell = memo(function MobileTileCell({
         isSelected ? 'mp-tile--selected' : '',
         isCurrentPos ? 'mp-tile--active' : '',
         isMonopoly && ownerColor ? 'mp-tile--monopoly' : '',
+        spotlightDeck === 'chance' ? 'mp-tile--spotlight-chance' : '',
+        spotlightDeck === 'community_chest' ? 'mp-tile--spotlight-chest' : '',
         prop?.mortgaged ? 'mp-tile--mortgaged' : '',
       ]
         .filter(Boolean)
@@ -189,6 +212,7 @@ interface TokenAnimTrack {
   segTargetY: number;
   segProgress: number;
   segDurMs: number;
+  waitMs: number;
   active: boolean;
   lastTile: number;
   lastInJail: boolean;
@@ -201,6 +225,9 @@ export const MobileBoardCanvas = memo(function MobileBoardCanvas({
   onSelectTile,
   isRollingDice,
   diceRollNonce = 0,
+  gameSpeed = 'normal',
+  cardSpotlight = null,
+  cardMoodBurst = null,
   canQuickRoll,
   onQuickRoll,
   perspective25d,
@@ -208,6 +235,11 @@ export const MobileBoardCanvas = memo(function MobileBoardCanvas({
   onZoomedChange,
 }: MobileBoardCanvasProps) {
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const timings = getPacingTimings(gameSpeed);
+  const timingsRef = useRef(timings);
+  timingsRef.current = timings;
+  const isRollingDiceRef = useRef(isRollingDice);
+  isRollingDiceRef.current = isRollingDice;
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
@@ -344,45 +376,50 @@ export const MobileBoardCanvas = memo(function MobileBoardCanvas({
       let sy = 1;
 
       if (track.active) {
-        track.segProgress += dtMs / track.segDurMs;
-        if (track.segProgress >= 1) {
-          track.curX = track.segTargetX;
-          track.curY = track.segTargetY;
-          const nextStep = track.queue.shift();
-          if (nextStep) {
-            track.segStartX = track.curX;
-            track.segStartY = track.curY;
-            track.segTargetX = nextStep.x;
-            track.segTargetY = nextStep.y;
-            track.segProgress = 0;
-            anyActive = true;
-          } else {
-            track.active = false;
-            track.segProgress = 1;
-          }
-        } else {
+        if (track.waitMs > 0) {
+          track.waitMs = Math.max(0, track.waitMs - dtMs);
           anyActive = true;
-        }
-
-        if (track.active) {
-          const t = Math.max(0, Math.min(1, track.segProgress));
-          const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-          track.curX = track.segStartX + (track.segTargetX - track.segStartX) * ease;
-          track.curY = track.segStartY + (track.segTargetY - track.segStartY) * ease;
-          // Parabolic vertical hop + subtle squash-and-stretch on takeoff & landing
-          const arc = Math.sin(t * Math.PI);
-          liftPx = arc * 15;
-          if (t < 0.16) {
-            const sq = Math.sin((t / 0.16) * Math.PI);
-            sx = 1 + sq * 0.14;
-            sy = 1 - sq * 0.14;
-          } else if (t > 0.84) {
-            const sq = Math.sin(((t - 0.84) / 0.16) * Math.PI);
-            sx = 1 + sq * 0.16;
-            sy = 1 - sq * 0.16;
+        } else {
+          track.segProgress += dtMs / track.segDurMs;
+          if (track.segProgress >= 1) {
+            track.curX = track.segTargetX;
+            track.curY = track.segTargetY;
+            const nextStep = track.queue.shift();
+            if (nextStep) {
+              track.segStartX = track.curX;
+              track.segStartY = track.curY;
+              track.segTargetX = nextStep.x;
+              track.segTargetY = nextStep.y;
+              track.segProgress = 0;
+              anyActive = true;
+            } else {
+              track.active = false;
+              track.segProgress = 1;
+            }
           } else {
-            sx = 1 - arc * 0.06;
-            sy = 1 + arc * 0.1;
+            anyActive = true;
+          }
+
+          if (track.active) {
+            const t = Math.max(0, Math.min(1, track.segProgress));
+            const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+            track.curX = track.segStartX + (track.segTargetX - track.segStartX) * ease;
+            track.curY = track.segStartY + (track.segTargetY - track.segStartY) * ease;
+            // Parabolic vertical hop + subtle squash-and-stretch on takeoff & landing
+            const arc = Math.sin(t * Math.PI);
+            liftPx = arc * 15;
+            if (t < 0.16) {
+              const sq = Math.sin((t / 0.16) * Math.PI);
+              sx = 1 + sq * 0.14;
+              sy = 1 - sq * 0.14;
+            } else if (t > 0.84) {
+              const sq = Math.sin(((t - 0.84) / 0.16) * Math.PI);
+              sx = 1 + sq * 0.16;
+              sy = 1 - sq * 0.16;
+            } else {
+              sx = 1 - arc * 0.06;
+              sy = 1 + arc * 0.1;
+            }
           }
         }
       }
@@ -424,7 +461,8 @@ export const MobileBoardCanvas = memo(function MobileBoardCanvas({
           segTargetX: nx,
           segTargetY: ny,
           segProgress: 1,
-          segDurMs: 120,
+          segDurMs: timingsRef.current.tokenStepMs,
+          waitMs: 0,
           active: false,
           lastTile: player.position,
           lastInJail: player.inJail,
@@ -442,6 +480,7 @@ export const MobileBoardCanvas = memo(function MobileBoardCanvas({
           prev.curX = nx;
           prev.curY = ny;
           prev.queue = [];
+          prev.waitMs = 0;
           prev.active = false;
         } else {
           const waypoints: Array<{ x: number; y: number }> = [];
@@ -450,13 +489,16 @@ export const MobileBoardCanvas = memo(function MobileBoardCanvas({
           }
           waypoints.push({ x: nx, y: ny });
           const first = waypoints.shift()!;
-          const stepMs = stepTiles.length > 10 ? 58 : stepTiles.length > 5 ? 88 : 118;
+          const curTimings = timingsRef.current;
+          const stepMs =
+            stepTiles.length > 12 ? curTimings.tokenLongStepMs : curTimings.tokenStepMs;
           prev.segStartX = prev.curX;
           prev.segStartY = prev.curY;
           prev.segTargetX = first.x;
           prev.segTargetY = first.y;
           prev.segProgress = 0;
-          prev.segDurMs = directJail ? 240 : stepMs;
+          prev.segDurMs = directJail ? curTimings.tokenDirectJailMs : stepMs;
+          prev.waitMs = isRollingDiceRef.current ? Math.round(curTimings.diceRollMs * 0.72) : 0;
           prev.queue = waypoints;
           prev.active = true;
           needsAnim = true;
@@ -673,6 +715,11 @@ export const MobileBoardCanvas = memo(function MobileBoardCanvas({
                 isSelected={isSelected}
                 isCurrentPos={isCurrentPos}
                 isMonopoly={isMonopoly}
+                spotlightDeck={
+                  cardSpotlight && cardSpotlight.tileIndex === tile.index
+                    ? cardSpotlight.deck
+                    : null
+                }
                 imgFailed={Boolean(failedImages[`tile-${tile.index}`])}
                 mortgagedLabel={str.mortgagedStamp}
                 jailCellLabel={str.jailCellLabel}
@@ -712,7 +759,13 @@ export const MobileBoardCanvas = memo(function MobileBoardCanvas({
               </div>
 
               <div className="mp-center-decks">
-                <div className="mp-deck-card mp-deck-card--chance">
+                <div
+                  className={
+                    cardSpotlight?.deck === 'chance'
+                      ? 'mp-deck-card mp-deck-card--chance mp-deck-card--glow-chance'
+                      : 'mp-deck-card mp-deck-card--chance'
+                  }
+                >
                   {!failedImages['deck-ch'] ? (
                     <img
                       src={resolveMonopolyAssetUrl('deck-chance.webp')}
@@ -731,7 +784,13 @@ export const MobileBoardCanvas = memo(function MobileBoardCanvas({
                   <span className="mp-crest-title">{str.gameTitle.toUpperCase()}</span>
                 </div>
 
-                <div className="mp-deck-card mp-deck-card--chest">
+                <div
+                  className={
+                    cardSpotlight?.deck === 'community_chest'
+                      ? 'mp-deck-card mp-deck-card--chest mp-deck-card--glow-chest'
+                      : 'mp-deck-card mp-deck-card--chest'
+                  }
+                >
                   {!failedImages['deck-cc'] ? (
                     <img
                       src={resolveMonopolyAssetUrl('deck-chest.webp')}
@@ -750,6 +809,7 @@ export const MobileBoardCanvas = memo(function MobileBoardCanvas({
                 dice={state.lastDice}
                 rolling={isRollingDice}
                 rollNonce={diceRollNonce}
+                rollDurationMs={timings.diceRollMs}
                 isDoubles={state.lastDiceWasDoubles}
                 canRoll={canQuickRoll}
                 onTapRoll={onQuickRoll}
@@ -823,7 +883,12 @@ export const MobileBoardCanvas = memo(function MobileBoardCanvas({
           </div>
 
           {/* Unified Single-Canvas Particle & Event VFX Overlay */}
-          <MobileFxCanvas state={state} locale={locale} />
+          <MobileFxCanvas
+            state={state}
+            locale={locale}
+            cardSpotlight={cardSpotlight}
+            cardMoodBurst={cardMoodBurst}
+          />
         </div>
       </div>
     </div>

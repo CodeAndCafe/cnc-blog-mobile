@@ -24,7 +24,6 @@ import {
   fetchOnlineRoomState,
   getNeededActorIdForBotStep,
   normalizeServerGameState,
-  playMonopolySound,
   postOnlineLeaveRoom,
   postOnlineRoomAction,
   postOnlineStepAi,
@@ -46,22 +45,34 @@ import {
 import {
   AuctionModal,
   CardFlipModal,
+  JailEntryConfirmModal,
   JailModal,
   LeaveConfirmModal,
   LiquidationAndTransferModal,
   PortfolioModal,
+  TaxChoiceModal,
   TitleDeedModal,
   TradeModal,
+  UtilityCardRollModal,
   VictorySummaryModal,
 } from './MonopolyModals';
+import {
+  cycleGameSpeed,
+  getPacingTimings,
+  readPersistedGameSpeed,
+  savePersistedGameSpeed,
+} from './monopolyPacing';
 import { getEventMessage, getMonopolyStrings } from './monopolyStrings';
 import type {
   ActionPayload,
+  GameSpeed,
   MonopolyGameState,
   MonopolyLaunchConfig,
   MonopolyScoreReport,
 } from './monopolyTypes';
+import { useMonopolySequenceLock } from './useMonopolySequenceLock';
 import './MonopolyOverlay.css';
+import './MonopolyEnhancements.css';
 
 const MobileBoardWebGL3D = lazy(
   () => import(/* webpackChunkName: "monopoly-3d" */ './board3d/MobileBoardWebGL3D'),
@@ -126,19 +137,30 @@ export function MonopolyGameOverlay({
   const [tradeOpen, setTradeOpen] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
-  const [isRollingDice, setIsRollingDice] = useState(false);
-  const [diceRollNonce, setDiceRollNonce] = useState(0);
+  const [jailModalDismissed, setJailModalDismissed] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [gameSpeed, setGameSpeed] = useState<GameSpeed>(readPersistedGameSpeed);
   const [cameraMode, setCameraMode] = useState<BoardCameraMode>(readPersistedCameraMode);
   const [zoomed, setZoomed] = useState(false);
   const [reset3dSignal, setReset3dSignal] = useState(0);
   const [busyAction, setBusyAction] = useState(false);
 
   const scoreReportedRef = useRef<string | null>(null);
-  const rollTimerRef = useRef<number | null>(null);
-  const lastRollTriggerMsRef = useRef<number>(0);
-
   const str = getMonopolyStrings(config.locale);
+  const timings = getPacingTimings(gameSpeed);
+
+  const {
+    isRollingDice,
+    diceRollNonce,
+    isSequenceLocked,
+    isCardRouletting,
+    cardSpotlight,
+    cardMoodBurst,
+    cardRevealEnteredAtMs,
+    triggerDiceSpin,
+    handleCardStageChange,
+    resetSequenceState,
+  } = useMonopolySequenceLock(gameState, gameSpeed, muted);
 
   useEffect(() => {
     setGameState(initial.state);
@@ -148,8 +170,25 @@ export function MonopolyGameOverlay({
     setTradeOpen(false);
     setLogOpen(false);
     setLeaveConfirmOpen(false);
+    setJailModalDismissed(false);
     scoreReportedRef.current = null;
-  }, [initial]);
+    resetSequenceState(initial.state);
+  }, [initial, resetSequenceState]);
+
+  // Reset jail modal dismissal whenever turn or phase transitions into jail_decision
+  useEffect(() => {
+    if (gameState.phase === 'jail_decision') {
+      setJailModalDismissed(false);
+    }
+  }, [gameState.phase, gameState.turnNumber]);
+
+  const handleCycleSpeed = useCallback(() => {
+    setGameSpeed((prev) => {
+      const next = cycleGameSpeed(prev);
+      savePersistedGameSpeed(next);
+      return next;
+    });
+  }, []);
 
   const handleSelectCameraMode = useCallback((nextMode: BoardCameraMode) => {
     setCameraMode(nextMode);
@@ -190,67 +229,6 @@ export function MonopolyGameOverlay({
     });
   }, [isOnline, config]);
 
-  const triggerDiceSpin = useCallback(() => {
-    lastRollTriggerMsRef.current = performance.now();
-    setIsRollingDice(true);
-    setDiceRollNonce((n) => n + 1);
-    if (rollTimerRef.current !== null) window.clearTimeout(rollTimerRef.current);
-    rollTimerRef.current = window.setTimeout(() => {
-      rollTimerRef.current = null;
-      setIsRollingDice(false);
-    }, 680);
-  }, []);
-
-  // Scan ALL newly arrived events for audio cues AND remote SSE PvP dice_rolled roll triggers!
-  const lastSeqRef = useRef<number>(
-    gameState.events.length > 0 ? gameState.events[gameState.events.length - 1].seq : 0,
-  );
-  useEffect(() => {
-    const newEvents = [];
-    for (let i = gameState.events.length - 1; i >= 0; i -= 1) {
-      const ev = gameState.events[i];
-      if (ev.seq <= lastSeqRef.current) break;
-      newEvents.push(ev);
-    }
-    if (newEvents.length === 0) return;
-    lastSeqRef.current = newEvents[0].seq;
-    newEvents.reverse();
-
-    let sawDiceRolled = false;
-    let soundKind: Parameters<typeof playMonopolySound>[0] | null = null;
-    for (const ev of newEvents) {
-      if (ev.type === 'dice_rolled') {
-        sawDiceRolled = true;
-        if (!soundKind) soundKind = 'dice';
-      } else if (ev.type === 'game_over') {
-        soundKind = 'win';
-      } else if (ev.type === 'sent_to_jail') {
-        soundKind = 'jail';
-      } else if (ev.type === 'auction_won' || ev.type === 'auction_started') {
-        soundKind = 'gavel';
-      } else if (ev.type === 'house_built') {
-        soundKind = 'build';
-      } else if (ev.type === 'card_drawn') {
-        soundKind = 'card';
-      } else if (
-        ev.type === 'passed_go' ||
-        ev.type === 'rent_paid' ||
-        ev.type === 'property_bought' ||
-        ev.type === 'free_parking_won'
-      ) {
-        soundKind = 'cash';
-      }
-    }
-
-    // Sync dice animation for remote SSE PvP rolls (and avoid double-restarting right after local click)
-    if (sawDiceRolled && performance.now() - lastRollTriggerMsRef.current > 240) {
-      triggerDiceSpin();
-    }
-    if (soundKind) {
-      playMonopolySound(soundKind, muted);
-    }
-  }, [gameState.events, muted, triggerDiceSpin]);
-
   // Emit minigameScoreUpdated once when game reaches game_over
   useEffect(() => {
     if (gameState.phase !== 'game_over' || scoreReportedRef.current === gameState.gameId) return;
@@ -268,16 +246,14 @@ export function MonopolyGameOverlay({
     });
   }, [gameState, localPlayerId, isOnline, onScoreUpdated]);
 
-  useEffect(() => {
-    return () => {
-      if (rollTimerRef.current !== null) window.clearTimeout(rollTimerRef.current);
-    };
-  }, []);
-
   const dispatchAction = useCallback(
     async (action: ActionPayload) => {
       if (busyAction) return;
-      if (action.type === 'roll_dice' || action.type === 'roll_jail_doubles') {
+      if (
+        action.type === 'roll_dice' ||
+        action.type === 'roll_jail_doubles' ||
+        action.type === 'roll_utility_dice'
+      ) {
         triggerDiceSpin();
       }
 
@@ -313,11 +289,32 @@ export function MonopolyGameOverlay({
     [busyAction, isOnline, config, localPlayerId, triggerDiceSpin],
   );
 
-  // Automated paced Bot AI turn execution
+  // Automated relaxed Bot AI turn execution (NEVER fires while dice/hop/glow/roulette is animating!)
   const pendingBotId = getNeededActorIdForBotStep(gameState);
   useEffect(() => {
-    if (!pendingBotId || gameState.phase === 'game_over') return;
-    const delayMs = gameState.phase === 'card_reveal' ? 950 : 620;
+    if (
+      !pendingBotId ||
+      gameState.phase === 'game_over' ||
+      isRollingDice ||
+      isSequenceLocked ||
+      isCardRouletting
+    ) {
+      return;
+    }
+    let delayMs = timings.botNormalDelayMs;
+    if (gameState.phase === 'card_reveal') {
+      const elapsed = Math.max(0, performance.now() - cardRevealEnteredAtMs);
+      delayMs = Math.max(timings.botCardPostRevealMs, timings.botCardRevealMinMs - elapsed);
+    } else if (
+      gameState.phase === 'auction' ||
+      gameState.phase === 'jail_entry_confirm' ||
+      gameState.phase === 'jail_decision' ||
+      gameState.phase === 'tax_choice' ||
+      gameState.phase === 'utility_card_roll'
+    ) {
+      delayMs = timings.botConfirmDelayMs;
+    }
+
     const timer = window.setTimeout(() => {
       if (isOnline && config.roomId) {
         void postOnlineStepAi(config)
@@ -340,7 +337,11 @@ export function MonopolyGameOverlay({
 
       const botAction = computeBotAction(gameState, pendingBotId);
       if (!botAction) return;
-      if (botAction.type === 'roll_dice' || botAction.type === 'roll_jail_doubles') {
+      if (
+        botAction.type === 'roll_dice' ||
+        botAction.type === 'roll_jail_doubles' ||
+        botAction.type === 'roll_utility_dice'
+      ) {
         triggerDiceSpin();
       }
       setGameState((prev) => {
@@ -349,10 +350,22 @@ export function MonopolyGameOverlay({
       });
     }, delayMs);
     return () => window.clearTimeout(timer);
-  }, [pendingBotId, gameState, isOnline, config, triggerDiceSpin]);
+  }, [
+    pendingBotId,
+    gameState,
+    isOnline,
+    config,
+    isRollingDice,
+    isSequenceLocked,
+    isCardRouletting,
+    cardRevealEnteredAtMs,
+    timings,
+    triggerDiceSpin,
+  ]);
 
-  // Auto-open Sổ Đỏ buy sheet when local player lands on an unowned property
+  // Auto-open Sổ Đỏ buy sheet AFTER Sequence Lock finishes (dice settle + token hop!)
   useEffect(() => {
+    if (isSequenceLocked) return;
     const cur = getCurrentPlayer(gameState);
     if (
       gameState.phase === 'buy_decision' &&
@@ -362,6 +375,7 @@ export function MonopolyGameOverlay({
       setSelectedTile(gameState.pendingBuyTileIndex);
     }
   }, [
+    isSequenceLocked,
     gameState.phase,
     gameState.pendingBuyTileIndex,
     gameState.currentPlayerIndex,
@@ -393,6 +407,10 @@ export function MonopolyGameOverlay({
         setLogOpen(false);
         return true;
       }
+      if (gameState.phase === 'jail_decision' && !jailModalDismissed && getCurrentPlayer(gameState)?.id === localPlayerId) {
+        setJailModalDismissed(true);
+        return true;
+      }
       if (gameState.phase === 'game_over') {
         onClose();
         return true;
@@ -410,7 +428,9 @@ export function MonopolyGameOverlay({
     portfolioOpen,
     tradeOpen,
     logOpen,
-    gameState.phase,
+    jailModalDismissed,
+    localPlayerId,
+    gameState,
     onClose,
   ]);
 
@@ -445,14 +465,16 @@ export function MonopolyGameOverlay({
   const handleCloseTrade = useCallback(() => setTradeOpen(false), []);
   const handleOpenPortfolio = useCallback(() => setPortfolioOpen(true), []);
   const handleCancelLeave = useCallback(() => setLeaveConfirmOpen(false), []);
+  const handleDismissJail = useCallback(() => setJailModalDismissed(true), []);
   const handleAckCard = useCallback(() => {
     void dispatchAction({ type: 'acknowledge_card' });
   }, [dispatchAction]);
 
   const curPlayer = getCurrentPlayer(gameState);
   const isMyTurn = curPlayer?.id === localPlayerId;
-  const canRollNow = isMyTurn && gameState.phase === 'pre_roll' && !busyAction;
+  const canRollNow = isMyTurn && gameState.phase === 'pre_roll' && !busyAction && !isSequenceLocked;
   const canBuyCurrent =
+    !isSequenceLocked &&
     isMyTurn &&
     gameState.phase === 'buy_decision' &&
     gameState.pendingBuyTileIndex !== null &&
@@ -466,8 +488,16 @@ export function MonopolyGameOverlay({
     '--mp-ink': config.theme === 'light' ? palette.fgLight : palette.fgDark,
   } as CSSProperties;
 
+  const hideCardSpoiler =
+    gameState.phase === 'card_reveal' && (isSequenceLocked || isCardRouletting);
+  const cardSuspenseMsg =
+    gameState.lastDrawnCard?.card.deck === 'community_chest'
+      ? str.cardDrawingChest
+      : str.cardDrawingChance;
   const latestEvent = gameState.events[gameState.events.length - 1];
-  const latestTicker = getEventMessage(latestEvent, config.locale);
+  const latestTicker = hideCardSpoiler
+    ? cardSuspenseMsg
+    : getEventMessage(latestEvent, config.locale);
   const me = getPlayerById(gameState, localPlayerId);
 
   const toolbarHint =
@@ -479,11 +509,28 @@ export function MonopolyGameOverlay({
           ? str.hint25d
           : str.hint2d;
 
-  // Conditional active modal gates so closed modals mount ZERO hooks!
-  const showCardModal = gameState.phase === 'card_reveal' && Boolean(gameState.lastDrawnCard);
-  const showAuctionModal = gameState.phase === 'auction' && Boolean(gameState.activeAuction);
-  const showJailModal = gameState.phase === 'jail_decision' && isMyTurn;
+  // Conditional active modal gates so closed modals mount ZERO hooks & obey Sequence Lock!
+  const showCardModal =
+    !isSequenceLocked && gameState.phase === 'card_reveal' && Boolean(gameState.lastDrawnCard);
+  const showUtilityRollModal =
+    !isSequenceLocked && gameState.phase === 'utility_card_roll' && isMyTurn;
+  const showJailEntryConfirmModal =
+    !isSequenceLocked &&
+    gameState.phase === 'jail_entry_confirm' &&
+    gameState.pendingJailEntry?.playerId === localPlayerId;
+  const showTaxChoiceModal =
+    !isSequenceLocked &&
+    gameState.phase === 'tax_choice' &&
+    gameState.pendingTaxChoice?.playerId === localPlayerId;
+  const showAuctionModal =
+    !isSequenceLocked && gameState.phase === 'auction' && Boolean(gameState.activeAuction);
+  const showJailModal =
+    !isSequenceLocked &&
+    !jailModalDismissed &&
+    gameState.phase === 'jail_decision' &&
+    isMyTurn;
   const showLiquidationModal =
+    !isSequenceLocked &&
     !portfolioOpen &&
     !tradeOpen &&
     ((gameState.phase === 'debt_resolution' &&
@@ -497,6 +544,19 @@ export function MonopolyGameOverlay({
       gameState.activeTrade!.fromPlayerId === localPlayerId);
   const showTradeModal = tradeOpen || showIncomingTrade;
   const showVictoryModal = gameState.phase === 'game_over';
+
+  const speedLabel =
+    gameSpeed === 'relaxed'
+      ? str.speedSlow
+      : gameSpeed === 'fast'
+        ? str.speedFast
+        : str.speedNormal;
+  const tradeDisabled =
+    gameState.phase === 'auction' ||
+    gameState.phase === 'card_reveal' ||
+    gameState.phase === 'utility_card_roll' ||
+    gameState.phase === 'jail_entry_confirm' ||
+    gameState.phase === 'tax_choice';
 
   return (
     <div
@@ -539,6 +599,16 @@ export function MonopolyGameOverlay({
         <div className="mp-topbar-actions">
           <button
             type="button"
+            className={`mp-speed-chip mp-speed-chip--${gameSpeed}`}
+            data-game-speed={gameSpeed}
+            data-testid="mp-speed-switcher"
+            onClick={handleCycleSpeed}
+            aria-label={str.speedAria}
+          >
+            {speedLabel}
+          </button>
+          <button
+            type="button"
             className="mp-icon-orb"
             onClick={() => setMuted((prev) => !prev)}
             aria-label={muted ? str.muteOnAria : str.muteOffAria}
@@ -556,7 +626,7 @@ export function MonopolyGameOverlay({
         </div>
       </header>
 
-      {/* Player Wealth Strip with Rolling Cash Counters & Delta Pills */}
+      {/* Player Wealth Strip with Rolling Cash Counters, GOOJF Badges & Delta Pills */}
       <div className="mp-players-strip">
         {gameState.players.map((p, idx) => (
           <PlayerWealthChip
@@ -568,6 +638,7 @@ export function MonopolyGameOverlay({
             inJailSuffix={str.inJailSuffix}
             bankruptLabel={str.bankruptLabel}
             tilesUnit={str.tilesUnit}
+            goojfLabel={str.goojfShortBadge}
           />
         ))}
       </div>
@@ -637,6 +708,9 @@ export function MonopolyGameOverlay({
               onSelectTile={setSelectedTile}
               isRollingDice={isRollingDice}
               diceRollNonce={diceRollNonce}
+              gameSpeed={gameSpeed}
+              cardSpotlight={cardSpotlight}
+              cardMoodBurst={cardMoodBurst}
               canQuickRoll={canRollNow}
               onQuickRoll={handleQuickRoll}
               resetSignal={reset3dSignal}
@@ -650,6 +724,9 @@ export function MonopolyGameOverlay({
             onSelectTile={setSelectedTile}
             isRollingDice={isRollingDice}
             diceRollNonce={diceRollNonce}
+            gameSpeed={gameSpeed}
+            cardSpotlight={cardSpotlight}
+            cardMoodBurst={cardMoodBurst}
             canQuickRoll={canRollNow}
             onQuickRoll={handleQuickRoll}
             perspective25d={cameraMode === '2.5d'}
@@ -670,7 +747,16 @@ export function MonopolyGameOverlay({
             >
               🎲 {str.rollDiceBtn} {gameState.canRollAgain ? str.doublesBonusTag : ''}
             </button>
-          ) : isMyTurn &&
+          ) : isMyTurn && gameState.phase === 'jail_decision' && jailModalDismissed ? (
+            <button
+              type="button"
+              className="mp-btn mp-btn--gold mp-btn--cta"
+              onClick={() => setJailModalDismissed(false)}
+            >
+              🔒 {str.jailResolveDockBtn}
+            </button>
+          ) : !isSequenceLocked &&
+            isMyTurn &&
             gameState.phase === 'buy_decision' &&
             gameState.pendingBuyTileIndex !== null ? (
             <>
@@ -697,10 +783,10 @@ export function MonopolyGameOverlay({
                   setSelectedTile(null);
                 }}
               >
-                {str.auctionBtn}
+                {gameState.rules.skipAuctionOnDecline ? str.skipBuyBtn : str.auctionBtn}
               </button>
             </>
-          ) : isMyTurn && gameState.phase === 'turn_end' ? (
+          ) : !isSequenceLocked && isMyTurn && gameState.phase === 'turn_end' ? (
             <button
               type="button"
               className="mp-btn mp-btn--primary mp-btn--cta"
@@ -728,7 +814,7 @@ export function MonopolyGameOverlay({
           <button
             type="button"
             className="mp-dock-tool-btn"
-            disabled={gameState.phase === 'auction' || gameState.phase === 'card_reveal'}
+            disabled={tradeDisabled}
             onClick={() => setTradeOpen(true)}
           >
             🤝 {str.dockTrade}
@@ -759,12 +845,18 @@ export function MonopolyGameOverlay({
               </button>
             </div>
             <div className="mp-modal-body mp-modal-scroll">
-              {[...gameState.events].reverse().map((evt) => (
-                <div key={evt.seq} className="mp-log-item">
-                  <span className="mp-log-seq">#{evt.seq}</span>
-                  <span>{getEventMessage(evt, config.locale)}</span>
-                </div>
-              ))}
+              {[...gameState.events].reverse().map((evt) => {
+                const maskThisEvent =
+                  hideCardSpoiler &&
+                  evt.type === 'card_drawn' &&
+                  evt.seq === latestEvent?.seq;
+                return (
+                  <div key={evt.seq} className="mp-log-item">
+                    <span className="mp-log-seq">#{evt.seq}</span>
+                    <span>{maskThisEvent ? cardSuspenseMsg : getEventMessage(evt, config.locale)}</span>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -787,8 +879,38 @@ export function MonopolyGameOverlay({
         <CardFlipModal
           state={gameState}
           locale={config.locale}
+          gameSpeed={gameSpeed}
+          muted={muted}
           canAcknowledge={gameState.lastDrawnCard?.playerId === localPlayerId}
           onAcknowledge={handleAckCard}
+          onPhaseChange={handleCardStageChange}
+        />
+      )}
+
+      {showUtilityRollModal && (
+        <UtilityCardRollModal
+          state={gameState}
+          localPlayerId={localPlayerId}
+          locale={config.locale}
+          onAction={handleModalAction}
+        />
+      )}
+
+      {showJailEntryConfirmModal && (
+        <JailEntryConfirmModal
+          state={gameState}
+          localPlayerId={localPlayerId}
+          locale={config.locale}
+          onAction={handleModalAction}
+        />
+      )}
+
+      {showTaxChoiceModal && (
+        <TaxChoiceModal
+          state={gameState}
+          localPlayerId={localPlayerId}
+          locale={config.locale}
+          onAction={handleModalAction}
         />
       )}
 
@@ -805,7 +927,9 @@ export function MonopolyGameOverlay({
         <JailModal
           state={gameState}
           localPlayerId={localPlayerId}
+          locale={config.locale}
           onAction={handleModalAction}
+          onClose={handleDismissJail}
         />
       )}
 

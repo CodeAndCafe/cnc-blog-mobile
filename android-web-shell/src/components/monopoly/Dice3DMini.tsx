@@ -6,6 +6,7 @@ export interface Dice3DMiniProps {
   dice: [number, number] | null;
   rolling: boolean;
   rollNonce?: number;
+  rollDurationMs?: number;
   isDoubles?: boolean;
   canRoll?: boolean;
   onTapRoll?: () => void;
@@ -256,6 +257,7 @@ export const Dice3DMini = memo(function Dice3DMini({
   dice,
   rolling,
   rollNonce = 0,
+  rollDurationMs = 1080,
   isDoubles = false,
   canRoll = false,
   onTapRoll,
@@ -331,7 +333,7 @@ export const Dice3DMini = memo(function Dice3DMini({
     }
 
     startMsRef.current = performance.now();
-    const durationMs = 660;
+    const durationMs = Math.max(400, rollDurationMs);
     const stopAnim = () => {
       if (animRef.current !== null) {
         window.cancelAnimationFrame(animRef.current);
@@ -412,7 +414,7 @@ export const Dice3DMini = memo(function Dice3DMini({
       document.removeEventListener('visibilitychange', handleVisibility);
       stopAnim();
     };
-  }, [dice, rolling, rollNonce, isDoubles]);
+  }, [dice, rolling, rollNonce, rollDurationMs, isDoubles]);
 
   const str = getMonopolyStrings(locale);
   const aria =

@@ -11,6 +11,7 @@ import {
 } from './boardData';
 import type {
   BotDifficulty,
+  CardDeckType,
   ColorGroup,
   FinalStanding,
   GameEvent,
@@ -23,6 +24,39 @@ import type {
   RuleMode,
   TokenId,
 } from './monopolyTypes';
+
+export function computeRuleMode(rules: GameRulesConfig): RuleMode {
+  if (
+    rules.freeParkingPot ||
+    rules.doubleGoSalary ||
+    rules.turnLimit > 0 ||
+    rules.incomeTaxChoice ||
+    rules.noRentInJail ||
+    rules.skipAuctionOnDecline ||
+    rules.vietnamQuickWin
+  ) {
+    return 'house';
+  }
+  return 'official';
+}
+
+/**
+ * Returns a Get Out of Jail Free card (`CH10` or `CC05`) to the BOTTOM of its
+ * exact origin live deck (`chanceDeck` or `communityDeck`), preventing duplicates.
+ */
+export function returnGoojfToOriginDeck(state: MonopolyGameState, origin: CardDeckType): void {
+  if (origin === 'chance') {
+    state.chanceDiscard = state.chanceDiscard.filter((id) => id !== 'CH10');
+    if (!state.chanceDeck.includes('CH10')) {
+      state.chanceDeck.push('CH10');
+    }
+  } else {
+    state.communityDiscard = state.communityDiscard.filter((id) => id !== 'CC05');
+    if (!state.communityDeck.includes('CC05')) {
+      state.communityDeck.push('CC05');
+    }
+  }
+}
 
 export interface RngProvider {
   rollDie: () => number;
@@ -195,13 +229,19 @@ export function cloneState(state: MonopolyGameState): MonopolyGameState {
   return {
     ...state,
     rules: {
-      freeParkingPot: state.rules.freeParkingPot,
-      doubleGoSalary: state.rules.doubleGoSalary,
+      freeParkingPot: Boolean(state.rules.freeParkingPot),
+      doubleGoSalary: Boolean(state.rules.doubleGoSalary),
       turnLimit: state.rules.turnLimit,
+      incomeTaxChoice: Boolean(state.rules.incomeTaxChoice),
+      noRentInJail: Boolean(state.rules.noRentInJail),
+      skipAuctionOnDecline: Boolean(state.rules.skipAuctionOnDecline),
+      vietnamQuickWin: Boolean(state.rules.vietnamQuickWin),
     },
     players,
     properties,
     lastDice: state.lastDice ? [state.lastDice[0], state.lastDice[1]] : null,
+    pendingJailEntry: state.pendingJailEntry ? { ...state.pendingJailEntry } : null,
+    pendingTaxChoice: state.pendingTaxChoice ? { ...state.pendingTaxChoice } : null,
     activeAuction: auc
       ? {
           ...auc,
@@ -472,8 +512,7 @@ export function computeUnmortgageCost(tileIndex: number): number {
 export function createLocalMonopolyGame(opts: CreateGameOptions): MonopolyGameState {
   const rng = opts.rng ?? DEFAULT_RNG;
   const rules: GameRulesConfig = { ...DEFAULT_GAME_RULES, ...(opts.rules ?? {}) };
-  const ruleMode: RuleMode =
-    rules.freeParkingPot || rules.doubleGoSalary || rules.turnLimit > 0 ? 'house' : 'official';
+  const ruleMode: RuleMode = computeRuleMode(rules);
 
   const rollOffScores = new Map<string, number>();
   let tied = opts.players.map((p) => p.id);
@@ -549,6 +588,10 @@ export function createLocalMonopolyGame(opts: CreateGameOptions): MonopolyGameSt
     canRollAgain: false,
     hasRolledThisTurn: false,
     pendingBuyTileIndex: null,
+    pendingJailEntry: null,
+    pendingTaxChoice: null,
+    pendingUtilityRoll: false,
+    pendingUtilityTileIndex: null,
     activeAuction: null,
     activeTrade: null,
     pendingDebt: null,
@@ -577,10 +620,19 @@ export function createLocalMonopolyGame(opts: CreateGameOptions): MonopolyGameSt
   return state;
 }
 
-export function computeFinalStandings(state: MonopolyGameState): FinalStanding[] {
+export function computeFinalStandings(
+  state: MonopolyGameState,
+  forcedWinnerId?: string | null,
+): FinalStanding[] {
   const alive = state.players.filter((p) => !p.bankrupt);
   const dead = state.players.filter((p) => p.bankrupt);
-  alive.sort((a, b) => computePlayerNetWorth(state, b.id) - computePlayerNetWorth(state, a.id));
+  alive.sort((a, b) => {
+    if (forcedWinnerId) {
+      if (a.id === forcedWinnerId) return -1;
+      if (b.id === forcedWinnerId) return 1;
+    }
+    return computePlayerNetWorth(state, b.id) - computePlayerNetWorth(state, a.id);
+  });
   dead.sort((a, b) => (b.bankruptOrder ?? 0) - (a.bankruptOrder ?? 0));
   const ranked = [...alive, ...dead];
   const modeMult = state.mode === 'solo_ai' ? 1.0 : 1.15;

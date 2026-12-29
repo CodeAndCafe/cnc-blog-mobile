@@ -38,6 +38,12 @@ const MediaViewerOverlay = lazy(
 const MonopolyGameOverlay = lazy(
   () => import('../../android-web-shell/src/components/monopoly/MonopolyGameOverlay'),
 );
+const GunnyGameOverlay = lazy(
+  () =>
+    import(
+      /* webpackChunkName: "gunny-game" */ '../../android-web-shell/src/components/gunny/GunnyGameOverlay'
+    ),
+);
 const WinterSnowfallOverlay = lazy(
   () => import('../../android-web-shell/src/winter/WinterSnowfallOverlay'),
 );
@@ -334,6 +340,18 @@ export function App() {
                   backHandlerRef={host.monopolyBackHandlerRef}
                   onScoreUpdated={host.handleMonopolyScoreUpdated}
                   onClose={host.handleCloseMonopoly}
+                />
+              </Suspense>
+            )}
+
+            {host.gunnyConfig && (
+              <Suspense fallback={null}>
+                <GunnyGameOverlay
+                  config={host.gunnyConfig}
+                  containerMode="contained"
+                  backHandlerRef={host.gunnyBackHandlerRef}
+                  onScoreUpdated={host.handleGunnyScoreUpdated}
+                  onClose={host.handleCloseGunny}
                 />
               </Suspense>
             )}

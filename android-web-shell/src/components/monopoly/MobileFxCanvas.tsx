@@ -3,11 +3,13 @@ import type { LocaleCode } from '../../shell/shellTypes';
 import { formatVndK, getTileSpec } from './boardData';
 import { computeCompletedMonopolies, getTileCenterNorm } from './monopolyBoardMath';
 import { getMonopolyStrings } from './monopolyStrings';
-import type { ColorGroup, GameEvent, MonopolyGameState } from './monopolyTypes';
+import type { CardDeckType, CardSentiment, ColorGroup, GameEvent, MonopolyGameState } from './monopolyTypes';
 
 export interface MobileFxCanvasProps {
   state: MonopolyGameState;
   locale: LocaleCode;
+  cardSpotlight?: { tileIndex: number; deck: CardDeckType; nonce: number } | null;
+  cardMoodBurst?: { tileIndex: number; sentiment: CardSentiment; nonce: number } | null;
 }
 
 interface CoinParticle {
@@ -345,7 +347,12 @@ function drawFxFrame(
   return writeIdx;
 }
 
-export const MobileFxCanvas = memo(function MobileFxCanvas({ state, locale }: MobileFxCanvasProps) {
+export const MobileFxCanvas = memo(function MobileFxCanvas({
+  state,
+  locale,
+  cardSpotlight = null,
+  cardMoodBurst = null,
+}: MobileFxCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const entitiesRef = useRef<FxEntity[]>([]);
   const rafRef = useRef<number | null>(null);
@@ -598,6 +605,15 @@ export const MobileFxCanvas = memo(function MobileFxCanvas({ state, locale }: Mo
         });
         spawnRipple(jailC.x, jailC.y, '#ef4444', 0.18, 2);
         spawnCallout(jailC.x + 0.06, jailC.y - 0.04, str.fxJail, '#b91c1c');
+      } else if (ev.type === 'rent_waived') {
+        const tc =
+          ev.tileIndex !== undefined ? getTileCenterNorm(ev.tileIndex, false) : { x: 0.5, y: 0.5 };
+        spawnRipple(tc.x, tc.y, '#14b8a6', 0.16, 1);
+        spawnCallout(tc.x, tc.y, str.fxRentWaived, '#0f766e');
+      } else if (ev.type === 'vietnam_quick_win') {
+        spawnCoinFountain(0.5, 0.5, 22);
+        spawnRipple(0.5, 0.5, '#eab308', 0.42, 2);
+        spawnCallout(0.5, 0.34, str.fxQuickWin, '#ca8a04');
       } else if (ev.type === 'player_bankrupt') {
         spawnRipple(0.5, 0.5, '#dc2626', 0.36, 2);
         spawnCallout(0.5, 0.42, str.fxBankrupt, '#991b1b');
@@ -634,6 +650,132 @@ export const MobileFxCanvas = memo(function MobileFxCanvas({ state, locale }: Mo
     }
     wakeLoopRef.current?.();
   }, [state, locale]);
+
+  // Stage 1: Tile & Center Deck Spotlight Sparkles + Rings when landing on Cơ Hội / Khí Vận
+  const lastSpotNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!cardSpotlight || cardSpotlight.nonce === lastSpotNonceRef.current) return;
+    lastSpotNonceRef.current = cardSpotlight.nonce;
+    if (getPreferredReducedMotion()) return;
+
+    const list = entitiesRef.current;
+    const isChance = cardSpotlight.deck === 'chance';
+    const primary = isChance ? '#fbbf24' : '#38bdf8';
+    const secondary = isChance ? '#ef4444' : '#14b8a6';
+    const tc = getTileCenterNorm(cardSpotlight.tileIndex, false);
+    const deckC = isChance ? { x: 0.28, y: 0.42 } : { x: 0.72, y: 0.42 };
+
+    for (const pt of [tc, deckC]) {
+      for (let i = 0; i < 2; i += 1) {
+        list.push({
+          kind: 'ripple',
+          x: pt.x,
+          y: pt.y,
+          age: -i * 0.12,
+          dur: 0.68,
+          maxR: 0.18,
+          color: i === 0 ? primary : secondary,
+          lineWidth: 3 - i * 0.8,
+        });
+      }
+      for (let s = 0; s < 10; s += 1) {
+        const ang = (Math.PI * 2 * s) / 10 + Math.random() * 0.3;
+        const spd = 0.05 + Math.random() * 0.12;
+        list.push({
+          kind: 'spark',
+          x: pt.x,
+          y: pt.y,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 0.12,
+          age: 0,
+          life: 0.68 + Math.random() * 0.25,
+          size: 0.012 + Math.random() * 0.005,
+          color: s % 2 === 0 ? primary : secondary,
+        });
+      }
+    }
+    if (list.length > 150) list.splice(0, list.length - 150);
+    wakeLoopRef.current?.();
+  }, [cardSpotlight]);
+
+  // Stage 3: Positive vs Negative Card Mood FX Explosion on the Board
+  const lastMoodNonceRef = useRef<number>(0);
+  useEffect(() => {
+    if (!cardMoodBurst || cardMoodBurst.nonce === lastMoodNonceRef.current) return;
+    lastMoodNonceRef.current = cardMoodBurst.nonce;
+    if (getPreferredReducedMotion()) return;
+
+    const str = getMonopolyStrings(locale);
+    const list = entitiesRef.current;
+    const tc = getTileCenterNorm(cardMoodBurst.tileIndex, false);
+
+    if (cardMoodBurst.sentiment === 'positive') {
+      for (let i = 0; i < 14; i += 1) {
+        const angle = -Math.PI * 0.5 + (Math.random() - 0.5) * 1.25;
+        const speed = 0.2 + Math.random() * 0.26;
+        list.push({
+          kind: 'coin',
+          x: tc.x,
+          y: tc.y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed - 0.14,
+          floorY: Math.min(0.95, tc.y + 0.06 + Math.random() * 0.05),
+          age: 0,
+          life: 0.95 + Math.random() * 0.3,
+          size: 0.014,
+          spinPhase: Math.random() * Math.PI * 2,
+          spinSpeed: 10,
+        });
+      }
+      for (let s = 0; s < 14; s += 1) {
+        const ang = (Math.PI * 2 * s) / 14;
+        list.push({
+          kind: 'spark',
+          x: tc.x,
+          y: tc.y,
+          vx: Math.cos(ang) * 0.16,
+          vy: Math.sin(ang) * 0.16 - 0.1,
+          age: 0,
+          life: 0.78,
+          size: 0.013,
+          color: s % 2 === 0 ? '#fde047' : '#34d399',
+        });
+      }
+      list.push({ kind: 'ripple', x: tc.x, y: tc.y, age: 0, dur: 0.75, maxR: 0.26, color: '#facc15', lineWidth: 3.2 });
+      list.push({ kind: 'callout', x: tc.x, y: tc.y - 0.04, text: str.fxPositiveCard, bg: '#15803d', age: 0, dur: 1.4 });
+    } else if (cardMoodBurst.sentiment === 'negative') {
+      for (let r = 0; r < 2; r += 1) {
+        list.push({
+          kind: 'ripple',
+          x: tc.x,
+          y: tc.y,
+          age: -r * 0.12,
+          dur: 0.78,
+          maxR: 0.28,
+          color: r === 0 ? '#ef4444' : '#a855f7',
+          lineWidth: 3.4 - r * 0.8,
+        });
+      }
+      for (let s = 0; s < 14; s += 1) {
+        const ang = (Math.PI * 2 * s) / 14;
+        list.push({
+          kind: 'spark',
+          x: tc.x,
+          y: tc.y,
+          vx: Math.cos(ang) * 0.18,
+          vy: Math.sin(ang) * 0.18 - 0.06,
+          age: 0,
+          life: 0.72,
+          size: 0.013,
+          color: s % 2 === 0 ? '#f87171' : '#c084fc',
+        });
+      }
+      list.push({ kind: 'callout', x: tc.x, y: tc.y - 0.04, text: str.fxNegativeCard, bg: '#991b1b', age: 0, dur: 1.4 });
+    }
+
+    if (list.length > 155) list.splice(0, list.length - 155);
+    wakeLoopRef.current?.();
+  }, [cardMoodBurst, locale]);
 
   return <canvas ref={canvasRef} className="mp-fx-canvas" aria-hidden="true" />;
 });

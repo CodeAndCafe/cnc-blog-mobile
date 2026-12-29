@@ -45,6 +45,10 @@ export interface BoardTileSpec {
 
 export type CardDeckType = 'chance' | 'community_chest';
 
+export type CardSentiment = 'positive' | 'negative' | 'neutral';
+
+export type GameSpeed = 'relaxed' | 'normal' | 'fast';
+
 export type CardEffectType =
   | 'move_to'
   | 'move_nearest_railroad'
@@ -68,6 +72,7 @@ export interface MonopolyCardSpec {
   textEn: string;
   textJa: string;
   effect: CardEffectType;
+  sentiment: CardSentiment;
   amount?: number;
   targetTile?: number;
   steps?: number;
@@ -100,10 +105,16 @@ export interface ColorGroupPalette {
   houseCost: number;
 }
 
+export type MonopolyTurnLimit = 0 | 35 | 60 | 100;
+
 export interface GameRulesConfig {
   freeParkingPot: boolean;
   doubleGoSalary: boolean;
-  turnLimit: 0 | 60 | 100;
+  turnLimit: MonopolyTurnLimit;
+  incomeTaxChoice?: boolean;
+  noRentInJail?: boolean;
+  skipAuctionOnDecline?: boolean;
+  vietnamQuickWin?: boolean;
 }
 
 export type RuleMode = 'official' | 'house';
@@ -206,14 +217,33 @@ export interface PendingMortgageTransfer {
   source: 'trade' | 'bankruptcy';
 }
 
+export interface PendingJailEntry {
+  playerId: string;
+  source: 'go_to_jail_tile' | 'card' | 'three_doubles';
+  reasonVi: string;
+  reasonEn?: string;
+  cardId?: string;
+  goojfCount: number;
+}
+
+export interface PendingTaxChoice {
+  playerId: string;
+  tileIndex: number;
+  fixedAmount: number;
+  percentAmount: number;
+}
+
 export type GamePhase =
   | 'lobby'
   | 'roll_off'
   | 'pre_roll'
   | 'jail_decision'
+  | 'jail_entry_confirm'
+  | 'tax_choice'
   | 'buy_decision'
   | 'auction'
   | 'card_reveal'
+  | 'utility_card_roll'
   | 'debt_resolution'
   | 'mortgage_transfer'
   | 'trade_pending'
@@ -233,9 +263,12 @@ export type GameEventType =
   | 'auction_won'
   | 'auction_unsold'
   | 'rent_paid'
+  | 'rent_waived'
   | 'tax_paid'
+  | 'tax_choice_prompt'
   | 'free_parking_won'
   | 'card_drawn'
+  | 'jail_entry_prompt'
   | 'sent_to_jail'
   | 'left_jail'
   | 'house_built'
@@ -250,6 +283,7 @@ export type GameEventType =
   | 'debt_created'
   | 'debt_paid'
   | 'player_bankrupt'
+  | 'vietnam_quick_win'
   | 'turn_ended'
   | 'game_over';
 
@@ -262,6 +296,8 @@ export interface GameEvent {
   amount?: number;
   dice?: [number, number];
   cardId?: string;
+  deck?: CardDeckType;
+  sentiment?: CardSentiment;
   messageVi: string;
   messageEn: string;
   messageJa?: string;
@@ -271,6 +307,8 @@ export interface GameEvent {
 export interface DrawnCardDisplay {
   card: MonopolyCardSpec;
   playerId: string;
+  tileIndex?: number;
+  sentiment?: CardSentiment;
   resolvedNoteVi?: string;
   resolvedNoteEn?: string;
   resolvedNoteJa?: string;
@@ -313,6 +351,10 @@ export interface MonopolyGameState {
   canRollAgain: boolean;
   hasRolledThisTurn: boolean;
   pendingBuyTileIndex: number | null;
+  pendingJailEntry?: PendingJailEntry | null;
+  pendingTaxChoice?: PendingTaxChoice | null;
+  pendingUtilityRoll?: boolean;
+  pendingUtilityTileIndex?: number | null;
   activeAuction: AuctionState | null;
   activeTrade: TradeOffer | null;
   pendingDebt: PendingDebt | null;
@@ -341,6 +383,10 @@ export type ActionPayload =
   | { type: 'pay_jail_bail' }
   | { type: 'use_jail_card' }
   | { type: 'roll_jail_doubles' }
+  | { type: 'confirm_jail_use_goojf' }
+  | { type: 'confirm_jail_enter' }
+  | { type: 'choose_income_tax'; taxChoice: 'fixed' | 'percent' }
+  | { type: 'roll_utility_dice' }
   | { type: 'build_house'; tileIndex: number }
   | { type: 'sell_house'; tileIndex: number; targetLevel?: number }
   | { type: 'mortgage_property'; tileIndex: number }
@@ -430,7 +476,8 @@ export function parseMonopolyLaunchConfig(
   const rawRules =
     rec.rules && typeof rec.rules === 'object' ? (rec.rules as Record<string, unknown>) : {};
   const rawLimit = typeof rawRules.turnLimit === 'number' ? rawRules.turnLimit : 0;
-  const turnLimit: 0 | 60 | 100 = rawLimit === 60 ? 60 : rawLimit === 100 ? 100 : 0;
+  const turnLimit: MonopolyTurnLimit =
+    rawLimit === 35 ? 35 : rawLimit === 60 ? 60 : rawLimit === 100 ? 100 : 0;
   const maxPlayers =
     typeof rec.maxPlayers === 'number' && Number.isFinite(rec.maxPlayers)
       ? Math.max(2, Math.min(4, Math.round(rec.maxPlayers)))
@@ -475,6 +522,10 @@ export function parseMonopolyLaunchConfig(
       freeParkingPot: Boolean(rawRules.freeParkingPot),
       doubleGoSalary: Boolean(rawRules.doubleGoSalary),
       turnLimit,
+      incomeTaxChoice: Boolean(rawRules.incomeTaxChoice),
+      noRentInJail: Boolean(rawRules.noRentInJail),
+      skipAuctionOnDecline: Boolean(rawRules.skipAuctionOnDecline),
+      vietnamQuickWin: Boolean(rawRules.vietnamQuickWin),
     },
     locale,
     theme,
