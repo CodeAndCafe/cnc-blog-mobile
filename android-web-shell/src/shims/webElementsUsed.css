@@ -7,3 +7,11 @@
 @import url("../../../node_modules/@lynx-js/web-elements/src/elements/XImage/x-image.css");
 @import url("../../../node_modules/@lynx-js/web-elements/src/elements/XInput/x-input.css");
 @import url("../../../node_modules/@lynx-js/web-elements/src/elements/XTextarea/x-textarea.css");
+
+/* Ensure Shadow DOM <textarea part="textarea"> honors border-box padding, min/max height, and overflow */
+x-textarea::part(textarea) {
+  box-sizing: border-box;
+  min-height: inherit;
+  max-height: inherit;
+  overflow-y: inherit;
+}

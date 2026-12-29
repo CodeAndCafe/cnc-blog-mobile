@@ -836,6 +836,14 @@ describe('Mobile Historical Git Bug Class Regressions (All 14 Classes + 10x Mobi
       { timeout: 2500 },
     );
 
+    const webElementsCss = fs.readFileSync(
+      path.join(PROJECT_ROOT, 'android-web-shell/src/shims/webElementsUsed.css'),
+      'utf8',
+    );
+    expect(webElementsCss).toMatch(/x-textarea::part\(textarea\)\s*\{[^}]*box-sizing:\s*border-box;/s);
+    expect(webElementsCss).toMatch(/x-textarea::part\(textarea\)\s*\{[^}]*min-height:\s*inherit;/s);
+    expect(webElementsCss).toMatch(/x-textarea::part\(textarea\)\s*\{[^}]*overflow-y:\s*inherit;/s);
+
     unmount();
   });
 });

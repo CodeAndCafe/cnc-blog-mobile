@@ -115,9 +115,18 @@ describe('android-web-shell inputCaretBridge, storage, slot math, and cancellabl
     controller.attach();
 
     try {
-      // 1. Auto-grow clamps cleanly to [40, 128]
+      // 1. Auto-grow clamps cleanly to [40, 128] and collapses empty textarea straight to minHeightPx with rows=1 & border-box
       expect(syncTextareaAutoGrow(textarea, 40, 128)).toBe(96);
       expect(textarea.style.height).toBe('96px');
+      expect(textarea.style.boxSizing).toBe('border-box');
+      expect(textarea.rows).toBe(1);
+
+      const savedVal = textarea.value;
+      textarea.value = '';
+      expect(syncTextareaAutoGrow(textarea, 44, 128)).toBe(44);
+      expect(textarea.style.height).toBe('44px');
+      expect(textarea.style.overflowY).toBe('hidden');
+      textarea.value = savedVal;
 
       // 2. Enter none mode and delete ZWJ grapheme cleanly
       textarea.focus();

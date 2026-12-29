@@ -446,16 +446,24 @@ function measureTextWidthPx(input: EditableTextControl, text: string): number | 
 
 export function syncTextareaAutoGrow(
   input: EditableTextControl,
-  minHeightPx = 40,
+  minHeightPx = 44,
   maxHeightPx = 128,
 ): number | undefined {
   if (input.tagName.toUpperCase() !== 'TEXTAREA') return undefined;
   try {
-    input.style.height = 'auto';
-    const rawHeight = input.scrollHeight > 0 ? input.scrollHeight : minHeightPx;
+    const textarea = input as HTMLTextAreaElement;
+    if (textarea.rows !== 1) textarea.rows = 1;
+    textarea.style.boxSizing = 'border-box';
+    if (textarea.value.length === 0) {
+      textarea.style.height = `${minHeightPx}px`;
+      textarea.style.overflowY = 'hidden';
+      return minHeightPx;
+    }
+    textarea.style.height = `${minHeightPx}px`;
+    const rawHeight = textarea.scrollHeight > 0 ? textarea.scrollHeight : minHeightPx;
     const clamped = Math.max(minHeightPx, Math.min(maxHeightPx, Math.ceil(rawHeight)));
-    input.style.height = `${clamped}px`;
-    input.style.overflowY = rawHeight > maxHeightPx ? 'auto' : 'hidden';
+    textarea.style.height = `${clamped}px`;
+    textarea.style.overflowY = rawHeight > maxHeightPx ? 'auto' : 'hidden';
     return clamped;
   } catch {
     return undefined;

@@ -104,7 +104,10 @@ export function computeAutoGrowHeightPx(params: {
   return { heightPx: clampedHeight, overflowsMax };
 }
 
-function readDomTextareaScrollHeight(elementId: string): number | null {
+function readDomTextareaScrollHeight(
+  elementId: string,
+  minHeightPx: number,
+): number | null {
   'background only';
   try {
     if (typeof document === 'undefined') {
@@ -122,9 +125,45 @@ function readDomTextareaScrollHeight(elementId: string): number | null {
     if (!inner || typeof inner.scrollHeight !== 'number' || inner.scrollHeight <= 0) {
       return null;
     }
-    return inner.scrollHeight;
+    if (inner.rows !== 1) {
+      inner.rows = 1;
+    }
+    inner.style.boxSizing = 'border-box';
+    inner.style.height = `${minHeightPx}px`;
+    const measured = inner.scrollHeight;
+    inner.style.height = '';
+    return measured > 0 ? measured : null;
   } catch {
     return null;
+  }
+}
+
+function resetDomTextareaHeight(elementId: string): void {
+  'background only';
+  try {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const candidate = document.getElementById(elementId) as
+      | (HTMLElement & { shadowRoot?: ShadowRoot | null })
+      | null;
+    if (!candidate) {
+      return;
+    }
+    const inner =
+      candidate.shadowRoot?.querySelector<HTMLTextAreaElement>('textarea') ??
+      (candidate.tagName === 'TEXTAREA' ? (candidate as unknown as HTMLTextAreaElement) : null);
+    if (!inner) {
+      return;
+    }
+    if (inner.rows !== 1) {
+      inner.rows = 1;
+    }
+    inner.style.boxSizing = 'border-box';
+    inner.style.height = '';
+    inner.style.overflowY = '';
+  } catch {
+    // Ignore in non-DOM worker contexts.
   }
 }
 
@@ -224,19 +263,21 @@ export function LynxInput({
   const hasTrailingAction = canClear || canTogglePassword;
 
   // Measure DOM scrollHeight when auto-growing in WebView / browser runtimes
+  const effectiveMinHeightPx = minHeightPx ?? effectiveMinRows * lineHeightPx + verticalPaddingPx;
   useEffect(() => {
     if (!multiline || !autoGrow) {
       return;
     }
     if (value.length === 0) {
+      resetDomTextareaHeight(elementId);
       setDomScrollHeightPx(null);
       return;
     }
-    const measured = readDomTextareaScrollHeight(elementId);
+    const measured = readDomTextareaScrollHeight(elementId, effectiveMinHeightPx);
     if (measured !== null && measured !== domScrollHeightPx) {
       setDomScrollHeightPx(measured);
     }
-  }, [multiline, autoGrow, elementId, value, domScrollHeightPx]);
+  }, [multiline, autoGrow, elementId, value, domScrollHeightPx, effectiveMinHeightPx]);
 
   useEffect(() => {
     const valueChanged = value !== lastReportedRef.current;

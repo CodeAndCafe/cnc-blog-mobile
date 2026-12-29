@@ -305,26 +305,32 @@ export function useChatComposerAndPicker({
     composerSelectionKnownRef.current = true;
   }, []);
 
-  const resetComposerSelection = useCallback((syncOpenTray = false) => {
-    'background only';
-    const zero: CaretSelection = { start: 0, end: 0 };
-    composerSelectionRef.current = zero;
-    composerSelectionKnownRef.current = false;
-    setComposerSelection(syncOpenTray ? zero : null);
-    if (syncOpenTray) {
-      setComposerSelectionVersion((v) => v + 1);
-      syncInputCaret({
-        selector: '#chat-message-input',
-        value: '',
-        selectionStart: 0,
-        selectionEnd: 0,
-        inputMode: 'none',
-        keepFocus: true,
-        scrollToCaret: true,
-        forceSync: true,
-      });
-    }
-  }, []);
+  const resetComposerSelection = useCallback(
+    (syncOpenTray = false, notifySent = true) => {
+      'background only';
+      const zero: CaretSelection = { start: 0, end: 0 };
+      composerSelectionRef.current = zero;
+      composerSelectionKnownRef.current = false;
+      setComposerSelection(syncOpenTray ? zero : null);
+      if (syncOpenTray) {
+        setComposerSelectionVersion((v) => v + 1);
+        syncInputCaret({
+          selector: '#chat-message-input',
+          value: '',
+          selectionStart: 0,
+          selectionEnd: 0,
+          inputMode: 'none',
+          keepFocus: true,
+          scrollToCaret: true,
+          forceSync: true,
+        });
+      }
+      if (notifySent) {
+        dispatchFsm({ type: 'SEND_SUBMITTED', keepTrayOpen: syncOpenTray });
+      }
+    },
+    [dispatchFsm],
+  );
 
   const handleDraftChange = useCallback(
     (next: string) => {
@@ -543,7 +549,7 @@ export function useChatComposerAndPicker({
         messageDraftRef.current = '';
         setMessageDraft('');
       }
-      resetComposerSelection(false);
+      resetComposerSelection(false, false);
       setPickerSearchQuery('');
       setStickerFeedback(null);
       dispatchFsm({ type: 'RESET', keepPersistedTab: true });

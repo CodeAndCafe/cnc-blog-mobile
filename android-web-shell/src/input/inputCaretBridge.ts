@@ -416,6 +416,16 @@ export function createInputCaretController(
     const scrollHeight = options.autoGrow
       ? syncTextareaAutoGrow(input, options.minHeightPx, options.maxHeightPx)
       : undefined;
+    if (!options.autoGrow && input.tagName.toUpperCase() === 'TEXTAREA' && input.value.length === 0) {
+      try {
+        const textarea = input as HTMLTextAreaElement;
+        if (textarea.rows !== 1) textarea.rows = 1;
+        textarea.style.height = '';
+        textarea.style.overflowY = '';
+      } catch {
+        // Ignore readonly style errors in tests.
+      }
+    }
     if (options.scrollToCaret !== false) scrollInputCaretIntoView(input, end);
 
     if (
