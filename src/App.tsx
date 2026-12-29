@@ -20,7 +20,6 @@ import {
 } from './screens/AuthScreens';
 import { ChatScreen } from './screens/ChatScreen';
 import { HomeScreen } from './screens/HomeScreen';
-import { MiniGameScreen } from './screens/MiniGameScreen';
 import { AboutScreen, NewPostScreen } from './screens/NewPostAndAboutScreens';
 import { PostDetailScreen } from './screens/PostDetailScreen';
 import {
@@ -292,8 +291,6 @@ function AppShell() {
     switch (route.name) {
       case 'home':
         return <HomeScreen />;
-      case 'minigame':
-        return <MiniGameScreen />;
       case 'post-detail':
         return (
           <PostDetailScreen

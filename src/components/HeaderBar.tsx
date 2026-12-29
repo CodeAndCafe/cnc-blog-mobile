@@ -31,8 +31,6 @@ function getChildHeaderTitle(routeName: ScreenRoute['name'], t: TranslateFn): st
 
 function getSectionHeaderTitle(routeName: ScreenRoute['name'], t: TranslateFn): string | null {
   switch (routeName) {
-    case 'minigame':
-      return t('tabs.minigame');
     case 'chat':
       return t('tabs.chat');
     case 'write':

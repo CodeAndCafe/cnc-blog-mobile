@@ -7,14 +7,6 @@ import {
   type ChatCallDto,
 } from '../call/callBridgeTypes';
 import {
-  parseGunnyLaunchConfig,
-  type GunnyLaunchConfig,
-} from '../components/gunny/gunnyTypes';
-import {
-  parseMonopolyLaunchConfig,
-  type MonopolyLaunchConfig,
-} from '../components/monopoly/monopolyTypes';
-import {
   parseMediaViewerRequest,
   type MediaViewerState,
 } from '../media/mediaBridgeTypes';
@@ -47,12 +39,6 @@ import {
   normalizeThemePreset,
   resolveTheme,
 } from './themeSurface';
-import {
-  parseKittensOverlayConfig,
-  parseUnoOverlayConfig,
-  type KittensOverlayConfig,
-  type UnoOverlayConfig,
-} from './useMinigameOverlayState';
 
 export function applyThemeBridgeAction(params: {
   bridge: ExtendedAndroidBridge | undefined;
@@ -627,103 +613,18 @@ export function applyCallSetIncomingAlertAction(
 }
 
 export function applyOverlayBridgeAction(params: {
-  name:
-    | 'media.openViewer'
-    | 'minigame.openMonopoly'
-    | 'minigame.closeMonopoly'
-    | 'minigame.openGunny'
-    | 'minigame.closeGunny'
-    | 'minigame.openUno'
-    | 'minigame.closeUno'
-    | 'minigame.openKittens'
-    | 'minigame.closeKittens';
+  name: 'media.openViewer';
   data: Record<string, unknown> | undefined;
   activeLocaleRef: MutableRefObject<'en' | 'vi' | 'ja'>;
-  activeThemeRef: MutableRefObject<ThemeMode>;
-  themePresetRef: MutableRefObject<ThemePresetId>;
-  apiBaseUrl: string;
-  lynxView: LynxViewElement | null;
   mediaViewerStateRef: MutableRefObject<MediaViewerState | null>;
   setMediaViewerState: (state: MediaViewerState | null) => void;
-  minigame: {
-    monopolyConfigRef: MutableRefObject<MonopolyLaunchConfig | null>;
-    setMonopolyConfig: (cfg: MonopolyLaunchConfig | null) => void;
-    gunnyConfigRef: MutableRefObject<GunnyLaunchConfig | null>;
-    setGunnyConfig: (cfg: GunnyLaunchConfig | null) => void;
-    unoConfigRef: MutableRefObject<UnoOverlayConfig | null>;
-    setUnoConfig: (cfg: UnoOverlayConfig | null) => void;
-    kittensConfigRef: MutableRefObject<KittensOverlayConfig | null>;
-    setKittensConfig: (cfg: KittensOverlayConfig | null) => void;
-  };
   syncCanGoBack: () => void;
 }) {
-  const defaults = {
-    locale: params.activeLocaleRef.current,
-    theme: params.activeThemeRef.current,
-    themePreset: params.themePresetRef.current,
-    apiBaseUrl: params.apiBaseUrl,
-  };
-  if (params.name === 'media.openViewer') {
-    const parsed = parseMediaViewerRequest(params.data, defaults.locale);
-    if (!parsed) return { ok: false, error: 'invalid_media' };
-    params.mediaViewerStateRef.current = parsed;
-    params.setMediaViewerState(parsed);
-    params.syncCanGoBack();
-    return { ok: true };
-  }
-  if (params.name === 'minigame.openMonopoly') {
-    const parsed = parseMonopolyLaunchConfig(params.data, defaults);
-    params.minigame.monopolyConfigRef.current = parsed;
-    params.minigame.setMonopolyConfig(parsed);
-    params.syncCanGoBack();
-    return { ok: true };
-  }
-  if (params.name === 'minigame.closeMonopoly') {
-    params.minigame.monopolyConfigRef.current = null;
-    params.minigame.setMonopolyConfig(null);
-    params.syncCanGoBack();
-    params.lynxView?.sendGlobalEvent('minigameClosed', [{ game: 'monopoly' }]);
-    return { ok: true };
-  }
-  if (params.name === 'minigame.openGunny') {
-    const parsed = parseGunnyLaunchConfig(params.data, defaults);
-    params.minigame.gunnyConfigRef.current = parsed;
-    params.minigame.setGunnyConfig(parsed);
-    params.syncCanGoBack();
-    return { ok: true };
-  }
-  if (params.name === 'minigame.closeGunny') {
-    params.minigame.gunnyConfigRef.current = null;
-    params.minigame.setGunnyConfig(null);
-    params.syncCanGoBack();
-    params.lynxView?.sendGlobalEvent('minigameClosed', [{ game: 'gunny' }]);
-    return { ok: true };
-  }
-  if (params.name === 'minigame.openUno') {
-    const parsed = parseUnoOverlayConfig(params.data, defaults);
-    params.minigame.unoConfigRef.current = parsed;
-    params.minigame.setUnoConfig(parsed);
-    params.syncCanGoBack();
-    return { ok: true };
-  }
-  if (params.name === 'minigame.closeUno') {
-    params.minigame.unoConfigRef.current = null;
-    params.minigame.setUnoConfig(null);
-    params.syncCanGoBack();
-    params.lynxView?.sendGlobalEvent('minigameClosed', [{ game: 'uno' }]);
-    return { ok: true };
-  }
-  if (params.name === 'minigame.openKittens') {
-    const parsed = parseKittensOverlayConfig(params.data, defaults);
-    params.minigame.kittensConfigRef.current = parsed;
-    params.minigame.setKittensConfig(parsed);
-    params.syncCanGoBack();
-    return { ok: true };
-  }
-  params.minigame.kittensConfigRef.current = null;
-  params.minigame.setKittensConfig(null);
+  const parsed = parseMediaViewerRequest(params.data, params.activeLocaleRef.current);
+  if (!parsed) return { ok: false, error: 'invalid_media' };
+  params.mediaViewerStateRef.current = parsed;
+  params.setMediaViewerState(parsed);
   params.syncCanGoBack();
-  params.lynxView?.sendGlobalEvent('minigameClosed', [{ game: 'kittens' }]);
   return { ok: true };
 }
 

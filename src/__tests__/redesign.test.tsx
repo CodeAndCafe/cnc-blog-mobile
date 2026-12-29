@@ -1083,6 +1083,7 @@ describe('3. Runtime Behavior & Component Contracts', () => {
     const bar = wrapper?.querySelector('.bottom-tab-bar');
     expect(bar).not.toBeNull();
     expect(bar?.getAttribute('accessibility-traits')).toBe('tabbar');
+    expect(bar?.querySelectorAll('.bottom-tab-item').length).toBe(4);
     const activeItems = bar?.querySelectorAll('.bottom-tab-item--active') ?? [];
     expect(activeItems.length).toBe(1);
     expect(activeItems[0].getAttribute('accessibility-traits')).toBe('selected');

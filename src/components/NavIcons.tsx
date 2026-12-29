@@ -6,7 +6,6 @@ import type { ThemeMode, ThemePresetId } from '../types/models';
 
 export type NavIconName =
   | 'home'
-  | 'minigame'
   | 'chat'
   | 'write'
   | 'account'
@@ -63,10 +62,7 @@ export type NavIconName =
   | 'photo-video'
   | 'mail'
   | 'alert-circle'
-  | 'backspace'
-  | 'trophy'
-  | 'crown'
-  | 'dice';
+  | 'backspace';
 
 export interface NavIconProps {
   name: NavIconName;
@@ -124,17 +120,9 @@ const BELL_BODY = 'M18 9a6 6 0 0 0-12 0c0 5.5-2.6 7.5-2.6 7.5h17.2S18 14.5 18 9Z
 const BELL_CLAPPER = 'M9.8 19.25a2.4 2.4 0 0 0 4.4 0';
 const MOON_PATH = 'M20.65 13.15A8.75 8.75 0 1 1 10.85 3.35a6.85 6.85 0 0 0 9.8 9.8Z';
 
-const MINIGAME_PATH =
-  'M6.25 7.5h11.5a3.75 3.75 0 0 1 3.68 3.04l.82 4.32a2.95 2.95 0 0 1-5.16 2.46l-1.56-1.82H8.47l-1.56 1.82a2.95 2.95 0 0 1-5.16-2.46l.82-4.32A3.75 3.75 0 0 1 6.25 7.5Z';
-const MINIGAME_FILLED_PATH =
-  'M6.25 7.5h11.5a3.75 3.75 0 0 1 3.68 3.04l.82 4.32a2.95 2.95 0 0 1-5.16 2.46l-1.56-1.82H8.47l-1.56 1.82a2.95 2.95 0 0 1-5.16-2.46l.82-4.32A3.75 3.75 0 0 1 6.25 7.5ZM7.75 10.5v1.25H6.5v1.5h1.25v1.25h1.5v-1.25h1.25v-1.5H9.25V10.5h-1.5Zm7.5.2a1.05 1.05 0 1 0 0 2.1 1.05 1.05 0 0 0 0-2.1Zm2.15 1.6a1.05 1.05 0 1 0 0 2.1 1.05 1.05 0 0 0 0-2.1Z';
-const CROWN_PATH =
-  'M3.5 17.75L5 8.5l4.25 3.5L12 6.25l2.75 5.75L19 8.5l1.5 9.25H3.5Z';
-
 // Token macros: ~S = strokeAttrs, ~F = filledAttrs, ~C = color
 const COLD_START_ICONS: Partial<Record<NavIconName, string>> = {
   home: '<path d="M3 10.5L12 3l9 7.5V19.5a1.5 1.5 0 0 1-1.5 1.5H15v-6a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v6H4.5A1.5 1.5 0 0 1 3 19.5v-9Z" ~S/>',
-  minigame: `<path d="${MINIGAME_PATH}" ~S/><path d="M8.5 10.75v3M7 12.25h3" ~S/><circle cx="15.25" cy="11.5" r="0.85" fill="~C"/><circle cx="17.25" cy="13.1" r="0.85" fill="~C"/>`,
   chat: `<path d="${CHAT_PATH}" ~S/>`,
   write: '<path d="M12 20h8.5" ~S/><path d="M16.25 3.75a2.12 2.12 0 1 1 3 3L7.25 18.75l-4 1 1-4 12-12Z" ~S/>',
   account: '<circle cx="12" cy="8" r="3.85" ~S/><path d="M4.75 20.25a7.25 7.25 0 0 1 14.5 0" ~S/>',
@@ -198,14 +186,10 @@ const EXTRA_ICONS: Partial<Record<NavIconName, string>> =
         mail: '<rect x="2.75" y="4.75" width="18.5" height="14.5" rx="2.5" ~S/><path d="M3.75 6.5L12 12.75l8.25-6.25" ~S/>',
         'alert-circle': '<circle cx="12" cy="12" r="9.25" ~S/><path d="M12 8v4.5" ~S/><circle cx="12" cy="16.25" r="0.95" fill="~C"/>',
         backspace: '<path d="M20.5 5.5H9.25a2 2 0 0 0-1.56.75L3 12l4.69 5.75a2 2 0 0 0 1.56.75H20.5a1.5 1.5 0 0 0 1.5-1.5V7a1.5 1.5 0 0 0-1.5-1.5Z" ~S/><path d="M12 9.5l5 5M17 9.5l-5 5" ~S/>',
-        trophy: '<path d="M7.5 4.25h9v5.25a4.5 4.5 0 0 1-9 0V4.25Z" ~S/><path d="M7.5 6.25H4.25a1.75 1.75 0 0 0 0 3.5h1.5A3.25 3.25 0 0 0 7.5 9.2M16.5 6.25h3.25a1.75 1.75 0 0 1 0 3.5h-1.5a3.25 3.25 0 0 1-1.75-.55" ~S/><path d="M12 14v4.25M8.5 19.75h7" ~S/>',
-        crown: `<path d="${CROWN_PATH}" ~S/><path d="M4.5 20.25h15" ~S/>`,
-        dice: '<rect x="3.5" y="3.5" width="17" height="17" rx="3.5" ~S/><circle cx="8.5" cy="8.5" r="1.15" fill="~C"/><circle cx="15.5" cy="8.5" r="1.15" fill="~C"/><circle cx="12" cy="12" r="1.15" fill="~C"/><circle cx="8.5" cy="15.5" r="1.15" fill="~C"/><circle cx="15.5" cy="15.5" r="1.15" fill="~C"/>',
       };
 
 const FILLED_COLD_ICONS: Partial<Record<NavIconName, string>> = {
   home: '<path d="M3 10.75L12 3l9 7.75V19.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8.75ZM9.5 21.5V15a1.25 1.25 0 0 1 1.25-1.25h2.5A1.25 1.25 0 0 1 14.5 15v6.5Z" fill="~C" fill-rule="evenodd" clip-rule="evenodd" stroke="~C" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>',
-  minigame: `<path d="${MINIGAME_FILLED_PATH}" fill="~C" fill-rule="evenodd" clip-rule="evenodd" stroke="~C" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>`,
   chat: `<path d="${CHAT_PATH}" ~F/>`,
   write: '<path d="M4 20.25h16" ~S/><path d="M16.2 3.8a2.12 2.12 0 0 1 3 3L9.4 16.6l-4.15 1.05 1.05-4.15 9.9-9.7Z" ~F/>',
   account: '<circle cx="12" cy="7.75" r="4" ~F/><path d="M4.25 20.25a7.75 7.75 0 0 1 15.5 0Z" ~F/>',
@@ -222,7 +206,6 @@ const FILLED_EXTRA_ICONS: Partial<Record<NavIconName, string>> =
         phone: `<path d="${PHONE_PATH}" ~F/>`,
         video: '<rect x="2.5" y="6" width="13.5" height="12" rx="2.5" ~F/><path d="M16 10.1l5.25-3.1a.75.75 0 0 1 1.15.64v8.72a.75.75 0 0 1-1.15.64L16 13.9v-3.8Z" ~F/>',
         star: `<path d="${STAR_PATH}" ~F/>`,
-        crown: `<path d="${CROWN_PATH}" ~F/><path d="M4.5 20.25h15" ~S/>`,
       };
 
 function getSvgInnerMarkup(name: NavIconName, color: string, filled: boolean): string {

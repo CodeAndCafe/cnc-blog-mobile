@@ -2,7 +2,7 @@ import { useEffect } from '@lynx-js/react';
 
 import { getNativeModulesRuntime } from '../api/client';
 
-export type SnowfallSuppressedSurface = 'account' | 'auth' | 'minigame';
+export type SnowfallSuppressedSurface = 'account' | 'auth';
 
 let activeSnowfallSuppressionCount = 0;
 

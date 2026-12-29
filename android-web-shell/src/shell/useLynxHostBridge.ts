@@ -20,7 +20,6 @@ import {
   type InputCaretController,
 } from '../input/inputCaretBridge';
 import type { MediaViewerItem, MediaViewerState } from '../media/mediaBridgeTypes';
-import { useMinigameOverlayState } from './useMinigameOverlayState';
 import {
   dispatchClipboardWrite,
   dispatchInputDeleteBackwardGrapheme,
@@ -182,8 +181,6 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
   const [callSession, setCallSession] = useState<CallJoinSessionPayload | null>(null);
   const [callMinimized, setCallMinimized] = useState<boolean>(false);
   const [mediaViewerState, setMediaViewerState] = useState<MediaViewerState | null>(null);
-  const syncCanGoBackRef = useRef<() => void>(() => {});
-  const minigame = useMinigameOverlayState({ lynxViewRef, syncCanGoBackRef });
 
   const activeThemeRef = useRef<ThemeMode>(activeTheme);
   activeThemeRef.current = activeTheme;
@@ -232,21 +229,13 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
   const syncCanGoBack = useCallback(() => {
     const overlayBlocksBack =
       (Boolean(callSessionRef.current) && !callMinimizedRef.current) ||
-      Boolean(mediaViewerStateRef.current) ||
-      minigame.isAnyOverlayActive();
+      Boolean(mediaViewerStateRef.current);
     onCanGoBackChange(lynxCanGoBackRef.current || overlayBlocksBack);
-  }, [minigame.isAnyOverlayActive, onCanGoBackChange]);
-  syncCanGoBackRef.current = syncCanGoBack;
+  }, [onCanGoBackChange]);
 
   useEffect(() => {
     syncCanGoBack();
-  }, [
-    callSession,
-    callMinimized,
-    mediaViewerState,
-    minigame.hasActiveOverlay,
-    syncCanGoBack,
-  ]);
+  }, [callSession, callMinimized, mediaViewerState, syncCanGoBack]);
 
   useLayoutEffect(() => {
     themePreferenceRef.current = initialProps.themePreference;
@@ -516,28 +505,12 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
         case 'file.download':
           return lazyFileDownload(bridge, data);
         case 'media.openViewer':
-        case 'minigame.openMonopoly':
-        case 'minigame.closeMonopoly':
-        case 'minigame.openGunny':
-        case 'minigame.closeGunny':
-        case 'minigame.openUno':
-        case 'minigame.closeUno':
-        case 'minigame.openKittens':
-        case 'minigame.closeKittens':
           return applyOverlayBridgeAction({
             name,
             data,
             activeLocaleRef,
-            activeThemeRef,
-            themePresetRef,
-            apiBaseUrl:
-              typeof (initialProps as { apiBaseUrl?: unknown }).apiBaseUrl === 'string'
-                ? ((initialProps as { apiBaseUrl?: string }).apiBaseUrl ?? '')
-                : '',
-            lynxView: lynxViewRef.current,
             mediaViewerStateRef,
             setMediaViewerState,
-            minigame,
             syncCanGoBack,
           });
         default:
@@ -605,7 +578,6 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
         syncCanGoBack();
         return;
       }
-      if (minigame.handleMinigameBack()) return;
       lynxViewRef.current?.sendGlobalEvent('androidBack', []);
     };
     window.__cncCallPermissionsResult = (statusJson: string) => deliverCallPermissionsResult(statusJson);
@@ -840,8 +812,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     initialProps.isBubble ||
     explicitChatSurfaceActive ||
     explicitSurfaceSuppressed ||
-    shadowSuppressedSurfaceActive ||
-    minigame.hasActiveOverlay;
+    shadowSuppressedSurfaceActive;
 
   useEffect(() => {
     applySnowfallDomState(snowfallEnabled, snowfallSuppressed);
@@ -874,26 +845,10 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     callMinimized,
     setCallMinimized,
     mediaViewerState,
-    monopolyConfig: minigame.monopolyConfig,
-    monopolyBackHandlerRef: minigame.monopolyBackHandlerRef,
-    gunnyConfig: minigame.gunnyConfig,
-    gunnyBackHandlerRef: minigame.gunnyBackHandlerRef,
-    unoConfig: minigame.unoConfig,
-    unoBackHandlerRef: minigame.unoBackHandlerRef,
-    kittensConfig: minigame.kittensConfig,
-    kittensBackHandlerRef: minigame.kittensBackHandlerRef,
     handleCallSessionState,
     handleCallActionRequested,
     handleCloseCallOverlay,
     handleCloseMediaViewer,
-    handleCloseMonopoly: minigame.handleCloseMonopoly,
-    handleMonopolyScoreUpdated: minigame.handleMonopolyScoreUpdated,
-    handleCloseGunny: minigame.handleCloseGunny,
-    handleGunnyScoreUpdated: minigame.handleGunnyScoreUpdated,
-    handleCloseUno: minigame.handleCloseUno,
-    handleUnoScoreUpdated: minigame.handleUnoScoreUpdated,
-    handleCloseKittens: minigame.handleCloseKittens,
-    handleKittensScoreUpdated: minigame.handleKittensScoreUpdated,
     handleDownloadMediaItem,
   };
 }

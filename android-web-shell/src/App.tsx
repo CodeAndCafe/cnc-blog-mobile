@@ -30,16 +30,6 @@ import { isWinterSnowSeason } from './winter/winterSeason';
 
 const LiveKitCallOverlay = lazy(() => import('./call/LiveKitCallOverlay'));
 const MediaViewerOverlay = lazy(() => import('./media/MediaViewerOverlay'));
-const MonopolyGameOverlay = lazy(() => import('./components/monopoly/MonopolyGameOverlay'));
-const GunnyGameOverlay = lazy(
-  () => import(/* webpackChunkName: "gunny-game" */ './components/gunny/GunnyGameOverlay'),
-);
-const UnoGameOverlay = lazy(
-  () => import(/* webpackChunkName: "uno-game" */ './components/uno/UnoGameOverlay'),
-);
-const KittensGameOverlay = lazy(
-  () => import(/* webpackChunkName: "kittens-game" */ './components/kittens/KittensGameOverlay'),
-);
 const WinterSnowfallOverlay = lazy(() => import('./winter/WinterSnowfallOverlay'));
 
 export function App() {
@@ -429,62 +419,6 @@ export function App() {
             containerMode="viewport"
             safeAreaTop={host.safeAreaInsets.safeAreaTop}
             safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
-          />
-        </Suspense>
-      )}
-
-      {host.monopolyConfig && (
-        <Suspense fallback={null}>
-          <MonopolyGameOverlay
-            config={host.monopolyConfig}
-            containerMode="viewport"
-            safeAreaTop={host.safeAreaInsets.safeAreaTop}
-            safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
-            backHandlerRef={host.monopolyBackHandlerRef}
-            onScoreUpdated={host.handleMonopolyScoreUpdated}
-            onClose={host.handleCloseMonopoly}
-          />
-        </Suspense>
-      )}
-
-      {host.gunnyConfig && (
-        <Suspense fallback={null}>
-          <GunnyGameOverlay
-            config={host.gunnyConfig}
-            containerMode="viewport"
-            safeAreaTop={host.safeAreaInsets.safeAreaTop}
-            safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
-            backHandlerRef={host.gunnyBackHandlerRef}
-            onScoreUpdated={host.handleGunnyScoreUpdated}
-            onClose={host.handleCloseGunny}
-          />
-        </Suspense>
-      )}
-
-      {host.unoConfig && (
-        <Suspense fallback={null}>
-          <UnoGameOverlay
-            config={host.unoConfig}
-            containerMode="viewport"
-            safeAreaTop={host.safeAreaInsets.safeAreaTop}
-            safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
-            backHandlerRef={host.unoBackHandlerRef}
-            onScoreUpdated={host.handleUnoScoreUpdated}
-            onClose={host.handleCloseUno}
-          />
-        </Suspense>
-      )}
-
-      {host.kittensConfig && (
-        <Suspense fallback={null}>
-          <KittensGameOverlay
-            config={host.kittensConfig}
-            containerMode="viewport"
-            safeAreaTop={host.safeAreaInsets.safeAreaTop}
-            safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
-            backHandlerRef={host.kittensBackHandlerRef}
-            onScoreUpdated={host.handleKittensScoreUpdated}
-            onClose={host.handleCloseKittens}
           />
         </Suspense>
       )}
