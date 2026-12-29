@@ -35,6 +35,7 @@ function getTouchY(e: TouchLikeEvent): number | null {
 }
 
 export function ForwardPostSheet() {
+  if (__MAIN_THREAD__) return null;
   const {
     t,
     locale,

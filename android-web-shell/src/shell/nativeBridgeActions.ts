@@ -1,0 +1,405 @@
+import type { MutableRefObject } from 'react';
+import type { LynxViewElement } from '@lynx-js/web-core/client';
+import {
+  isTerminalCallStatus,
+  parseCallJoinSessionPayload,
+  type CallJoinSessionPayload,
+  type ChatCallDto,
+} from '../call/callBridgeTypes';
+import { parseBubbleStatus, readLiveNativeSafeAreaInsets } from './bootProps';
+import { lazyStopCallTone } from './bridgeHelpers';
+import {
+  applyActiveBubblesGlobalUpdate,
+  applyBubbleStatusGlobalUpdate,
+} from './hostRuntimeHooks';
+import { measureHostViewportHeight } from './keyboardMetrics';
+import type {
+  ExtendedAndroidBridge,
+  NativeChatBubbleStatus,
+  ThemeMode,
+  ThemePreference,
+  ThemePresetId,
+} from './shellTypes';
+import { fallbackStorageSet } from './storageAndCache';
+import {
+  applyDocumentTheme,
+  normalizeThemePreference,
+  normalizeThemePreset,
+  resolveTheme,
+} from './themeSurface';
+
+export function applyThemeBridgeAction(params: {
+  bridge: ExtendedAndroidBridge | undefined;
+  data: Record<string, unknown> | undefined;
+  themePreferenceRef: MutableRefObject<ThemePreference>;
+  themePresetRef: MutableRefObject<ThemePresetId>;
+  systemThemeRef: MutableRefObject<ThemeMode>;
+  setActivePreset: (preset: ThemePresetId) => void;
+  setActiveTheme: (theme: ThemeMode) => void;
+}) {
+  const {
+    bridge,
+    data,
+    themePreferenceRef,
+    themePresetRef,
+    systemThemeRef,
+    setActivePreset,
+    setActiveTheme,
+  } = params;
+
+  const rawPref = data?.themePreference;
+  if (rawPref === 'system' || rawPref === 'light' || rawPref === 'dark') {
+    themePreferenceRef.current = rawPref;
+    if (bridge && typeof bridge.setThemePreference === 'function') {
+      bridge.setThemePreference(rawPref);
+    } else {
+      fallbackStorageSet('theme', rawPref);
+    }
+  }
+  if (typeof data?.themePreset === 'string') {
+    const nextPreset = normalizeThemePreset(data.themePreset);
+    themePresetRef.current = nextPreset;
+    setActivePreset(nextPreset);
+    if (bridge && typeof bridge.setThemePreset === 'function') {
+      bridge.setThemePreset(nextPreset);
+    } else {
+      fallbackStorageSet('themePreset', nextPreset);
+    }
+  }
+  const nextTheme: ThemeMode =
+    data?.theme === 'light' || data?.theme === 'dark'
+      ? data.theme
+      : resolveTheme(themePreferenceRef.current, systemThemeRef.current);
+  setActiveTheme(nextTheme);
+  applyDocumentTheme(nextTheme, themePresetRef.current);
+  if (bridge && typeof bridge.setTheme === 'function') {
+    bridge.setTheme(nextTheme);
+  } else if (rawPref === undefined && typeof data?.theme === 'string') {
+    fallbackStorageSet('theme', normalizeThemePreference(data.theme));
+  }
+  return { ok: true };
+}
+
+export function syncAppReadySafeArea(params: {
+  lynxView: LynxViewElement | null;
+  data: Record<string, unknown> | undefined;
+  safeAreaRef: MutableRefObject<{ safeAreaTop: number; safeAreaBottom: number }>;
+  setSafeAreaInsets: (insets: { safeAreaTop: number; safeAreaBottom: number }) => void;
+}): boolean {
+  const { lynxView, data, safeAreaRef, setSafeAreaInsets } = params;
+  const liveSafeArea = readLiveNativeSafeAreaInsets();
+  if (
+    liveSafeArea &&
+    (liveSafeArea.safeAreaTop !== safeAreaRef.current.safeAreaTop ||
+      liveSafeArea.safeAreaBottom !== safeAreaRef.current.safeAreaBottom)
+  ) {
+    safeAreaRef.current = liveSafeArea;
+    setSafeAreaInsets(liveSafeArea);
+    if (lynxView) {
+      lynxView.globalProps = {
+        ...(lynxView.globalProps as Record<string, unknown> | undefined),
+        ...liveSafeArea,
+      };
+    }
+  }
+  const reportedTop =
+    typeof data?.safeAreaTop === 'number' && Number.isFinite(data.safeAreaTop)
+      ? Math.round(data.safeAreaTop)
+      : null;
+  const reportedBottom =
+    typeof data?.safeAreaBottom === 'number' && Number.isFinite(data.safeAreaBottom)
+      ? Math.round(data.safeAreaBottom)
+      : null;
+  return (
+    reportedTop !== safeAreaRef.current.safeAreaTop ||
+    reportedBottom !== safeAreaRef.current.safeAreaBottom
+  );
+}
+
+export function applyCallJoinSessionAction(params: {
+  bridge: ExtendedAndroidBridge | undefined;
+  data: Record<string, unknown> | undefined;
+  activeThemeRef: MutableRefObject<ThemeMode>;
+  themePresetRef: MutableRefObject<ThemePresetId>;
+  callSessionRef: MutableRefObject<CallJoinSessionPayload | null>;
+  callMinimizedRef: MutableRefObject<boolean>;
+  setCallSession: (session: CallJoinSessionPayload | null) => void;
+  setCallMinimized: (min: boolean) => void;
+  syncCanGoBack: () => void;
+}) {
+  const parsed = parseCallJoinSessionPayload(params.data);
+  if (!parsed) return { ok: false };
+  lazyStopCallTone();
+  try {
+    params.bridge?.setIncomingCallAlert?.(false);
+  } catch {
+    // Ignore native alert stop errors.
+  }
+  const enriched: CallJoinSessionPayload = {
+    ...parsed,
+    theme: parsed.theme ?? params.activeThemeRef.current,
+    themePreset: parsed.themePreset ?? params.themePresetRef.current,
+  };
+  params.callSessionRef.current = enriched;
+  params.callMinimizedRef.current = false;
+  params.setCallSession(enriched);
+  params.setCallMinimized(false);
+  params.syncCanGoBack();
+  return { ok: true };
+}
+
+export function applyCallEndSessionAction(params: {
+  bridge: ExtendedAndroidBridge | undefined;
+  data: Record<string, unknown> | undefined;
+  callSessionRef: MutableRefObject<CallJoinSessionPayload | null>;
+  callMinimizedRef: MutableRefObject<boolean>;
+  setCallSession: (session: CallJoinSessionPayload | null) => void;
+  setCallMinimized: (min: boolean) => void;
+  syncCanGoBack: () => void;
+}) {
+  const targetId = typeof params.data?.callId === 'string' ? params.data.callId.trim() : '';
+  lazyStopCallTone();
+  try {
+    params.bridge?.setIncomingCallAlert?.(false);
+  } catch {
+    // Ignore native alert stop errors.
+  }
+  if (!targetId || params.callSessionRef.current?.call.id === targetId) {
+    params.callSessionRef.current = null;
+    params.callMinimizedRef.current = false;
+    params.setCallSession(null);
+    params.setCallMinimized(false);
+    params.syncCanGoBack();
+  }
+  return { ok: true };
+}
+
+export function applyCallUpdateStateAction(params: {
+  bridge: ExtendedAndroidBridge | undefined;
+  data: Record<string, unknown> | undefined;
+  callSessionRef: MutableRefObject<CallJoinSessionPayload | null>;
+  callMinimizedRef: MutableRefObject<boolean>;
+  setCallSession: (session: CallJoinSessionPayload | null) => void;
+  setCallMinimized: (min: boolean) => void;
+  syncCanGoBack: () => void;
+}) {
+  const incomingCall =
+    params.data?.call && typeof params.data.call === 'object'
+      ? (params.data.call as ChatCallDto)
+      : null;
+  if (!incomingCall || typeof incomingCall.id !== 'string' || !incomingCall.id) {
+    return { ok: false };
+  }
+  if (params.callSessionRef.current?.call.id === incomingCall.id) {
+    if (isTerminalCallStatus(incomingCall.status)) {
+      lazyStopCallTone();
+      try {
+        params.bridge?.setIncomingCallAlert?.(false);
+      } catch {
+        // Ignore native alert stop errors.
+      }
+      params.callSessionRef.current = null;
+      params.callMinimizedRef.current = false;
+      params.setCallSession(null);
+      params.setCallMinimized(false);
+      params.syncCanGoBack();
+    } else {
+      const updated: CallJoinSessionPayload = {
+        ...params.callSessionRef.current,
+        call: incomingCall,
+      };
+      params.callSessionRef.current = updated;
+      params.setCallSession(updated);
+    }
+  }
+  return { ok: true };
+}
+
+export function computeImeInsetsPayload(params: {
+  el: LynxViewElement;
+  lynxView: LynxViewElement | null;
+  imeBottomRaw: number;
+  imeVisibleRaw: boolean;
+  syncGlobalProps: boolean;
+  imeInsetsRef: MutableRefObject<{ imeBottom: number; imeVisible: boolean }>;
+  lastViewportHeightRef: MutableRefObject<number>;
+}) {
+  const imeBottom =
+    typeof params.imeBottomRaw === 'number' &&
+    Number.isFinite(params.imeBottomRaw) &&
+    params.imeBottomRaw >= 0
+      ? params.imeBottomRaw
+      : 0;
+  const imeVisible = Boolean(params.imeVisibleRaw) || imeBottom > 0;
+  const viewportHeight = measureHostViewportHeight(params.el);
+  const previousViewportHeight = params.lastViewportHeightRef.current;
+  if (viewportHeight > 0) params.lastViewportHeightRef.current = viewportHeight;
+  const shrunk =
+    previousViewportHeight > 0 &&
+    viewportHeight > 0 &&
+    viewportHeight < previousViewportHeight - 1;
+  const imeChanged =
+    params.imeInsetsRef.current.imeBottom !== imeBottom ||
+    params.imeInsetsRef.current.imeVisible !== imeVisible;
+  params.imeInsetsRef.current = { imeBottom, imeVisible };
+  if (params.lynxView && (params.syncGlobalProps || imeChanged)) {
+    params.lynxView.globalProps = {
+      ...(params.lynxView.globalProps as Record<string, unknown> | undefined),
+      imeBottom,
+      imeVisible,
+    };
+  }
+  return { imeBottom, imeVisible, viewportHeight, previousViewportHeight, shrunk };
+}
+
+export function registerSecondaryNativeCallbacks(params: {
+  lynxViewRef: MutableRefObject<LynxViewElement | null>;
+  lynxReadyRef: MutableRefObject<boolean>;
+  pendingOpenConversationRef: MutableRefObject<string | null>;
+  pendingCloseChatThreadRef: MutableRefObject<boolean>;
+  pendingCloseChatThreadConvIdRef: MutableRefObject<string | null>;
+  pendingBubbleStatusRef: MutableRefObject<NativeChatBubbleStatus | null>;
+  pendingActiveBubblesRef: MutableRefObject<string[] | null>;
+  pendingForegroundStateRef: MutableRefObject<boolean | null>;
+  getBridge: () => ExtendedAndroidBridge | undefined;
+  dispatchSystemTheme: (theme: ThemeMode) => void;
+  emitAppResumed: () => void;
+}): () => void {
+  const {
+    lynxViewRef,
+    lynxReadyRef,
+    pendingOpenConversationRef,
+    pendingCloseChatThreadRef,
+    pendingCloseChatThreadConvIdRef,
+    pendingBubbleStatusRef,
+    pendingActiveBubblesRef,
+    pendingForegroundStateRef,
+    getBridge,
+    dispatchSystemTheme,
+    emitAppResumed,
+  } = params;
+
+  window.__cncSsoSession = (token: string, userId: string) => {
+    lynxViewRef.current?.sendGlobalEvent('ssoSession', [{ token, userId }]);
+  };
+  window.__cncOpenConversation = (conversationId: string) => {
+    const cleanId = typeof conversationId === 'string' ? conversationId.trim() : '';
+    if (!cleanId) return;
+    pendingCloseChatThreadRef.current = false;
+    pendingCloseChatThreadConvIdRef.current = null;
+    if (lynxReadyRef.current && lynxViewRef.current) {
+      lynxViewRef.current.sendGlobalEvent('openConversation', [{ conversationId: cleanId }]);
+    } else {
+      pendingOpenConversationRef.current = cleanId;
+    }
+  };
+  window.__cncCloseChatThread = (conversationId?: string) => {
+    const cleanId = typeof conversationId === 'string' ? conversationId.trim() : '';
+    if (!cleanId || pendingOpenConversationRef.current === cleanId) {
+      pendingOpenConversationRef.current = null;
+    }
+    if (lynxReadyRef.current && lynxViewRef.current) {
+      lynxViewRef.current.sendGlobalEvent(
+        'closeChatThread',
+        cleanId ? [{ conversationId: cleanId }] : [],
+      );
+    } else {
+      pendingCloseChatThreadRef.current = true;
+      pendingCloseChatThreadConvIdRef.current = cleanId || null;
+    }
+  };
+  window.__cncActiveBubblesChanged = (idsJson: string) => {
+    try {
+      const parsed = JSON.parse(idsJson);
+      if (!Array.isArray(parsed)) return;
+      const activeBubbleIds = parsed.filter(
+        (id): id is string => typeof id === 'string' && id.trim().length > 0,
+      );
+      applyActiveBubblesGlobalUpdate(
+        lynxViewRef.current,
+        lynxReadyRef.current,
+        activeBubbleIds,
+        pendingActiveBubblesRef,
+      );
+    } catch {
+      // Ignore invalid bubble id JSON.
+    }
+  };
+  window.__cncBubbleStatusChanged = (statusJson: string) => {
+    applyBubbleStatusGlobalUpdate(
+      lynxViewRef.current,
+      lynxReadyRef.current,
+      parseBubbleStatus(statusJson),
+      pendingBubbleStatusRef,
+    );
+  };
+  window.__cncSystemThemeChanged = (nextSystemTheme: ThemeMode) => {
+    dispatchSystemTheme(nextSystemTheme);
+  };
+
+  const syncLiveBubbleStatus = () => {
+    const bridge = getBridge();
+    try {
+      if (bridge?.getBubbleStatus) window.__cncBubbleStatusChanged?.(bridge.getBubbleStatus());
+      if (bridge?.getActiveBubbleIds) {
+        window.__cncActiveBubblesChanged?.(bridge.getActiveBubbleIds());
+      }
+    } catch {
+      // Ignore transient bridge errors.
+    }
+  };
+  const emitAppForegroundChanged = (isForeground: boolean) => {
+    const flag = Boolean(isForeground);
+    if (lynxReadyRef.current && lynxViewRef.current) {
+      lynxViewRef.current.sendGlobalEvent('appForegroundChanged', [{ isForeground: flag }]);
+    } else {
+      pendingForegroundStateRef.current = flag;
+    }
+  };
+  const handleResumeSignal = () => {
+    syncLiveBubbleStatus();
+    emitAppResumed();
+  };
+  window.__cncAppForegroundChanged = (isForeground: boolean) => {
+    const flag = Boolean(isForeground);
+    if (flag) syncLiveBubbleStatus();
+    emitAppForegroundChanged(flag);
+  };
+  const handleVisibilityChange = () => {
+    if (document.visibilityState === 'visible') {
+      handleResumeSignal();
+      emitAppForegroundChanged(true);
+    } else {
+      emitAppForegroundChanged(false);
+    }
+  };
+  const handlePageHide = () => emitAppForegroundChanged(false);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+  window.addEventListener('focus', handleResumeSignal);
+  window.addEventListener('online', emitAppResumed);
+  window.addEventListener('pagehide', handlePageHide);
+
+  return () => {
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    window.removeEventListener('focus', handleResumeSignal);
+    window.removeEventListener('online', emitAppResumed);
+    window.removeEventListener('pagehide', handlePageHide);
+  };
+}
+
+export function clearNativeShellWindowCallbacks(): void {
+  delete window.__cncAndroidBack;
+  delete window.__cncCallPermissionsResult;
+  delete window.__cncFileUploadResult;
+  delete window.__cncCallAction;
+  delete window.__cncAppResumed;
+  delete window.__cncAppForegroundChanged;
+  delete window.__cncSsoSession;
+  delete window.__cncOpenConversation;
+  delete window.__cncCloseChatThread;
+  delete window.__cncBubbleStatusChanged;
+  delete window.__cncActiveBubblesChanged;
+  delete window.__cncSystemThemeChanged;
+  delete window.__cncSafeAreaInsets;
+  delete window.__cncImeInsets;
+}

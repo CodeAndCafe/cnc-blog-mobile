@@ -62,6 +62,7 @@ function resolvePickerDisplay(
 }
 
 export function ChatBubbleManagerSheet() {
+  if (__MAIN_THREAD__) return null;
   const {
     t,
     auth,

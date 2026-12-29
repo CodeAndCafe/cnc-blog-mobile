@@ -30,6 +30,7 @@ const PLATFORM_ICON_CACHE = new Map<MobileSharePlatformId, string>();
 export function buildCanonicalPostUrl(
   post: Pick<IPostItem, 'slug' | 'id' | '_id' | 'title'>,
 ): string {
+  'background only';
   const rawRef = (post.slug || post.id || post._id || '').trim().replace(/^\/+|\/+$/g, '');
   if (!rawRef) {
     return PUBLIC_SITE_ORIGIN;
@@ -46,6 +47,7 @@ export function buildNativeSharePayload(
   post: IPostItem,
   locale?: LanguageCode,
 ): NativeSharePayload {
+  'background only';
   const localized = resolveLocalizedPost(post, locale ?? post.defaultLocale ?? 'vi');
   const title = localized.title.trim() || 'Code & Cafe';
   const description = localized.description.trim() || '';
@@ -58,6 +60,7 @@ export function buildMobileSharePlatforms(
   post: IPostItem,
   locale?: LanguageCode,
 ): MobileShareOption[] {
+  'background only';
   const localized = resolveLocalizedPost(post, locale ?? post.defaultLocale ?? 'vi');
   const title = localized.title.trim() || 'Code & Cafe';
   const url = buildCanonicalPostUrl(post);
@@ -113,6 +116,7 @@ export function buildMobileSharePlatforms(
 }
 
 function getPlatformIconInnerSvg(id: MobileSharePlatformId): string {
+  'background only';
   switch (id) {
     case 'facebook':
       return '<path fill="#FFFFFF" d="M13.6 21v-7.7h2.6l.4-3h-3V8.4c0-.9.3-1.5 1.5-1.5h1.6V4.2c-.3 0-1.3-.1-2.4-.1-2.4 0-4 1.5-4 4.1v2.1H7.7v3h2.6V21h3.3Z"/>';
@@ -132,6 +136,7 @@ function getPlatformIconInnerSvg(id: MobileSharePlatformId): string {
 }
 
 export function buildPlatformIconDataUri(id: MobileSharePlatformId): string {
+  'background only';
   const cached = PLATFORM_ICON_CACHE.get(id);
   if (cached) {
     return cached;

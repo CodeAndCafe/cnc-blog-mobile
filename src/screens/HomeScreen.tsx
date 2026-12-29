@@ -141,6 +141,7 @@ export function HomeScreen() {
 
   // Single paginated posts request (page, 6) with L1/L2 SWR caching and background revalidation
   useEffect(() => {
+    'background only';
     let cancelled = false;
     let networkResolved = false;
 
@@ -243,6 +244,7 @@ export function HomeScreen() {
 
   // Debounced category search via getCategories(query)
   useEffect(() => {
+    'background only';
     const trimmed = searchQuery.trim();
     if (!trimmed) {
       setCategorySuggestions([]);
@@ -381,6 +383,7 @@ export function HomeScreen() {
 
   const handleOpenPost = useCallback(
     (post: IPostItem) => {
+      'background only';
       openPost(getCanonicalPostRef(post), post);
     },
     [openPost],
@@ -388,12 +391,14 @@ export function HomeScreen() {
 
   const handlePrefetchPost = useCallback(
     (post: IPostItem) => {
+      'background only';
       prefetchPostDetail(getCanonicalPostRef(post), auth.token ?? undefined);
     },
     [auth.token],
   );
 
   const handleRefresh = useCallback(() => {
+    'background only';
     if (loading || isRefreshing) {
       return;
     }
@@ -401,10 +406,12 @@ export function HomeScreen() {
   }, [loading, isRefreshing]);
 
   const handleRetry = useCallback(() => {
+    'background only';
     setRetryTick((prev) => prev + 1);
   }, []);
 
   const handleSelectCategory = useCallback((category: string) => {
+    'background only';
     const clean = category.trim();
     if (!clean) {
       return;
@@ -415,6 +422,7 @@ export function HomeScreen() {
 
   const handleSearchConfirm = useCallback(
     (value: string) => {
+      'background only';
       const trimmed = value.trim();
       if (!trimmed) {
         setSelectedCategory(null);

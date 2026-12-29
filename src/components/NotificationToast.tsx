@@ -8,6 +8,7 @@ import { formatNotificationSummary, getNotificationKindBadgeMeta } from './Notif
 import './NotificationToast.scss';
 
 export function NotificationToast() {
+  if (__MAIN_THREAD__) return null;
   const {
     t,
     auth,

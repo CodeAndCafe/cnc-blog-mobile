@@ -1,13 +1,20 @@
-import dayjs from 'dayjs';
-import 'dayjs/locale/ja';
-import 'dayjs/locale/vi';
-
 import { resolveMediaUrl } from '../api/client';
 import type { LanguageCode } from '../types/models';
 
 export { resolveMediaUrl };
 
 export type TranslateFn = (key: string, params?: Record<string, string | number>) => string;
+
+const EN_SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+function pad2(value: number): string {
+  return value < 10 ? `0${value}` : String(value);
+}
+
+function parseDateSafe(input: string): Date | null {
+  const date = new Date(input);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 
 export function formatPostDate(
   dateStr?: string,
@@ -17,27 +24,29 @@ export function formatPostDate(
   if (!dateStr) {
     return '';
   }
-  const parsed = dayjs(dateStr);
-  if (!parsed.isValid()) {
+  const parsed = parseDateSafe(dateStr);
+  if (!parsed) {
     return dateStr;
   }
 
+  const year = parsed.getFullYear();
+  const month = parsed.getMonth();
+  const day = parsed.getDate();
   const resolvedLocale: LanguageCode =
     locale === 'en' || locale === 'ja' || locale === 'vi' ? locale : 'vi';
 
   if (resolvedLocale === 'vi') {
     return compact
-      ? parsed.locale('vi').format('DD/MM/YYYY')
-      : parsed.locale('vi').format('D MMMM, YYYY');
+      ? `${pad2(day)}/${pad2(month + 1)}/${year}`
+      : `${day} tháng ${month + 1}, ${year}`;
   }
   if (resolvedLocale === 'ja') {
     return compact
-      ? parsed.locale('ja').format('YYYY/MM/DD')
-      : parsed.locale('ja').format('YYYY年M月D日');
+      ? `${year}/${pad2(month + 1)}/${pad2(day)}`
+      : `${year}年${month + 1}月${day}日`;
   }
-  return compact
-    ? parsed.locale('en').format('D MMM YYYY')
-    : parsed.locale('en').format('MMM D, YYYY');
+  const monthName = EN_SHORT_MONTHS[month] ?? EN_SHORT_MONTHS[0];
+  return compact ? `${day} ${monthName} ${year}` : `${monthName} ${day}, ${year}`;
 }
 
 export function formatRelativeTime(
@@ -48,12 +57,12 @@ export function formatRelativeTime(
   if (!dateStr) {
     return '';
   }
-  const parsed = dayjs(dateStr);
-  if (!parsed.isValid()) {
+  const parsed = parseDateSafe(dateStr);
+  if (!parsed) {
     return dateStr;
   }
 
-  const diffSeconds = Math.max(0, Math.floor((Date.now() - parsed.valueOf()) / 1000));
+  const diffSeconds = Math.max(0, Math.floor((Date.now() - parsed.getTime()) / 1000));
   if (diffSeconds < 60) {
     return t('comments.justNow');
   }
@@ -72,7 +81,8 @@ export function formatRelativeTime(
   if (locale) {
     return formatPostDate(dateStr, locale, true);
   }
-  return parsed.format('D MMM YYYY');
+  const monthName = EN_SHORT_MONTHS[parsed.getMonth()] ?? EN_SHORT_MONTHS[0];
+  return `${parsed.getDate()} ${monthName} ${parsed.getFullYear()}`;
 }
 
 export function formatLastSeenLabel(
@@ -83,11 +93,11 @@ export function formatLastSeenLabel(
   if (!lastSeenAt) {
     return '';
   }
-  const parsed = dayjs(lastSeenAt);
-  if (!parsed.isValid()) {
+  const parsed = parseDateSafe(lastSeenAt);
+  if (!parsed) {
     return '';
   }
-  const diffSeconds = Math.max(0, Math.floor((Date.now() - parsed.valueOf()) / 1000));
+  const diffSeconds = Math.max(0, Math.floor((Date.now() - parsed.getTime()) / 1000));
   if (diffSeconds < 60) {
     return t('chat.activeJustNow');
   }

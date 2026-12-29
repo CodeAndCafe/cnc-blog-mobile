@@ -758,3 +758,5 @@ export function MediaViewerOverlay({
     </div>
   );
 }
+
+export default MediaViewerOverlay;

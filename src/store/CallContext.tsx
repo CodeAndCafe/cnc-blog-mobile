@@ -15,252 +15,50 @@ import {
   endChatCall,
   getCallConfig,
   getConversationActiveCall,
-  getLynxRuntime,
-  getNativeModulesRuntime,
   joinChatCall,
   leaveChatCall,
   listActiveCalls,
   startConversationCall,
 } from '../api/client';
 import type {
-  CallActionRequestedPayload,
   CallContextValue,
-  CallDeepLinkAction,
   CallDeepLinkPayload,
   CallOpenInMainAppPayload,
   CallSessionPhase,
-  CallSessionStatePayload,
-  CallStatus,
   CallType,
   ChatStreamPayload,
   IChatCall,
 } from '../types/models';
 import { useApp } from './AppContext';
+import {
+  INCOMING_RING_TIMEOUT_MS,
+  MAIN_THREAD_CALL_CONTEXT,
+  callBridgeBoolean,
+  callBridgeFireAndForget,
+  formatCallErrorText,
+  getGlobalEventEmitter,
+  isCallIncomingForUser,
+  isLiveCallStatus,
+  parseActionRequestedEvent,
+  parseDeepLinkEvent,
+  parseSessionStateEvent,
+} from './call/helpers';
 
 const CallContext = createContext<CallContextValue | null>(null);
 
-const BRIDGE_CALL_TIMEOUT_MS = 600;
-const INCOMING_RING_TIMEOUT_MS = 45_000;
-
-interface NativeBridgeLike {
-  call?: (
-    name: string,
-    data: Record<string, unknown>,
-    callback?: (...args: unknown[]) => void,
-  ) => void;
-}
-
-interface GlobalEventEmitterLike {
-  addListener?: (eventName: string, listener: (...args: unknown[]) => void) => void;
-  removeListener?: (eventName: string, listener: (...args: unknown[]) => void) => void;
-}
-
-function getNativeBridge(): NativeBridgeLike | null {
-  try {
-    const nm = getNativeModulesRuntime();
-    if (nm && nm.bridge && typeof nm.bridge.call === 'function') {
-      return nm.bridge;
-    }
-  } catch {
-    // Ignore when NativeModules is unavailable
-  }
-  return null;
-}
-
-function getGlobalEventEmitter(): GlobalEventEmitterLike | null {
-  try {
-    const lynxRuntime = getLynxRuntime();
-    if (!lynxRuntime) {
-      return null;
-    }
-    if (typeof lynxRuntime.getJSModule === 'function') {
-      const emitter = lynxRuntime.getJSModule('GlobalEventEmitter') as
-        | GlobalEventEmitterLike
-        | undefined;
-      if (emitter && typeof emitter.addListener === 'function') {
-        return emitter;
-      }
-    }
-    const directEmitter = lynxRuntime.GlobalEventEmitter as GlobalEventEmitterLike | undefined;
-    if (directEmitter && typeof directEmitter.addListener === 'function') {
-      return directEmitter;
-    }
-  } catch {
-    // Ignore when GlobalEventEmitter is unavailable
-  }
-  return null;
-}
-
-function callBridgeFireAndForget(name: string, data: Record<string, unknown>): boolean {
-  const bridge = getNativeBridge();
-  if (!bridge || typeof bridge.call !== 'function') {
-    return false;
-  }
-  try {
-    bridge.call(name, data, () => {});
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function callBridgeBoolean(name: string, data: Record<string, unknown>): Promise<boolean> {
-  const bridge = getNativeBridge();
-  if (!bridge || typeof bridge.call !== 'function') {
-    return Promise.resolve(false);
-  }
-  return new Promise<boolean>((resolve) => {
-    let settled = false;
-    const finish = (value: boolean) => {
-      if (!settled) {
-        settled = true;
-        resolve(value);
-      }
-    };
-    const timer = setTimeout(() => finish(false), BRIDGE_CALL_TIMEOUT_MS);
-    try {
-      bridge.call?.(name, data, (raw: unknown) => {
-        clearTimeout(timer);
-        const value = Array.isArray(raw) ? raw[0] : raw;
-        if (typeof value === 'boolean') {
-          finish(value);
-          return;
-        }
-        if (value && typeof value === 'object') {
-          const rec = value as Record<string, unknown>;
-          for (const key of ['ok', 'opened', 'launched', 'success', 'result']) {
-            if (typeof rec[key] === 'boolean') {
-              finish(rec[key] as boolean);
-              return;
-            }
-          }
-        }
-        finish(true);
-      });
-    } catch {
-      clearTimeout(timer);
-      finish(false);
-    }
-  });
-}
-
-function isLiveCallStatus(status: CallStatus | string | undefined): boolean {
-  return status === 'ringing' || status === 'active';
-}
-
-function isCallIncomingForUser(call: IChatCall, userId: string | null): boolean {
-  if (!call.id || call.status !== 'ringing') {
-    return false;
-  }
-  if (userId && call.initiator.id && call.initiator.id === userId) {
-    return false;
-  }
-  if (userId && call.participants.length > 0) {
-    const mine = call.participants.find((p) => p.userId === userId);
-    if (mine) {
-      return mine.state === 'invited';
-    }
-  }
-  return true;
-}
-
-function unwrapEventPayload(raw: unknown): Record<string, unknown> | null {
-  let candidate = Array.isArray(raw) ? raw[0] : raw;
-  if (typeof candidate === 'string') {
-    const trimmed = candidate.trim();
-    if (!trimmed) {
-      return null;
-    }
-    try {
-      candidate = JSON.parse(trimmed);
-    } catch {
-      return null;
-    }
-  }
-  if (!candidate || typeof candidate !== 'object') {
-    return null;
-  }
-  return candidate as Record<string, unknown>;
-}
-
-function parseSessionStateEvent(raw: unknown): CallSessionStatePayload | null {
-  const rec = unwrapEventPayload(raw);
-  if (!rec) {
-    return null;
-  }
-  const callId = typeof rec.callId === 'string' ? rec.callId.trim() : '';
-  const phase = rec.phase;
-  if (
-    phase !== 'connecting' &&
-    phase !== 'connected' &&
-    phase !== 'reconnecting' &&
-    phase !== 'ended' &&
-    phase !== 'error'
-  ) {
-    return null;
-  }
-  return {
-    callId,
-    phase,
-    minimized: Boolean(rec.minimized),
-    ...(typeof rec.errorCode === 'string' && rec.errorCode.trim()
-      ? { errorCode: rec.errorCode.trim() }
-      : {}),
-    ...(typeof rec.errorMessage === 'string' && rec.errorMessage.trim()
-      ? { errorMessage: rec.errorMessage.trim() }
-      : {}),
-  };
-}
-
-function parseActionRequestedEvent(raw: unknown): CallActionRequestedPayload | null {
-  const rec = unwrapEventPayload(raw);
-  if (!rec) {
-    return null;
-  }
-  const action = rec.action === 'end' ? 'end' : rec.action === 'leave' ? 'leave' : null;
-  const callId = typeof rec.callId === 'string' ? rec.callId.trim() : '';
-  if (!action || !callId) {
-    return null;
-  }
-  return { action, callId };
-}
-
-function parseDeepLinkEvent(raw: unknown): CallDeepLinkPayload | null {
-  const rec = unwrapEventPayload(raw);
-  if (!rec) {
-    return null;
-  }
-  const conversationId =
-    typeof rec.conversationId === 'string' ? rec.conversationId.trim() : '';
-  const callId =
-    typeof rec.callId === 'string' && rec.callId.trim().length > 0
-      ? rec.callId.trim()
-      : undefined;
-  const callType: CallType | undefined =
-    rec.callType === 'video' ? 'video' : rec.callType === 'audio' ? 'audio' : undefined;
-  const rawAction = rec.action;
-  const action: CallDeepLinkAction =
-    rawAction === 'start' || rawAction === 'join' || rawAction === 'incoming'
-      ? rawAction
-      : callId
-        ? 'incoming'
-        : 'start';
-  if (!conversationId && !callId) {
-    return null;
-  }
-  return {
-    conversationId,
-    ...(callId ? { callId } : {}),
-    ...(callType ? { callType } : {}),
-    action,
-  };
-}
+export type { CallContextValue };
 
 export interface CallProviderProps {
   children: ReactNode;
 }
 
 export function CallProvider({ children }: CallProviderProps) {
+  if (__MAIN_THREAD__) {
+    return (
+      <CallContext.Provider value={MAIN_THREAD_CALL_CONTEXT}>{children}</CallContext.Provider>
+    );
+  }
+
   const {
     auth,
     theme,
@@ -325,23 +123,10 @@ export function CallProvider({ children }: CallProviderProps) {
     }
   }, []);
 
-  const formatCallApiError = useCallback((err: unknown, fallbackKey: string): string => {
-    if (err instanceof ApiError) {
-      if (err.status === 503 || err.code === 'LIVEKIT_NOT_CONFIGURED') {
-        return tRef.current('call.notConfigured');
-      }
-      if (err.status === 409 || err.code === 'CALL_ALREADY_ENDED') {
-        return tRef.current('call.alreadyEnded');
-      }
-      if (err.message && err.message.trim().length > 0) {
-        return err.message.trim();
-      }
-    }
-    if (err instanceof Error && err.message.trim().length > 0) {
-      return err.message.trim();
-    }
-    return tRef.current(fallbackKey);
-  }, []);
+  const formatCallApiError = useCallback(
+    (err: unknown, fallbackKey: string): string => formatCallErrorText(err, fallbackKey, tRef.current),
+    [],
+  );
 
   const applyCallUpdate = useCallback((call: IChatCall | null | undefined, ended = false) => {
     if (!call || !call.id) {
@@ -628,7 +413,12 @@ export function CallProvider({ children }: CallProviderProps) {
         return openCallInMainApp({
           conversationId,
           callId,
-          callType: options?.initialVideo !== undefined ? (options.initialVideo ? 'video' : 'audio') : inferredCallType,
+          callType:
+            options?.initialVideo !== undefined
+              ? options.initialVideo
+                ? 'video'
+                : 'audio'
+              : inferredCallType,
           action: 'join',
         });
       }
@@ -721,13 +511,10 @@ export function CallProvider({ children }: CallProviderProps) {
     [applyCallUpdate, stopIncomingAlertNow],
   );
 
-  const leaveActiveCall = useCallback(
-    async (overrideCallId?: string): Promise<void> => {
+  const leaveOrEndActiveCall = useCallback(
+    async (mode: 'leave' | 'end', overrideCallId?: string): Promise<void> => {
       const targetId = (overrideCallId ?? activeCallRef.current?.id ?? '').trim();
-      if (!targetId) {
-        return;
-      }
-      if (leavingCallIdsRef.current.has(targetId)) {
+      if (!targetId || leavingCallIdsRef.current.has(targetId)) {
         return;
       }
       leavingCallIdsRef.current.add(targetId);
@@ -738,12 +525,18 @@ export function CallProvider({ children }: CallProviderProps) {
         setSessionPhase('idle');
         setIsMinimized(false);
       }
-      callBridgeFireAndForget('call.endSession', { callId: targetId, reason: 'left' });
+      callBridgeFireAndForget('call.endSession', {
+        callId: targetId,
+        reason: mode === 'end' ? 'ended' : 'left',
+      });
 
       const activeToken = tokenRef.current;
       try {
         if (activeToken) {
-          const res = await leaveChatCall(targetId, activeToken);
+          const res =
+            mode === 'end'
+              ? await endChatCall(targetId, activeToken)
+              : await leaveChatCall(targetId, activeToken);
           if (res.call.id) {
             applyCallUpdate(res.call, !isLiveCallStatus(res.call.status));
           }
@@ -757,40 +550,14 @@ export function CallProvider({ children }: CallProviderProps) {
     [applyCallUpdate],
   );
 
+  const leaveActiveCall = useCallback(
+    (overrideCallId?: string) => leaveOrEndActiveCall('leave', overrideCallId),
+    [leaveOrEndActiveCall],
+  );
+
   const endActiveCall = useCallback(
-    async (overrideCallId?: string): Promise<void> => {
-      const targetId = (overrideCallId ?? activeCallRef.current?.id ?? '').trim();
-      if (!targetId) {
-        return;
-      }
-      if (leavingCallIdsRef.current.has(targetId)) {
-        return;
-      }
-      leavingCallIdsRef.current.add(targetId);
-
-      if (activeCallRef.current?.id === targetId) {
-        activeCallRef.current = null;
-        setActiveCall(null);
-        setSessionPhase('idle');
-        setIsMinimized(false);
-      }
-      callBridgeFireAndForget('call.endSession', { callId: targetId, reason: 'ended' });
-
-      const activeToken = tokenRef.current;
-      try {
-        if (activeToken) {
-          const res = await endChatCall(targetId, activeToken);
-          if (res.call.id) {
-            applyCallUpdate(res.call, !isLiveCallStatus(res.call.status));
-          }
-        }
-      } catch {
-        // Non-fatal if call already ended or caller lacks end permission
-      } finally {
-        leavingCallIdsRef.current.delete(targetId);
-      }
-    },
-    [applyCallUpdate],
+    (overrideCallId?: string) => leaveOrEndActiveCall('end', overrideCallId),
+    [leaveOrEndActiveCall],
   );
 
   const handleDeepLinkAction = useCallback(
@@ -849,7 +616,6 @@ export function CallProvider({ children }: CallProviderProps) {
         return;
       }
 
-      // action === 'incoming'
       if (payload.conversationId) {
         const cached = activeCallsRef.current[payload.conversationId];
         if (
@@ -887,10 +653,9 @@ export function CallProvider({ children }: CallProviderProps) {
         }
       }
     },
-    [formatCallApiError, joinCall, openChat, startCall],
+    [formatCallApiError, joinCall, openCallInMainApp, openChat, startCall],
   );
 
-  // Initial config + active call hydration when logged in, cleanup on logout
   useEffect(() => {
     if (!auth.token) {
       stopIncomingAlertNow();
@@ -921,9 +686,7 @@ export function CallProvider({ children }: CallProviderProps) {
           setCallConfigured(cfg.configured);
         }
       })
-      .catch(() => {
-        // Non-fatal; start/join endpoints still return 503 if unconfigured
-      });
+      .catch(() => {});
 
     void refreshActiveCalls();
 
@@ -938,7 +701,6 @@ export function CallProvider({ children }: CallProviderProps) {
     };
   }, [auth.token, handleDeepLinkAction, refreshActiveCalls, stopIncomingAlertNow]);
 
-  // Synchronize native foreground incoming call ringtone/vibration with incomingCall state
   const hasIncomingAlert = Boolean(!isBubbleMode && incomingCall && !activeCall);
   useEffect(() => {
     if (hasIncomingAlert) {
@@ -952,7 +714,6 @@ export function CallProvider({ children }: CallProviderProps) {
     return undefined;
   }, [hasIncomingAlert, stopIncomingAlertNow]);
 
-  // 45s client-side incoming ring timeout matching Web CallProvider & backend reaper
   useEffect(() => {
     if (isBubbleMode || !incomingCall) {
       return;
@@ -995,7 +756,6 @@ export function CallProvider({ children }: CallProviderProps) {
     };
   }, [incomingCall, isBubbleMode, refreshActiveCalls, stopIncomingAlertNow]);
 
-  // Subscribe to shared chat SSE stream events & reconnect resyncs
   useEffect(() => {
     const unsubEvents = subscribeCallEvents((payload: ChatStreamPayload) => {
       if (payload.kind === 'call_started' || payload.kind === 'call_updated') {
@@ -1024,7 +784,6 @@ export function CallProvider({ children }: CallProviderProps) {
     };
   }, [applyCallUpdate, refreshActiveCalls, subscribeCallEvents, subscribeCallResync]);
 
-  // Subscribe to host GlobalEventEmitter events: callSessionState, callActionRequested, callDeepLink
   useEffect(() => {
     const emitter = getGlobalEventEmitter();
     if (!emitter || typeof emitter.addListener !== 'function') {

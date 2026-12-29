@@ -1,0 +1,354 @@
+/* ============================================================
+   Active Thread Header (Layout, Call Controls & Active Call Banner)
+   ============================================================ */
+.chat-scroll-fade-top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 0;
+  background-color: transparent;
+  background-image: var(--scroll-edge-top);
+  pointer-events: none;
+}
+
+.chat-thread-header-row {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  pointer-events: none;
+  overflow: visible;
+  box-sizing: border-box;
+}
+
+.chat-thread-header-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.chat-header-call-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: transparent;
+  box-sizing: border-box;
+  transition: opacity 0.14s ease, transform 0.14s ease, background-color 0.14s ease;
+
+  &:active {
+    opacity: 0.88;
+    background-color: var(--surface-control-tonal);
+    transform: scale(0.92);
+  }
+}
+
+.chat-header-call-btn--disabled {
+  opacity: 0.45;
+}
+
+.chat-header-call-divider {
+  width: 1px;
+  height: 18px;
+  background-color: var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.chat-thread-title-wrap {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chat-thread-title {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 17px;
+  letter-spacing: -0.2px;
+  color: var(--color-01);
+  text-shadow: var(--glass-text-shadow);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.chat-thread-subtitle-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chat-presence-inline-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: #22c55e;
+  flex-shrink: 0;
+}
+
+.chat-thread-subtitle {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 13px;
+  color: var(--color-05);
+  text-shadow: var(--glass-text-shadow);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.chat-thread-subtitle--online {
+  color: var(--success-ink);
+  font-weight: 600;
+}
+
+.chat-more-menu-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: var(--z-sheet, 100);
+}
+
+.chat-more-menu-backdrop {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background-color: transparent;
+}
+
+.chat-header-more-item {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 14px;
+  border: none;
+  background-color: transparent;
+  box-sizing: border-box;
+  transition: opacity 0.14s ease, background-color 0.14s ease, transform 0.14s ease;
+
+  &:active {
+    opacity: 0.88;
+    background-color: var(--surface-control-tonal);
+    transform: scale(0.98);
+  }
+}
+
+.chat-header-more-item-text {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--color-01);
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-header-feedback-pill {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 5px 12px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-glass);
+  pointer-events: auto;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.chat-header-feedback-text {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--color-01);
+  text-align: center;
+}
+
+/* Ongoing Active Call Banner & Call Error Pill */
+.chat-active-call-banner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 6px 8px 6px 12px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-glass);
+  pointer-events: auto;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.chat-active-call-banner-lead {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.chat-active-call-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background-color: #16a34a;
+  flex-shrink: 0;
+}
+
+.chat-active-call-meta {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 1px;
+}
+
+.chat-active-call-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 16px;
+  color: var(--color-01);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-active-call-count {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 14px;
+  color: var(--success-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-active-call-join-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: #16a34a;
+  box-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.28),
+    0 4px 12px rgba(22, 163, 74, 0.28);
+  flex-shrink: 0;
+  box-sizing: border-box;
+  transition: transform 0.14s ease, opacity 0.14s ease;
+
+  &:active {
+    opacity: 0.88;
+    transform: scale(0.96);
+  }
+}
+
+.chat-active-call-join-btn--disabled {
+  opacity: 0.55;
+}
+
+.chat-active-call-join-text {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 16px;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.chat-active-call-incall-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: var(--success-bg);
+  flex-shrink: 0;
+}
+
+.chat-active-call-incall-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--success-ink);
+  white-space: nowrap;
+}
+
+.chat-call-error-pill {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 6px 14px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  background-color: var(--danger-bg);
+  box-shadow: var(--shadow-glass);
+  pointer-events: auto;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.chat-call-error-text {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--danger-ink);
+  text-align: center;
+}

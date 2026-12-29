@@ -15,59 +15,22 @@ export interface EmojiCategory {
 
 export const QUICK_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🔥'] as const;
 
-export const EMOJI_CATEGORIES: readonly EmojiCategory[] = [
-  {
-    id: 'smileys',
-    icon: '😀',
-    labelKey: 'chat.emojiCategorySmileys',
-    emojis: [
-      '😀', '😃', '😄', '😁', '😆', '😅', '🤣', '😂',
-      '🙂', '😉', '😊', '😇', '🥰', '😍', '🤩', '😘',
-      '😋', '😜', '🤪', '😎', '🤓', '🧐', '🤔', '🫡',
-      '😮', '😲', '😳', '🥺', '😢', '😭', '😤', '🤯',
-    ],
-  },
-  {
-    id: 'gestures',
-    icon: '👍',
-    labelKey: 'chat.emojiCategoryGestures',
-    emojis: [
-      '👍', '👎', '👏', '🙌', '🫶', '🤝', '🙏', '✌️',
-      '🤞', '🤟', '🤘', '👌', '🤌', '👋', '🤚', '✋',
-      '💪', '🫵', '👆', '👇', '👈', '👉', '✍️', '🎉',
-    ],
-  },
-  {
-    id: 'hearts',
-    icon: '❤️',
-    labelKey: 'chat.emojiCategoryHearts',
-    emojis: [
-      '❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍',
-      '🤎', '💖', '💗', '💓', '💞', '💕', '💘', '💝',
-      '✨', '🌟', '⭐', '🔥', '💯', '✅', '⚡', '🎯',
-    ],
-  },
-  {
-    id: 'food',
-    icon: '☕',
-    labelKey: 'chat.emojiCategoryFood',
-    emojis: [
-      '☕', '🍵', '🧋', '🥐', '🥯', '🍰', '🧁', '🍩',
-      '🍪', '🍫', '🍕', '🍔', '🍜', '🍣', '🍱', '🥟',
-      '🌮', '🥗', '🍓', '🍑', '🍋', '🥑', '🍺', '🥂',
-    ],
-  },
-  {
-    id: 'tech',
-    icon: '💻',
-    labelKey: 'chat.emojiCategoryTech',
-    emojis: [
-      '💻', '🖥️', '⌨️', '🖱️', '📱', '⚙️', '🛠️', '🔧',
-      '🧪', '🧬', '🚀', '🛰️', '📡', '🔋', '🔌', '💡',
-      '📦', '📁', '📝', '📌', '🔗', '🔒', '🔑', '🐛',
-    ],
-  },
-] as const;
+const RAW_EMOJI_CATEGORIES: readonly (readonly [Exclude<EmojiCategoryId, 'recent'>, string, string, string])[] = [
+  ['smileys', '😀', 'Smileys', '😀 😃 😄 😁 😆 😅 🤣 😂 🙂 😉 😊 😇 🥰 😍 🤩 😘 😋 😜 🤪 😎 🤓 🧐 🤔 🫡 😮 😲 😳 🥺 😢 😭 😤 🤯'],
+  ['gestures', '👍', 'Gestures', '👍 👎 👏 🙌 🫶 🤝 🙏 ✌️ 🤞 🤟 🤘 👌 🤌 👋 🤚 ✋ 💪 🫵 👆 👇 👈 👉 ✍️ 🎉'],
+  ['hearts', '❤️', 'Hearts', '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 🤎 💖 💗 💓 💞 💕 💘 💝 ✨ 🌟 ⭐ 🔥 💯 ✅ ⚡ 🎯'],
+  ['food', '☕', 'Food', '☕ 🍵 🧋 🥐 🥯 🍰 🧁 🍩 🍪 🍫 🍕 🍔 🍜 🍣 🍱 🥟 🌮 🥗 🍓 🍑 🍋 🥑 🍺 🥂'],
+  ['tech', '💻', 'Tech', '💻 🖥️ ⌨️ 🖱️ 📱 ⚙️ 🛠️ 🔧 🧪 🧬 🚀 🛰️ 📡 🔋 🔌 💡 📦 📁 📝 📌 🔗 🔒 🔑 🐛'],
+];
+
+export const EMOJI_CATEGORIES: readonly EmojiCategory[] = RAW_EMOJI_CATEGORIES.map(
+  ([id, icon, suffix, list]) => ({
+    id,
+    icon,
+    labelKey: `chat.emojiCategory${suffix}`,
+    emojis: list.split(' '),
+  }),
+);
 
 const RECENT_EMOJIS_STORAGE_KEY = 'codeandcafe_mobile_recent_emojis';
 const MAX_RECENT_EMOJIS = 24;
@@ -75,6 +38,7 @@ const MAX_RECENT_EMOJIS = 24;
 let inMemoryRecentEmojis: string[] | null = null;
 
 function readRecentFromStorage(): string[] {
+  'background only';
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       const raw = window.localStorage.getItem(RECENT_EMOJIS_STORAGE_KEY);
@@ -94,6 +58,7 @@ function readRecentFromStorage(): string[] {
 }
 
 function writeRecentToStorage(emojis: string[]): void {
+  'background only';
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem(RECENT_EMOJIS_STORAGE_KEY, JSON.stringify(emojis));
@@ -104,6 +69,7 @@ function writeRecentToStorage(emojis: string[]): void {
 }
 
 export function getRecentEmojis(): string[] {
+  'background only';
   if (inMemoryRecentEmojis === null) {
     inMemoryRecentEmojis = readRecentFromStorage();
   }
@@ -111,6 +77,7 @@ export function getRecentEmojis(): string[] {
 }
 
 export function recordRecentEmoji(emoji: string): string[] {
+  'background only';
   const clean = typeof emoji === 'string' ? emoji.trim() : '';
   if (!clean) {
     return getRecentEmojis();

@@ -18,9 +18,15 @@ export default defineConfig({
     distPath: {
       root: 'dist-android-web',
     },
+    legalComments: 'none',
     sourceMap: {
       js: false,
       css: false,
+    },
+  },
+  performance: {
+    chunkSplit: {
+      strategy: 'split-by-experience',
     },
   },
   server: {

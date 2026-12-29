@@ -43,6 +43,7 @@ export function DeletePostSheet({
   onCancel,
   onConfirm,
 }: DeletePostSheetProps) {
+  if (__MAIN_THREAD__) return null;
   const { t, registerBackHandler } = useApp();
 
   const [dragOffsetY, setDragOffsetY] = useState<number>(0);

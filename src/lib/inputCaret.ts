@@ -52,6 +52,7 @@ export function clampCaretSelection(
   selection: CaretSelection | null | undefined,
   textLength: number,
 ): CaretSelection {
+  'background only';
   const safeLen = Math.max(0, textLength);
   if (!selection) {
     return { start: safeLen, end: safeLen };
@@ -68,6 +69,7 @@ export function insertTextAtCaret(
   insertText: string,
   selection?: CaretSelection | null,
 ): { nextValue: string; nextCaret: number } {
+  'background only';
   const { start, end } = clampCaretSelection(selection, currentValue.length);
   const nextValue = `${currentValue.slice(0, start)}${insertText}${currentValue.slice(end)}`;
   const nextCaret = start + insertText.length;
@@ -79,6 +81,7 @@ export function syncLynxInputSelection(
   selectionStart: number,
   selectionEnd = selectionStart,
 ): void {
+  'background only';
   const safeStart = Math.max(0, Math.round(selectionStart));
   const safeEnd = Math.max(safeStart, Math.round(selectionEnd));
   try {
@@ -106,6 +109,7 @@ export function syncLynxInputValueAndSelection(
   nextValue: string,
   selection?: CaretSelection | null,
 ): void {
+  'background only';
   const clamped = selection ? clampCaretSelection(selection, nextValue.length) : null;
   try {
     const runtime = getLynxRuntime() as SelectorQueryRuntimeLike | undefined;
@@ -132,6 +136,7 @@ export function readDomInputSelection(
   elementId: string,
   expectedValue?: string,
 ): CaretSelection | null {
+  'background only';
   try {
     if (typeof document === 'undefined') {
       return null;
@@ -175,6 +180,7 @@ export function readDomInputSelection(
 }
 
 function dispatchHostWindowEvent(eventName: string, detail: Record<string, unknown>): void {
+  'background only';
   try {
     if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') {
       return;
@@ -194,6 +200,7 @@ function dispatchHostWindowEvent(eventName: string, detail: Record<string, unkno
 }
 
 export function setInputCaretMode(payload: SetInputCaretModePayload): void {
+  'background only';
   const normalized: Record<string, unknown> = {
     selector: payload.selector?.trim() || DEFAULT_CHAT_INPUT_SELECTOR,
     inputMode: payload.inputMode === 'none' ? 'none' : 'text',
@@ -223,6 +230,7 @@ export function setInputCaretMode(payload: SetInputCaretModePayload): void {
 }
 
 export function syncInputCaret(payload: SyncInputCaretPayload): void {
+  'background only';
   const start = Math.max(0, Math.round(payload.selectionStart));
   const end =
     typeof payload.selectionEnd === 'number'

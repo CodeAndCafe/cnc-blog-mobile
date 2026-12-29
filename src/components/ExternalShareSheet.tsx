@@ -37,6 +37,7 @@ function getTouchY(e: TouchLikeEvent): number | null {
 }
 
 export function ExternalShareSheet() {
+  if (__MAIN_THREAD__) return null;
   const {
     t,
     locale,

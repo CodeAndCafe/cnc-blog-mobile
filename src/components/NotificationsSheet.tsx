@@ -64,6 +64,7 @@ export function getNotificationKindBadgeMeta(kind: NotificationKind): {
 }
 
 export function NotificationsSheet() {
+  if (__MAIN_THREAD__) return null;
   const {
     t,
     auth,

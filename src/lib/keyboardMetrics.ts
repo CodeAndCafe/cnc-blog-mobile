@@ -87,6 +87,7 @@ export function clampKeyboardTrayHeight(
 }
 
 export function readPersistedKeyboardHeight(): number | null {
+  'background only';
   try {
     const win =
       typeof window !== 'undefined' ? (window as unknown as KeyboardWindowLike) : undefined;
@@ -98,6 +99,7 @@ export function readPersistedKeyboardHeight(): number | null {
 }
 
 export function persistKeyboardHeight(heightPx: number): number | null {
+  'background only';
   const normalized = normalizeMeasuredKeyboardHeight(heightPx);
   if (normalized === null) {
     return null;
@@ -113,6 +115,7 @@ export function persistKeyboardHeight(heightPx: number): number | null {
 }
 
 export function readCssVarKeyboardHeight(): number | null {
+  'background only';
   try {
     if (typeof document === 'undefined' || !document.documentElement) {
       return null;
@@ -137,6 +140,9 @@ export function readCssVarKeyboardHeight(): number | null {
 }
 
 export function readInitialKeyboardMetrics(): KeyboardMetricsDetail {
+  if (typeof __MAIN_THREAD__ !== 'undefined' && __MAIN_THREAD__) {
+    return { heightDp: 0, visible: false, measured: false };
+  }
   const win =
     typeof window !== 'undefined' ? (window as unknown as KeyboardWindowLike) : undefined;
 
@@ -183,6 +189,7 @@ export function readInitialKeyboardMetrics(): KeyboardMetricsDetail {
 }
 
 export function parseKeyboardMetricsPayload(raw: unknown): KeyboardMetricsDetail | null {
+  'background only';
   const first = Array.isArray(raw) ? raw[0] : raw;
   if (!first || typeof first !== 'object') {
     return null;
@@ -204,6 +211,7 @@ export function parseKeyboardMetricsPayload(raw: unknown): KeyboardMetricsDetail
 }
 
 function isEditableDomNode(node: unknown): boolean {
+  'background only';
   if (!node || typeof node !== 'object') {
     return false;
   }
@@ -243,6 +251,7 @@ function isEditableDomNode(node: unknown): boolean {
 }
 
 export function isEditableElementFocused(): boolean {
+  'background only';
   try {
     if (typeof document === 'undefined') {
       return false;
@@ -276,6 +285,7 @@ export function dismissSoftKeyboard(
   inputSelector = '#chat-message-input',
   options?: DismissSoftKeyboardOptions,
 ): void {
+  'background only';
   const keepCaretFocus = Boolean(options?.keepCaretFocus);
 
   // 0. If keeping live caret focus (e.g. inline composer emoji tray), switch inputmode="none"
@@ -386,6 +396,7 @@ export function dismissSoftKeyboard(
 export function requestHostKeyboardMetrics(
   onResult: (metrics: KeyboardMetricsDetail) => void,
 ): void {
+  'background only';
   try {
     const nm = getNativeModulesRuntime();
     if (nm?.bridge && typeof nm.bridge.call === 'function') {

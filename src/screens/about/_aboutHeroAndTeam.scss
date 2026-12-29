@@ -1,0 +1,271 @@
+/* ============================================================
+   AboutScreen - Code & Cafe Brand Hero
+   ============================================================ */
+.about-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  gap: 10px;
+  padding: 8px 4px 16px 4px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.about-eyebrow {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 14px;
+  border-radius: var(--radius-capsule, 999px);
+  background-color: var(--surface-control-tonal);
+  border: none;
+  box-shadow: var(--tonal-specular-inset);
+}
+
+.about-eyebrow-text {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
+  color: var(--color-05);
+}
+
+.about-hero-title {
+  font-family: var(--font-editorial);
+  font-size: 26px;
+  font-weight: 800;
+  line-height: 33px;
+  letter-spacing: -0.45px;
+  color: var(--color-01);
+  text-align: center;
+}
+
+.about-hero-subtitle {
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--color-05);
+  text-align: center;
+}
+
+/* ============================================================
+   AboutScreen - Equal 3-Engineer Team Cards
+   ============================================================ */
+.about-section {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 12px;
+}
+
+.about-section-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.about-team-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 12px;
+}
+
+.about-member-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 18px;
+  gap: 10px;
+  border-radius: 24px;
+  border: none;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.theme-dark .about-member-card {
+  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.about-member-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.about-member-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background-color: var(--surface-input);
+}
+
+.about-member-avatar--fallback {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+}
+
+.about-member-avatar-text {
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.about-member-identity {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.about-member-name {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 22px;
+  color: var(--color-01);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.about-member-handle {
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--color-05);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.about-member-role-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: none;
+  background-color: var(--surface-control-tonal);
+  box-shadow: var(--tonal-specular-inset);
+  overflow: hidden;
+}
+
+.about-member-role-text {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.about-member-focus {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-01);
+  overflow-wrap: anywhere;
+}
+
+.about-member-skills {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+
+.about-skill-chip {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  min-height: 24px;
+  max-width: 100%;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background-color: var(--surface-control-tonal);
+  border: none;
+  box-shadow: var(--tonal-specular-inset);
+  overflow: hidden;
+}
+
+.about-skill-chip-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-05);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.about-member-actions {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.about-member-btn {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 14px;
+  gap: 6px;
+  border-radius: var(--radius-capsule, 999px);
+  border: none;
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: opacity 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+
+  &:active {
+    opacity: 0.84;
+    box-shadow: var(--tonal-active-glow);
+    transform: scale(0.98);
+  }
+}
+
+.about-member-btn--dm {
+  border: none;
+  background-color: rgba(118, 118, 128, 0.14);
+  box-shadow: var(--tonal-specular-inset);
+}
+
+.theme-dark .about-member-btn--dm {
+  background-color: rgba(255, 255, 255, 0.13);
+  box-shadow: var(--tonal-specular-inset);
+}
+
+.about-member-btn--cv {
+  border: none;
+  background-color: var(--surface-control-tonal);
+  box-shadow: var(--tonal-specular-inset);
+}
+
+.about-member-btn-text {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-01);
+  white-space: nowrap;
+}
+
+.about-member-btn-text--accent {
+  color: var(--color-01);
+}

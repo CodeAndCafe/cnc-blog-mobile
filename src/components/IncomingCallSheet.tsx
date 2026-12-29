@@ -8,6 +8,7 @@ import { NavIcon } from './NavIcons';
 import './IncomingCallSheet.scss';
 
 export function IncomingCallSheet() {
+  if (__MAIN_THREAD__) return null;
   const { t, isBubbleMode, registerBackHandler, chatConversations } = useApp();
   const callCtx = useOptionalCall();
   const incomingCall = callCtx?.incomingCall ?? null;

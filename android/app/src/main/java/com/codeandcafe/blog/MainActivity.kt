@@ -1,33 +1,14 @@
 package com.codeandcafe.blog
 
 import android.Manifest
-import android.annotation.SuppressLint
-import android.app.Dialog
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.util.TypedValue
-import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
-import android.webkit.CookieManager
-import android.webkit.ValueCallback
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -38,7 +19,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import java.lang.ref.WeakReference
 
 class MainActivity : AppCompatActivity() {
@@ -48,11 +28,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var callAudioManager: CallAudioManager
     private lateinit var callNotificationManager: CallNotificationManager
     private lateinit var webViewHost: MobileWebViewHost
-
-    private var ssoDialog: Dialog? = null
-    private var ssoWebView: WebView? = null
-    private var pendingFileUploadRequest: NativeFileBridgeHelper.FilePickAndUploadRequest? = null
-    private var pendingWebViewFileCallback: ValueCallback<Array<Uri>>? = null
+    private lateinit var ssoDialogController: RauthySsoDialogController
+    private lateinit var filePickerController: ActivityFilePickerController
 
     @Volatile
     private var initialConversationId: String? = null
@@ -112,13 +89,17 @@ class MainActivity : AppCompatActivity() {
     private val bridgeFilePickerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
-        handleBridgeFilesPicked(result.resultCode, result.data)
+        if (::filePickerController.isInitialized) {
+            filePickerController.handleBridgeFilesPicked(result.resultCode, result.data)
+        }
     }
 
     private val webViewFileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
-        handleWebViewFileChooserResult(uri)
+        if (::filePickerController.isInitialized) {
+            filePickerController.handleWebViewFileChooserResult(uri)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -153,6 +134,25 @@ class MainActivity : AppCompatActivity() {
             BubbleChatActivity.finishForConversation(targetConvId)
         }
 
+        filePickerController = ActivityFilePickerController(
+            activity = this,
+            vaultProvider = { vault },
+            webViewHostProvider = { webViewHost },
+            bridgeFilePickerLauncher = bridgeFilePickerLauncher,
+            webViewFileChooserLauncher = webViewFileChooserLauncher,
+        )
+
+        ssoDialogController = RauthySsoDialogController(
+            activity = this,
+            vault = vault,
+            computeTextZoom = { config ->
+                if (config != null) webViewHost.computeTextZoom(config) else webViewHost.computeTextZoom()
+            },
+            onSessionAuthenticated = { token, userId ->
+                webViewHost.dispatchSsoSession(token, userId)
+            },
+        )
+
         webViewHost = MobileWebViewHost(
             activity = this,
             vault = vault,
@@ -166,7 +166,7 @@ class MainActivity : AppCompatActivity() {
                 backPressedCallback.isEnabled = canGoBack
             },
             onOpenRauthySso = { url ->
-                openRauthySsoDialog(url)
+                ssoDialogController.open(url)
             },
             onRequestNotificationPermission = { requestPostNotificationsPermission() },
             onCloseBubble = { false },
@@ -225,10 +225,10 @@ class MainActivity : AppCompatActivity() {
                 }
             },
             onPickAndUploadFile = { requestJson ->
-                startPickAndUploadFile(requestJson)
+                filePickerController.startPickAndUploadFile(requestJson)
             },
             onShowFileChooser = { callback, mimeTypes ->
-                launchWebViewFileChooser(callback, mimeTypes)
+                filePickerController.launchWebViewFileChooser(callback, mimeTypes)
             },
         )
 
@@ -480,7 +480,9 @@ class MainActivity : AppCompatActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         webViewHost.onConfigurationChanged(newConfig)
-        ssoWebView?.settings?.textZoom = webViewHost.computeTextZoom(newConfig)
+        if (::ssoDialogController.isInitialized) {
+            ssoDialogController.onConfigurationChanged(newConfig)
+        }
     }
 
     override fun onResume() {
@@ -521,8 +523,12 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Throwable) {
             // Ignore teardown window errors.
         }
-        dismissSsoDialog()
-        clearPendingFilePickers()
+        if (::ssoDialogController.isInitialized) {
+            ssoDialogController.dismiss()
+        }
+        if (::filePickerController.isInitialized) {
+            filePickerController.clearPending()
+        }
         pendingInitialMountRunnable?.let { runnable ->
             pendingInitialMountRunnable = null
             if (::webViewHost.isInitialized) {
@@ -531,130 +537,6 @@ class MainActivity : AppCompatActivity() {
         }
         webViewHost.onDestroy()
         super.onDestroy()
-    }
-
-    private fun startPickAndUploadFile(requestJson: String): Boolean {
-        if (isFinishing || isDestroyed) return false
-        val request = NativeFileBridgeHelper.parsePickAndUploadRequest(requestJson) ?: return false
-        if (!NativeFileBridgeHelper.isTrustedUploadUrl(request.uploadUrl)) {
-            webViewHost.dispatchFileUploadResult(
-                NativeFileBridgeHelper.FilePickAndUploadResult
-                    .failure(request.requestId, "invalid_url")
-                    .toJsonString(),
-            )
-            return true
-        }
-        runOnUiThread {
-            if (isFinishing || isDestroyed) return@runOnUiThread
-            pendingFileUploadRequest?.let { previous ->
-                webViewHost.dispatchFileUploadResult(
-                    NativeFileBridgeHelper.FilePickAndUploadResult
-                        .cancelled(previous.requestId)
-                        .toJsonString(),
-                )
-            }
-            pendingFileUploadRequest = request
-            val pickerIntent = NativeFileBridgeHelper.buildPickerIntent(this, request)
-            try {
-                bridgeFilePickerLauncher.launch(pickerIntent)
-            } catch (_: Throwable) {
-                try {
-                    val fallbackIntent =
-                        NativeFileBridgeHelper.buildOpenDocumentFallbackIntent(request)
-                    bridgeFilePickerLauncher.launch(fallbackIntent)
-                } catch (_: Throwable) {
-                    pendingFileUploadRequest = null
-                    webViewHost.dispatchFileUploadResult(
-                        NativeFileBridgeHelper.FilePickAndUploadResult
-                            .failure(request.requestId, "picker_unavailable")
-                            .toJsonString(),
-                    )
-                }
-            }
-        }
-        return true
-    }
-
-    private fun handleBridgeFilesPicked(resultCode: Int, data: Intent?) {
-        val request = pendingFileUploadRequest ?: return
-        pendingFileUploadRequest = null
-        if (resultCode != RESULT_OK) {
-            webViewHost.dispatchFileUploadResult(
-                NativeFileBridgeHelper.FilePickAndUploadResult
-                    .cancelled(request.requestId)
-                    .toJsonString(),
-            )
-            return
-        }
-        val uris = NativeFileBridgeHelper.extractPickedUris(
-            data,
-            NativeFileBridgeHelper.MAX_MULTI_UPLOAD_FILES,
-        )
-        if (uris.isEmpty()) {
-            webViewHost.dispatchFileUploadResult(
-                NativeFileBridgeHelper.FilePickAndUploadResult
-                    .cancelled(request.requestId)
-                    .toJsonString(),
-            )
-            return
-        }
-        NativeFileBridgeHelper.uploadDocumentsAsync(
-            context = applicationContext,
-            uris = uris,
-            request = request,
-            fallbackApiToken = vault.getToken(),
-        ) { result ->
-            if (!isDestroyed) {
-                webViewHost.dispatchFileUploadResult(result.toJsonString())
-            }
-        }
-    }
-
-    private fun launchWebViewFileChooser(
-        callback: ValueCallback<Array<Uri>>,
-        mimeTypes: Array<String>,
-    ): Boolean {
-        if (isFinishing || isDestroyed) return false
-        val previous = pendingWebViewFileCallback
-        pendingWebViewFileCallback = null
-        if (previous != null) {
-            try {
-                previous.onReceiveValue(null)
-            } catch (_: Throwable) {
-                // Ignore stale WebView chooser callback errors.
-            }
-        }
-        pendingWebViewFileCallback = callback
-        return try {
-            webViewFileChooserLauncher.launch(mimeTypes)
-            true
-        } catch (_: Throwable) {
-            pendingWebViewFileCallback = null
-            false
-        }
-    }
-
-    private fun handleWebViewFileChooserResult(uri: Uri?) {
-        val callback = pendingWebViewFileCallback ?: return
-        pendingWebViewFileCallback = null
-        try {
-            callback.onReceiveValue(if (uri != null) arrayOf(uri) else null)
-        } catch (_: Throwable) {
-            // Ignore stale WebView chooser callback errors.
-        }
-    }
-
-    private fun clearPendingFilePickers() {
-        pendingFileUploadRequest = null
-        val callback = pendingWebViewFileCallback
-        pendingWebViewFileCallback = null
-        if (callback != null) {
-            try {
-                callback.onReceiveValue(null)
-            } catch (_: Throwable) {
-                // Ignore teardown callback errors.
-            }
-        }
     }
 
     private fun readCallPermissionsStatus(): CallPermissionsStatus {
@@ -784,227 +666,7 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    private fun openRauthySsoDialog(rawUrl: String) {
-        if (!isTrustedRauthyStartUrl(rawUrl)) {
-            return
-        }
-
-        dismissSsoDialog()
-
-        val dialog = Dialog(this, R.style.Theme_CodeAndCafe)
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(MobileWebViewHost.COLOR_BG_DARK)
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-            )
-        }
-
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(MobileWebViewHost.COLOR_BG_DARK)
-            setPadding(dp(16), dp(12), dp(12), dp(12))
-        }
-
-        val titleView = TextView(this).apply {
-            text = getString(R.string.sso_dialog_title)
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setTypeface(typeface, Typeface.BOLD)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-
-        val closeButton = Button(this).apply {
-            text = "✕"
-            contentDescription = getString(R.string.sso_close_desc)
-            setTextColor(Color.WHITE)
-            background = null
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
-            minWidth = dp(44)
-            minHeight = dp(44)
-            setOnClickListener { dismissSsoDialog() }
-        }
-
-        header.addView(titleView)
-        header.addView(closeButton)
-
-        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            isIndeterminate = false
-            max = 100
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(3),
-            )
-        }
-
-        val authWebView = try {
-            WebView(this)
-        } catch (_: Throwable) {
-            return
-        }
-
-        authWebView.layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            0,
-            1f,
-        )
-        authWebView.setBackgroundColor(MobileWebViewHost.COLOR_BG_DARK)
-        authWebView.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            allowFileAccess = false
-            allowContentAccess = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            setSupportZoom(true)
-            builtInZoomControls = false
-            displayZoomControls = false
-            javaScriptCanOpenWindowsAutomatically = false
-            setSupportMultipleWindows(false)
-            textZoom = webViewHost.computeTextZoom()
-        }
-
-        val cookieManager = CookieManager.getInstance()
-        cookieManager.setAcceptCookie(true)
-        cookieManager.setAcceptThirdPartyCookies(authWebView, true)
-
-        authWebView.webChromeClient = object : WebChromeClient() {
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                progressBar.progress = newProgress
-                progressBar.visibility = if (newProgress >= 100) View.GONE else View.VISIBLE
-            }
-        }
-
-        authWebView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(
-                view: WebView,
-                request: WebResourceRequest,
-            ): Boolean {
-                val uri = request.url ?: return true
-                if (handleSsoCallbackIfMatched(uri)) {
-                    return true
-                }
-                // Allow HTTPS redirects across Rauthy SSO and API callback flow only.
-                return !uri.scheme.equals("https", ignoreCase = true)
-            }
-
-            override fun onPageStarted(
-                view: WebView?,
-                url: String?,
-                favicon: android.graphics.Bitmap?,
-            ) {
-                val parsed = url?.let { Uri.parse(it) } ?: return
-                if (handleSsoCallbackIfMatched(parsed)) {
-                    view?.stopLoading()
-                }
-            }
-        }
-
-        container.addView(header)
-        container.addView(progressBar)
-        container.addView(authWebView)
-
-        ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
-            val insets = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or
-                    WindowInsetsCompat.Type.displayCutout() or
-                    WindowInsetsCompat.Type.ime(),
-            )
-            view.setPadding(insets.left, insets.top, insets.right, insets.bottom)
-            WindowInsetsCompat.CONSUMED
-        }
-
-        dialog.setContentView(container)
-        dialog.window?.apply {
-            setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            setBackgroundDrawable(ColorDrawable(MobileWebViewHost.COLOR_BG_DARK))
-            WindowCompat.setDecorFitsSystemWindows(this, false)
-            WindowInsetsControllerCompat(this, decorView).apply {
-                isAppearanceLightStatusBars = false
-                isAppearanceLightNavigationBars = false
-            }
-        }
-        dialog.setOnDismissListener { cleanupSsoWebView() }
-
-        ssoDialog = dialog
-        ssoWebView = authWebView
-        dialog.show()
-        dialog.window?.setLayout(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        )
-        ViewCompat.requestApplyInsets(container)
-        authWebView.loadUrl(rawUrl)
-    }
-
-    private fun handleSsoCallbackIfMatched(uri: Uri): Boolean {
-        if (
-            !uri.scheme.equals("https", ignoreCase = true) ||
-            !uri.host.equals(MobileWebViewHost.APP_DOMAIN, ignoreCase = true) ||
-            uri.path != SSO_CALLBACK_PATH
-        ) {
-            return false
-        }
-
-        val token = uri.getQueryParameter("token")?.trim().orEmpty()
-        val userId = uri.getQueryParameter("userId")?.trim().orEmpty()
-
-        if (token.isNotEmpty()) {
-            vault.setToken(token)
-            if (userId.isNotEmpty()) {
-                vault.setUserId(userId)
-            }
-            if (vault.hasAuthSession()) {
-                ChatBubbleSseService.startServiceIfEligible(this)
-            }
-            dismissSsoDialog()
-            webViewHost.dispatchSsoSession(token, userId)
-        } else {
-            dismissSsoDialog()
-        }
-        return true
-    }
-
-    private fun dismissSsoDialog() {
-        val currentDialog = ssoDialog
-        ssoDialog = null
-        if (currentDialog != null && currentDialog.isShowing) {
-            try {
-                currentDialog.dismiss()
-            } catch (_: Throwable) {
-                // Ignore dismiss errors during teardown.
-            }
-        }
-        cleanupSsoWebView()
-    }
-
-    private fun cleanupSsoWebView() {
-        val webView = ssoWebView ?: return
-        ssoWebView = null
-        try {
-            CookieManager.getInstance().flush()
-            webView.stopLoading()
-            webView.loadUrl("about:blank")
-            (webView.parent as? ViewGroup)?.removeView(webView)
-            webView.destroy()
-        } catch (_: Throwable) {
-            // Ignore cleanup failures.
-        }
-    }
-
-    private fun dp(value: Int): Int {
-        return TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP,
-            value.toFloat(),
-            resources.displayMetrics,
-        ).toInt()
-    }
-
     companion object {
-        private const val ALLOWED_SSO_PREFIX = "https://api.codeandcafe.com/auth/rauthy"
-        private const val SSO_CALLBACK_PATH = "/auth/sso-callback"
         private val instanceLock = Any()
         private var activeInstance: WeakReference<MainActivity>? = null
 
@@ -1066,16 +728,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        internal fun isTrustedRauthyStartUrl(rawUrl: String): Boolean {
-            if (!rawUrl.startsWith(ALLOWED_SSO_PREFIX)) return false
-            val uri = try {
-                Uri.parse(rawUrl)
-            } catch (_: Throwable) {
-                return false
-            }
-            return uri.scheme.equals("https", ignoreCase = true) &&
-                uri.host.equals("api.codeandcafe.com", ignoreCase = true) &&
-                (uri.path == "/auth/rauthy" || (uri.path ?: "").startsWith("/auth/rauthy/"))
-        }
+        internal fun isTrustedRauthyStartUrl(rawUrl: String): Boolean =
+            RauthySsoDialogController.isTrustedRauthyStartUrl(rawUrl)
     }
 }

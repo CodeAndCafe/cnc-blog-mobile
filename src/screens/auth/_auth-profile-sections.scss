@@ -1,0 +1,357 @@
+/* Chat Bubbles settings card (inset-grouped, progressive disclosure) */
+
+.profile-bubble-card {
+  padding: 0;
+  gap: 0;
+}
+
+.profile-bubble-unsupported-row {
+  align-items: flex-start;
+  padding: 13px 16px;
+}
+
+.profile-bubble-toggle-row {
+  align-items: center;
+  padding: 12px 16px;
+  gap: 12px;
+}
+
+.profile-bubble-toggle-content {
+  gap: 3px;
+}
+
+.profile-bubble-toggle-label {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--color-05);
+  overflow-wrap: anywhere;
+}
+
+.profile-bubble-switch {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  width: 48px;
+  height: 28px;
+  min-width: 48px;
+  padding: 3px;
+  border-radius: 999px;
+  border: none;
+  background-color: var(--border-strong);
+  box-sizing: border-box;
+  flex-shrink: 0;
+  transition: background-color 0.16s ease;
+}
+
+.profile-bubble-switch--on {
+  justify-content: flex-end;
+  background-color: var(--prominent-fill);
+  box-shadow: var(--prominent-shadow);
+}
+
+.profile-bubble-switch-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background-color: #ffffff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
+}
+
+.profile-bubble-switch-thumb--on {
+  background-color: var(--prominent-fg, #ffffff);
+}
+
+.profile-bubble-setup-toggle {
+  min-height: 48px;
+}
+
+.profile-bubble-system-section {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.profile-bubble-status-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.profile-bubble-status-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 22px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: none;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.profile-bubble-status-pill--ready {
+  background-color: var(--success-bg);
+}
+
+.profile-bubble-status-pill--warn {
+  background-color: var(--warning-bg);
+}
+
+.profile-bubble-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.profile-bubble-status-dot--ready {
+  background-color: var(--success-ink);
+}
+
+.profile-bubble-status-dot--warn {
+  background-color: var(--warning-ink);
+}
+
+.profile-bubble-status-text {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 15px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-bubble-status-text--ready {
+  color: var(--success-ink);
+}
+
+.profile-bubble-status-text--warn {
+  color: var(--warning-ink);
+}
+
+.profile-bubble-perm-row {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 12px 16px;
+  gap: 10px;
+  border: none;
+  background-color: transparent;
+  box-sizing: border-box;
+}
+
+.profile-bubble-perm-top {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 8px;
+}
+
+.profile-bubble-perm-label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: var(--color-01);
+  overflow-wrap: anywhere;
+}
+
+.profile-bubble-perm-detail {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--color-05);
+  overflow-wrap: anywhere;
+}
+
+.profile-bubble-notice-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  box-sizing: border-box;
+}
+
+.profile-bubble-notice-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 17px;
+  color: var(--color-05);
+  overflow-wrap: anywhere;
+}
+
+.profile-bubble-action-btn {
+  min-height: 40px;
+  height: 40px;
+  width: 100%;
+}
+
+/* Web Ecosystem & System sections */
+
+.profile-ecosystem-card {
+  padding: 0;
+  gap: 0;
+}
+
+.account-ecosystem-item,
+.account-userid-wrap {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.account-userid-row {
+  justify-content: space-between;
+  min-height: 48px;
+  gap: 12px;
+}
+
+.account-userid-label {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+  color: var(--color-01);
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.account-userid-trailing {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1;
+  min-width: 0;
+  gap: 7px;
+  overflow: hidden;
+}
+
+.account-userid-value {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+  text-align: right;
+  min-width: 0;
+  flex-shrink: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-userid-value--copied {
+  font-family: var(--font-sans);
+  font-weight: 600;
+  color: var(--success-ink);
+}
+
+/* Standalone Sign Out inset-grouped card */
+
+.account-logout-card {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  max-width: 460px;
+  min-height: 50px;
+  padding: 0 16px;
+  border-radius: 20px;
+  background-color: var(--surface-card);
+  border: none;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: background-color 0.12s ease, opacity 0.12s ease, transform 0.12s ease;
+
+  &:active {
+    background-color: var(--danger-bg);
+    transform: scale(0.99);
+  }
+}
+
+.theme-dark .account-logout-card {
+  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.account-logout-card--disabled {
+  opacity: 0.55;
+
+  &:active {
+    background-color: var(--surface-card);
+    transform: none;
+  }
+}
+
+.account-logout-text {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--danger-ink);
+  text-align: center;
+}
+
+.auth-action-stack {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 10px;
+}
+
+/* Lynx-safe Accessibility Overrides */
+
+.app-shell.a11y-reduce-motion .account-list-row,
+.app-shell.a11y-reduce-motion .account-post-row,
+.app-shell.a11y-reduce-motion .account-segment-item,
+.app-shell.a11y-reduce-motion .account-logout-card,
+.app-shell.a11y-reduce-motion .profile-bubble-toggle-row,
+.app-shell.a11y-reduce-motion .profile-bubble-switch,
+.app-shell.a11y-reduce-motion .profile-refresh-btn,
+.app-shell.a11y-reduce-motion .profile-post-edit-btn,
+.app-shell.a11y-reduce-motion .auth-theme-cat-tab,
+.app-shell.a11y-reduce-motion .auth-theme-card,
+.app-shell.a11y-reduce-motion .auth-unverified-resend-btn {
+  transition: none;
+}
+
+.app-shell.a11y-reduce-motion .account-logout-card:active,
+.app-shell.a11y-reduce-motion .account-segment-item:active,
+.app-shell.a11y-reduce-motion .profile-bubble-toggle-row:active,
+.app-shell.a11y-reduce-motion .profile-refresh-btn:active,
+.app-shell.a11y-reduce-motion .profile-post-edit-btn:active,
+.app-shell.a11y-reduce-motion .auth-theme-cat-tab:active,
+.app-shell.a11y-reduce-motion .auth-theme-card:active,
+.app-shell.a11y-reduce-motion .auth-unverified-resend-btn:active {
+  transform: none;
+}
+
+.app-shell.a11y-more-contrast .auth-card,
+.app-shell.a11y-more-contrast .account-hero-card,
+.app-shell.a11y-more-contrast .account-group-card,
+.app-shell.a11y-more-contrast .account-logout-card,
+.app-shell.a11y-more-contrast .account-segment-track,
+.app-shell.a11y-more-contrast .auth-theme-cat-track,
+.app-shell.a11y-more-contrast .auth-theme-card,
+.app-shell.a11y-more-contrast .auth-unverified-banner,
+.app-shell.a11y-more-contrast .auth-unverified-resend-btn,
+.app-shell.a11y-more-contrast .auth-verify-email-box {
+  border: 1px solid var(--border-strong);
+}

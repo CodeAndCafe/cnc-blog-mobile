@@ -1,23 +1,15 @@
 package com.codeandcafe.blog
 
 import android.Manifest
-import android.app.Activity
 import android.app.ActivityManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -26,13 +18,7 @@ import androidx.core.content.LocusIdCompat
 import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
-import java.net.URI
-import java.net.URLDecoder
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
-import kotlin.math.abs
 import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * Manages pure Android 11+ (API 30+) Native Chat Bubbles (`NotificationCompat.BubbleMetadata`,
@@ -156,12 +142,12 @@ class ChatBubbleManager(context: Context) {
             BUBBLE_PREF_NONE
         } else {
             ensureChannel()
-            readBubblePreference()
+            ChatBubbleHelpers.readBubblePreference(notificationManager)
         }
         val globalBubblesEnabled = if (!bubblesSupported) {
             false
         } else {
-            areGlobalBubblesEnabled()
+            ChatBubbleHelpers.areGlobalBubblesEnabled(notificationManager)
         }
         val bubblesAllowed = if (!bubblesSupported) {
             false
@@ -169,8 +155,8 @@ class ChatBubbleManager(context: Context) {
             computeBubblesAllowed(
                 bubblesSupported = true,
                 bubblePreference = bubblePreference,
-                channelCanBubble = isChannelBubbleEnabled(),
-                channelNotBlocked = isChannelNotBlocked(),
+                channelCanBubble = ChatBubbleHelpers.isChannelBubbleEnabled(notificationManager),
+                channelNotBlocked = ChatBubbleHelpers.isChannelNotBlocked(notificationManager),
                 globalBubblesEnabled = globalBubblesEnabled,
             )
         }
@@ -188,43 +174,12 @@ class ChatBubbleManager(context: Context) {
 
     fun openNotificationSettings(hostContext: Context): Boolean {
         ensureChannel()
-        val needsNewTask = hostContext !is Activity
-        val notifIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-            putExtra(Settings.EXTRA_APP_PACKAGE, appContext.packageName)
-            putExtra("app_uid", appContext.applicationInfo.uid)
-            if (needsNewTask) {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
-        if (tryStartActivity(hostContext, notifIntent)) {
-            return true
-        }
-        val appDetailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-            data = Uri.fromParts("package", appContext.packageName, null)
-            if (needsNewTask) {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        }
-        return tryStartActivity(hostContext, appDetailsIntent)
+        return ChatBubbleHelpers.openNotificationSettings(appContext, hostContext)
     }
 
     fun openBubbleSettings(hostContext: Context): Boolean {
         ensureChannel()
-        val needsNewTask = hostContext !is Activity
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bubbleIntent = Intent(Settings.ACTION_APP_NOTIFICATION_BUBBLE_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, appContext.packageName)
-                putExtra("app_uid", appContext.applicationInfo.uid)
-                if (needsNewTask) {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            }
-            if (tryStartActivity(hostContext, bubbleIntent)) {
-                return true
-            }
-        }
-
-        return openNotificationSettings(hostContext)
+        return ChatBubbleHelpers.openBubbleSettings(appContext, hostContext)
     }
 
     fun showBubbleFromJson(payloadJson: String, isAppForeground: Boolean): Boolean {
@@ -270,7 +225,7 @@ class ChatBubbleManager(context: Context) {
         val avatarIcon = if (cachedBitmap != null) {
             IconCompat.createWithAdaptiveBitmap(cachedBitmap)
         } else {
-            createAdaptiveInitialsIcon(
+            ChatBubbleHelpers.createAdaptiveInitialsIcon(
                 label = if (updated.isGroup) updated.title else updated.senderName,
                 seed = conversationId,
             )
@@ -285,24 +240,7 @@ class ChatBubbleManager(context: Context) {
         )
 
         if (validatedAvatarUrl != null && cachedBitmap == null) {
-            val bgColor = avatarBackgroundColorFor(conversationId)
-            val authToken = SecurePrefsVault(appContext).getToken()
-            BubbleAvatarLoader.loadAsync(
-                rawUrl = validatedAvatarUrl,
-                bgColor = bgColor,
-                authToken = authToken,
-            ) { downloadedBitmap ->
-                if (downloadedBitmap == null || downloadedBitmap.isRecycled) return@loadAsync
-                val current = getActiveBubbleRecord(conversationId) ?: return@loadAsync
-                if (current.avatarUrl != validatedAvatarUrl) return@loadAsync
-                postBubbleNotificationInternal(
-                    record = current,
-                    avatarIcon = IconCompat.createWithAdaptiveBitmap(downloadedBitmap),
-                    autoExpand = false,
-                    silentUpdate = true,
-                    appendHistory = false,
-                )
-            }
+            loadAvatarAsyncAndRepublish(conversationId, validatedAvatarUrl)
         }
 
         return posted
@@ -403,7 +341,7 @@ class ChatBubbleManager(context: Context) {
         val initialIcon = if (cachedBitmap != null) {
             IconCompat.createWithAdaptiveBitmap(cachedBitmap)
         } else {
-            createAdaptiveInitialsIcon(
+            ChatBubbleHelpers.createAdaptiveInitialsIcon(
                 label = if (payload.isGroup) effectiveTitle else effectiveSender,
                 seed = conversationId,
             )
@@ -425,27 +363,31 @@ class ChatBubbleManager(context: Context) {
         MainActivity.notifyActiveBubblesChanged()
 
         if (validatedAvatarUrl != null && cachedBitmap == null) {
-            val bgColor = avatarBackgroundColorFor(conversationId)
-            val authToken = SecurePrefsVault(appContext).getToken()
-            BubbleAvatarLoader.loadAsync(
-                rawUrl = validatedAvatarUrl,
-                bgColor = bgColor,
-                authToken = authToken,
-            ) { downloadedBitmap ->
-                if (downloadedBitmap == null || downloadedBitmap.isRecycled) return@loadAsync
-                val current = getActiveBubbleRecord(conversationId) ?: return@loadAsync
-                if (current.avatarUrl != validatedAvatarUrl) return@loadAsync
-                postBubbleNotificationInternal(
-                    record = current,
-                    avatarIcon = IconCompat.createWithAdaptiveBitmap(downloadedBitmap),
-                    autoExpand = false,
-                    silentUpdate = true,
-                    appendHistory = false,
-                )
-            }
+            loadAvatarAsyncAndRepublish(conversationId, validatedAvatarUrl)
         }
 
         return true
+    }
+
+    private fun loadAvatarAsyncAndRepublish(conversationId: String, validatedAvatarUrl: String) {
+        val bgColor = avatarBackgroundColorFor(conversationId)
+        val authToken = SecurePrefsVault(appContext).getToken()
+        BubbleAvatarLoader.loadAsync(
+            rawUrl = validatedAvatarUrl,
+            bgColor = bgColor,
+            authToken = authToken,
+        ) { downloadedBitmap ->
+            if (downloadedBitmap == null || downloadedBitmap.isRecycled) return@loadAsync
+            val current = getActiveBubbleRecord(conversationId) ?: return@loadAsync
+            if (current.avatarUrl != validatedAvatarUrl) return@loadAsync
+            postBubbleNotificationInternal(
+                record = current,
+                avatarIcon = IconCompat.createWithAdaptiveBitmap(downloadedBitmap),
+                autoExpand = false,
+                silentUpdate = true,
+                appendHistory = false,
+            )
+        }
     }
 
     private fun postBubbleNotificationInternal(
@@ -589,7 +531,7 @@ class ChatBubbleManager(context: Context) {
                         .setName(entry.senderName)
                         .setKey(entry.senderKey)
                         .setIcon(
-                            createAdaptiveInitialsIcon(
+                            ChatBubbleHelpers.createAdaptiveInitialsIcon(
                                 label = entry.senderName,
                                 seed = "$conversationId:${entry.senderName}",
                             ),
@@ -681,102 +623,7 @@ class ChatBubbleManager(context: Context) {
     }
 
     fun openConversationInMainApp(hostContext: Context, conversationId: String): Boolean {
-        val cleanId = conversationId.trim()
-        if (cleanId.isEmpty()) return false
-        val intent = Intent(hostContext, MainActivity::class.java).apply {
-            action = ACTION_OPEN_CONVERSATION
-            data = buildConversationDeepLinkUri(cleanId)
-            putExtra(EXTRA_CONVERSATION_ID, cleanId)
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
-                Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        return tryStartActivity(hostContext, intent)
-    }
-
-    private fun readBubblePreference(): String {
-        val nm = notificationManager ?: return BUBBLE_PREF_NONE
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            mapBubblePreference(
-                sdkInt = Build.VERSION.SDK_INT,
-                sdk31Preference = nm.bubblePreference,
-                legacyAreBubblesAllowed = false,
-            )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            @Suppress("DEPRECATION")
-            val legacyAllowed = nm.areBubblesAllowed()
-            mapBubblePreference(
-                sdkInt = Build.VERSION.SDK_INT,
-                sdk31Preference = 0,
-                legacyAreBubblesAllowed = legacyAllowed,
-            )
-        } else {
-            BUBBLE_PREF_NONE
-        }
-    }
-
-    private fun isChannelBubbleEnabled(): Boolean {
-        val nm = notificationManager ?: return false
-        val channel = nm.getNotificationChannel(CHANNEL_ID) ?: return false
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            channel.canBubble()
-        } else {
-            false
-        }
-    }
-
-    private fun isChannelNotBlocked(): Boolean {
-        val nm = notificationManager ?: return false
-        val channel = nm.getNotificationChannel(CHANNEL_ID) ?: return true
-        return channel.importance != NotificationManager.IMPORTANCE_NONE
-    }
-
-    private fun areGlobalBubblesEnabled(): Boolean {
-        val nm = notificationManager ?: return false
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            nm.areBubblesEnabled()
-        } else {
-            true
-        }
-    }
-
-    private fun tryStartActivity(hostContext: Context, intent: Intent): Boolean {
-        return try {
-            hostContext.startActivity(intent)
-            true
-        } catch (_: ActivityNotFoundException) {
-            false
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    private fun createAdaptiveInitialsIcon(label: String, seed: String): IconCompat {
-        val size = ADAPTIVE_ICON_SIZE_PX
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-
-        val bgColor = avatarBackgroundColorFor(seed)
-        canvas.drawColor(bgColor)
-
-        val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(38, 255, 255, 255)
-            style = Paint.Style.FILL
-        }
-        canvas.drawCircle(size * 0.34f, size * 0.28f, size * 0.42f, highlightPaint)
-
-        val initials = extractInitials(label)
-        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textAlign = Paint.Align.CENTER
-            textSize = size * 0.31f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        val fontMetrics = textPaint.fontMetrics
-        val baselineY = (size / 2f) - ((fontMetrics.ascent + fontMetrics.descent) / 2f)
-        canvas.drawText(initials, size / 2f, baselineY, textPaint)
-
-        return IconCompat.createWithAdaptiveBitmap(bitmap)
+        return ChatBubbleHelpers.openConversationInMainApp(hostContext, conversationId)
     }
 
     companion object {
@@ -794,247 +641,71 @@ class ChatBubbleManager(context: Context) {
         const val MAX_ACTIVE_BUBBLES = 3
         const val BUBBLE_URI_SCHEME = "cncblog"
         const val BUBBLE_URI_HOST = "bubble"
-        private const val ACTIVE_RECONCILE_GRACE_MS = 1_500L
-
         const val MAX_HISTORY_MESSAGES_PER_CONVERSATION = 5
-        private const val MAX_TRACKED_CONVERSATIONS = 50
 
+        private const val ACTIVE_RECONCILE_GRACE_MS = 1_500L
         private const val SELF_PERSON_KEY = "cnc_self"
-        private const val SHORTCUT_PREFIX = "cnc_chat_"
-        private const val NOTIFICATION_ID_BASE = 20_000
-        private const val BUBBLE_REQUEST_CODE_BASE = 40_000
-        private const val CONTENT_REQUEST_CODE_BASE = 60_000
-        private const val REQUEST_CODE_MASK = 0x0000FFFF
-        private const val ADAPTIVE_ICON_SIZE_PX = 192
-        private const val MAX_SANITIZED_ID_LENGTH = 64
         private const val MAX_TITLE_LENGTH = 120
         private const val MAX_SENDER_LENGTH = 80
         private const val MAX_MESSAGE_LENGTH = 500
 
-        private val historyLock = Any()
-        private val recentMessageHistory = LinkedHashMap<String, ArrayDeque<HistoryEntry>>()
+        fun extractConversationId(intent: Intent?): String? =
+            ChatBubbleHelpers.extractConversationId(intent)
 
-        private val activeBubblesLock = Any()
-        private val activeBubbles = LinkedHashMap<String, ActiveBubbleRecord>()
+        internal fun buildBubbleActivityUriString(conversationId: String): String =
+            ChatBubbleHelpers.buildBubbleActivityUriString(conversationId)
 
-        private val AVATAR_PALETTE = intArrayOf(
-            0xFFD9823B.toInt(), // Coffee amber
-            0xFF4F46E5.toInt(), // Cyber indigo
-            0xFF0D9488.toInt(), // Matcha teal
-            0xFF2563EB.toInt(), // Nordic blue
-            0xFFDB2777.toInt(), // Rose noir
-            0xFF7C3AED.toInt(), // Violet glass
-            0xFF059669.toInt(), // Emerald
-            0xFFB45309.toInt(), // Espresso roast
-        )
+        internal fun buildBubbleActivityUri(conversationId: String): Uri =
+            ChatBubbleHelpers.buildBubbleActivityUri(conversationId)
 
-        fun extractConversationId(intent: Intent?): String? {
-            if (intent == null) return null
-            val fromExtra = intent.getStringExtra(EXTRA_CONVERSATION_ID)?.trim()
-            if (!fromExtra.isNullOrEmpty()) {
-                return fromExtra
-            }
-            val dataUri = intent.data
-            if (dataUri != null) {
-                val fromUri = extractConversationIdFromUriString(dataUri.toString())
-                if (!fromUri.isNullOrEmpty()) {
-                    return fromUri
-                }
-                val fromQuery = dataUri.getQueryParameter("conversationId")?.trim()
-                if (!fromQuery.isNullOrEmpty()) {
-                    return fromQuery
-                }
-            }
-            return null
-        }
-
-        internal fun buildBubbleActivityUriString(conversationId: String): String {
-            val encoded = URLEncoder.encode(conversationId.trim(), StandardCharsets.UTF_8.name())
-            return "$BUBBLE_URI_SCHEME://$BUBBLE_URI_HOST/$encoded"
-        }
-
-        internal fun buildBubbleActivityUri(conversationId: String): Uri {
-            return Uri.parse(buildBubbleActivityUriString(conversationId))
-        }
-
-        internal fun extractConversationIdFromUriString(rawUri: String?): String? {
-            val trimmed = rawUri?.trim().orEmpty()
-            if (trimmed.isEmpty()) return null
-            return try {
-                val uri = URI(trimmed)
-                if (BUBBLE_URI_SCHEME.equals(uri.scheme, ignoreCase = true) &&
-                    BUBBLE_URI_HOST.equals(uri.host, ignoreCase = true)
-                ) {
-                    val segment = uri.rawPath?.trim('/')?.substringBefore('/')?.trim().orEmpty()
-                    if (segment.isEmpty()) {
-                        null
-                    } else {
-                        URLDecoder.decode(segment, StandardCharsets.UTF_8.name()).trim()
-                            .takeIf { it.isNotEmpty() }
-                    }
-                } else {
-                    val query = uri.rawQuery ?: return null
-                    for (pair in query.split('&')) {
-                        val eqIdx = pair.indexOf('=')
-                        if (eqIdx <= 0) continue
-                        val key = pair.substring(0, eqIdx)
-                        if (key == "conversationId") {
-                            val rawVal = pair.substring(eqIdx + 1)
-                            val decoded = URLDecoder.decode(rawVal, StandardCharsets.UTF_8.name()).trim()
-                            if (decoded.isNotEmpty()) return decoded
-                        }
-                    }
-                    null
-                }
-            } catch (_: Throwable) {
-                null
-            }
-        }
+        internal fun extractConversationIdFromUriString(rawUri: String?): String? =
+            ChatBubbleHelpers.extractConversationIdFromUriString(rawUri)
 
         internal fun trackActiveBubble(
             record: ActiveBubbleRecord,
             expandedConversationIds: Set<String> = emptySet(),
             maxActive: Int = MAX_ACTIVE_BUBBLES,
-        ): String? {
-            val cleanId = record.conversationId.trim()
-            if (cleanId.isEmpty()) return null
-            val limit = maxActive.coerceAtLeast(1)
-            return synchronized(activeBubblesLock) {
-                if (activeBubbles.containsKey(cleanId)) {
-                    activeBubbles.remove(cleanId)
-                    activeBubbles[cleanId] = record.copy(conversationId = cleanId)
-                    return@synchronized null
-                }
-                var evictedId: String? = null
-                if (activeBubbles.size >= limit) {
-                    val candidate = activeBubbles.keys.firstOrNull { it !in expandedConversationIds }
-                        ?: activeBubbles.keys.firstOrNull()
-                    if (candidate != null) {
-                        activeBubbles.remove(candidate)
-                        evictedId = candidate
-                    }
-                }
-                activeBubbles[cleanId] = record.copy(conversationId = cleanId)
-                evictedId
-            }
-        }
+        ): String? = ChatBubbleStateStore.trackActiveBubble(record, expandedConversationIds, maxActive)
 
-        internal fun updateActiveBubbleRecord(record: ActiveBubbleRecord): Boolean {
-            val cleanId = record.conversationId.trim()
-            if (cleanId.isEmpty()) return false
-            return synchronized(activeBubblesLock) {
-                if (!activeBubbles.containsKey(cleanId)) {
-                    false
-                } else {
-                    activeBubbles[cleanId] = record.copy(conversationId = cleanId)
-                    true
-                }
-            }
-        }
+        internal fun updateActiveBubbleRecord(record: ActiveBubbleRecord): Boolean =
+            ChatBubbleStateStore.updateActiveBubbleRecord(record)
 
-        internal fun getActiveBubbleRecord(conversationId: String): ActiveBubbleRecord? {
-            val cleanId = conversationId.trim()
-            if (cleanId.isEmpty()) return null
-            return synchronized(activeBubblesLock) {
-                activeBubbles[cleanId]
-            }
-        }
+        internal fun getActiveBubbleRecord(conversationId: String): ActiveBubbleRecord? =
+            ChatBubbleStateStore.getActiveBubbleRecord(conversationId)
 
-        internal fun isBubbleActive(conversationId: String): Boolean {
-            val cleanId = conversationId.trim()
-            if (cleanId.isEmpty()) return false
-            return synchronized(activeBubblesLock) {
-                activeBubbles.containsKey(cleanId)
-            }
-        }
+        internal fun isBubbleActive(conversationId: String): Boolean =
+            ChatBubbleStateStore.isBubbleActive(conversationId)
 
-        internal fun getActiveBubbleIds(): List<String> {
-            return synchronized(activeBubblesLock) {
-                ArrayList(activeBubbles.keys)
-            }
-        }
+        internal fun getActiveBubbleIds(): List<String> =
+            ChatBubbleStateStore.getActiveBubbleIds()
 
-        internal fun getActiveBubbleIdsJson(): String {
-            val ids = getActiveBubbleIds()
-            val escaped = ids.joinToString(",") { quoteJsonString(it) }
-            return "[$escaped]"
-        }
+        internal fun getActiveBubbleIdsJson(): String =
+            ChatBubbleStateStore.getActiveBubbleIdsJson()
 
-        private fun quoteJsonString(value: String): String {
-            val sb = StringBuilder(value.length + 2)
-            sb.append('"')
-            for (ch in value) {
-                when (ch) {
-                    '"' -> sb.append("\\\"")
-                    '\\' -> sb.append("\\\\")
-                    '\b' -> sb.append("\\b")
-                    '\u000C' -> sb.append("\\f")
-                    '\n' -> sb.append("\\n")
-                    '\r' -> sb.append("\\r")
-                    '\t' -> sb.append("\\t")
-                    else -> if (ch.code < 0x20) {
-                        sb.append(String.format("\\u%04x", ch.code))
-                    } else {
-                        sb.append(ch)
-                    }
-                }
-            }
-            sb.append('"')
-            return sb.toString()
-        }
+        internal fun removeActiveBubble(conversationId: String): Boolean =
+            ChatBubbleStateStore.removeActiveBubble(conversationId)
 
-        internal fun removeActiveBubble(conversationId: String): Boolean {
-            val cleanId = conversationId.trim()
-            if (cleanId.isEmpty()) return false
-            return synchronized(activeBubblesLock) {
-                activeBubbles.remove(cleanId) != null
-            }
-        }
+        internal fun clearActiveBubbles(): List<String> =
+            ChatBubbleStateStore.clearActiveBubbles()
 
-        internal fun clearActiveBubbles(): List<String> {
-            return synchronized(activeBubblesLock) {
-                val keys = ArrayList(activeBubbles.keys)
-                activeBubbles.clear()
-                keys
-            }
-        }
+        internal fun buildConversationDeepLinkUri(conversationId: String): Uri =
+            ChatBubbleHelpers.buildConversationDeepLinkUri(conversationId)
 
-        internal fun buildConversationDeepLinkUri(conversationId: String): Uri {
-            return Uri.Builder()
-                .scheme("https")
-                .authority("codeandcafe.com")
-                .path("/_mobile/chat")
-                .appendQueryParameter("conversationId", conversationId)
-                .build()
-        }
+        internal fun computeBubblesSupported(sdkInt: Int, isLowRamDevice: Boolean): Boolean =
+            ChatBubbleHelpers.computeBubblesSupported(sdkInt, isLowRamDevice)
 
-        internal fun computeBubblesSupported(sdkInt: Int, isLowRamDevice: Boolean): Boolean {
-            return sdkInt >= Build.VERSION_CODES.R && !isLowRamDevice
-        }
-
-        internal fun normalizeBubblePreference(raw: String?): String = when (raw) {
-            BUBBLE_PREF_ALL -> BUBBLE_PREF_ALL
-            BUBBLE_PREF_SELECTED -> BUBBLE_PREF_SELECTED
-            else -> BUBBLE_PREF_NONE
-        }
+        internal fun normalizeBubblePreference(raw: String?): String =
+            ChatBubbleHelpers.normalizeBubblePreference(raw)
 
         internal fun mapBubblePreference(
             sdkInt: Int,
             sdk31Preference: Int,
             legacyAreBubblesAllowed: Boolean,
-        ): String {
-            return when {
-                sdkInt >= Build.VERSION_CODES.S -> when (sdk31Preference) {
-                    NotificationManager.BUBBLE_PREFERENCE_ALL -> BUBBLE_PREF_ALL
-                    NotificationManager.BUBBLE_PREFERENCE_SELECTED -> BUBBLE_PREF_SELECTED
-                    else -> BUBBLE_PREF_NONE
-                }
-                sdkInt >= Build.VERSION_CODES.R -> {
-                    if (legacyAreBubblesAllowed) BUBBLE_PREF_ALL else BUBBLE_PREF_NONE
-                }
-                else -> BUBBLE_PREF_NONE
-            }
-        }
+        ): String = ChatBubbleHelpers.mapBubblePreference(
+            sdkInt = sdkInt,
+            sdk31Preference = sdk31Preference,
+            legacyAreBubblesAllowed = legacyAreBubblesAllowed,
+        )
 
         internal fun computeBubblesAllowed(
             bubblesSupported: Boolean,
@@ -1042,16 +713,13 @@ class ChatBubbleManager(context: Context) {
             channelCanBubble: Boolean,
             channelNotBlocked: Boolean = true,
             globalBubblesEnabled: Boolean = true,
-        ): Boolean {
-            if (!bubblesSupported || !channelNotBlocked) return false
-            // Explicit per-channel bubble opt-in always permits bubbling (matches AOSP People sample).
-            if (channelCanBubble) return true
-            if (!globalBubblesEnabled) return false
-            // On Android 11+, NotificationChannel.canBubble() stays false (DEFAULT_ALLOW_BUBBLE = -1)
-            // even when the user enables BUBBLE_PREFERENCE_ALL or BUBBLE_PREFERENCE_SELECTED!
-            val pref = normalizeBubblePreference(bubblePreference)
-            return pref == BUBBLE_PREF_ALL || pref == BUBBLE_PREF_SELECTED
-        }
+        ): Boolean = ChatBubbleHelpers.computeBubblesAllowed(
+            bubblesSupported = bubblesSupported,
+            bubblePreference = bubblePreference,
+            channelCanBubble = channelCanBubble,
+            channelNotBlocked = channelNotBlocked,
+            globalBubblesEnabled = globalBubblesEnabled,
+        )
 
         internal fun shouldAutoExpandBubble(
             requestedAutoExpand: Boolean,
@@ -1066,151 +734,45 @@ class ChatBubbleManager(context: Context) {
             senderKey: String,
             text: String,
             timestampMs: Long,
-        ): List<HistoryEntry> {
-            val cleanId = conversationId.trim()
-            if (cleanId.isEmpty()) return emptyList()
-            val entry = HistoryEntry(
-                senderName = senderName,
-                senderKey = senderKey,
-                text = text,
-                timestampMs = timestampMs,
-            )
-            return synchronized(historyLock) {
-                val deque = recentMessageHistory.remove(cleanId) ?: ArrayDeque()
-                val last = deque.lastOrNull()
-                val isExactDuplicate = last != null &&
-                    last.senderName == entry.senderName &&
-                    last.text == entry.text &&
-                    last.timestampMs == entry.timestampMs
-                if (!isExactDuplicate) {
-                    deque.addLast(entry)
-                    while (deque.size > MAX_HISTORY_MESSAGES_PER_CONVERSATION) {
-                        deque.removeFirst()
-                    }
-                }
-                if (recentMessageHistory.size >= MAX_TRACKED_CONVERSATIONS) {
-                    val oldestKey = recentMessageHistory.keys.firstOrNull()
-                    if (oldestKey != null) {
-                        recentMessageHistory.remove(oldestKey)
-                    }
-                }
-                recentMessageHistory[cleanId] = deque
-                ArrayList(deque)
-            }
-        }
+        ): List<HistoryEntry> = ChatBubbleStateStore.recordMessageHistory(
+            conversationId = conversationId,
+            senderName = senderName,
+            senderKey = senderKey,
+            text = text,
+            timestampMs = timestampMs,
+        )
 
-        internal fun getMessageHistory(conversationId: String): List<HistoryEntry> {
-            val cleanId = conversationId.trim()
-            if (cleanId.isEmpty()) return emptyList()
-            return synchronized(historyLock) {
-                recentMessageHistory[cleanId]?.let { ArrayList(it) } ?: emptyList()
-            }
-        }
+        internal fun getMessageHistory(conversationId: String): List<HistoryEntry> =
+            ChatBubbleStateStore.getMessageHistory(conversationId)
 
-        internal fun clearMessageHistory(conversationId: String) {
-            val cleanId = conversationId.trim()
-            if (cleanId.isEmpty()) return
-            synchronized(historyLock) {
-                recentMessageHistory.remove(cleanId)
-            }
-        }
+        internal fun clearMessageHistory(conversationId: String) =
+            ChatBubbleStateStore.clearMessageHistory(conversationId)
 
-        internal fun clearAllMessageHistory(): List<String> {
-            return synchronized(historyLock) {
-                val keys = ArrayList(recentMessageHistory.keys)
-                recentMessageHistory.clear()
-                keys
-            }
-        }
+        internal fun clearAllMessageHistory(): List<String> =
+            ChatBubbleStateStore.clearAllMessageHistory()
 
-        internal fun sanitizeConversationId(raw: String): String {
-            val trimmed = raw.trim()
-            if (trimmed.isEmpty()) return ""
-            val cleaned = trimmed.replace(Regex("[^A-Za-z0-9_-]"), "_")
-            val needsHash = cleaned != trimmed || cleaned.length > MAX_SANITIZED_ID_LENGTH
-            return if (!needsHash) {
-                cleaned
-            } else {
-                val hash = Integer.toHexString(trimmed.hashCode())
-                val prefixLen = (MAX_SANITIZED_ID_LENGTH - hash.length - 1).coerceAtLeast(1)
-                "${cleaned.take(prefixLen)}_$hash"
-            }
-        }
+        internal fun sanitizeConversationId(raw: String): String =
+            ChatBubbleHelpers.sanitizeConversationId(raw)
 
-        internal fun buildShortcutId(conversationId: String): String {
-            val sanitized = sanitizeConversationId(conversationId)
-            require(sanitized.isNotEmpty()) { "conversationId must not be blank" }
-            return "$SHORTCUT_PREFIX$sanitized"
-        }
+        internal fun buildShortcutId(conversationId: String): String =
+            ChatBubbleHelpers.buildShortcutId(conversationId)
 
-        internal fun notificationIdForConversation(conversationId: String): Int {
-            val normalized = conversationId.trim()
-            val slot = abs(normalized.hashCode()) and REQUEST_CODE_MASK
-            return NOTIFICATION_ID_BASE + slot
-        }
+        internal fun notificationIdForConversation(conversationId: String): Int =
+            ChatBubbleHelpers.notificationIdForConversation(conversationId)
 
-        internal fun bubbleRequestCodeForConversation(conversationId: String): Int {
-            val normalized = conversationId.trim()
-            val slot = abs(normalized.hashCode()) and REQUEST_CODE_MASK
-            return BUBBLE_REQUEST_CODE_BASE + slot
-        }
+        internal fun bubbleRequestCodeForConversation(conversationId: String): Int =
+            ChatBubbleHelpers.bubbleRequestCodeForConversation(conversationId)
 
-        internal fun contentRequestCodeForConversation(conversationId: String): Int {
-            val normalized = conversationId.trim()
-            val slot = abs(normalized.hashCode()) and REQUEST_CODE_MASK
-            return CONTENT_REQUEST_CODE_BASE + slot
-        }
+        internal fun contentRequestCodeForConversation(conversationId: String): Int =
+            ChatBubbleHelpers.contentRequestCodeForConversation(conversationId)
 
-        internal fun extractInitials(label: String): String {
-            val tokens = label.trim()
-                .split(Regex("\\s+"))
-                .map { token -> token.filter { it.isLetterOrDigit() } }
-                .filter { it.isNotEmpty() }
-            if (tokens.isEmpty()) return "C"
-            return if (tokens.size >= 2) {
-                "${tokens.first().first()}${tokens.last().first()}".uppercase()
-            } else {
-                tokens.first().take(2).uppercase()
-            }
-        }
+        internal fun extractInitials(label: String): String =
+            ChatBubbleHelpers.extractInitials(label)
 
-        internal fun avatarBackgroundColorFor(seed: String): Int {
-            val idx = Math.floorMod(seed.hashCode(), AVATAR_PALETTE.size)
-            return AVATAR_PALETTE[idx]
-        }
+        internal fun avatarBackgroundColorFor(seed: String): Int =
+            ChatBubbleHelpers.avatarBackgroundColorFor(seed)
 
-        private fun JSONObject.optNonNullString(key: String): String {
-            return if (isNull(key)) "" else optString(key, "").trim()
-        }
-
-        internal fun parsePayloadJson(payloadJson: String): BubblePayload? {
-            if (payloadJson.isBlank()) return null
-            return try {
-                val obj = JSONObject(payloadJson)
-                val conversationId = obj.optNonNullString("conversationId")
-                if (conversationId.isEmpty()) return null
-                val title = obj.optNonNullString("title")
-                val senderName = obj.optNonNullString("senderName")
-                val messageText = obj.optNonNullString("messageText")
-                val avatarUrl = obj.optNonNullString("avatarUrl").takeIf { it.isNotEmpty() }
-                val isGroup = obj.optBoolean("isGroup", false)
-                val autoExpand = obj.optBoolean("autoExpand", false)
-                val unreadCount = obj.optInt("unreadCount", 1).coerceAtLeast(0)
-                val timestampMs = obj.optLong("timestampMs", 0L)
-                BubblePayload(
-                    conversationId = conversationId,
-                    title = title,
-                    senderName = senderName,
-                    messageText = messageText,
-                    avatarUrl = avatarUrl,
-                    isGroup = isGroup,
-                    autoExpand = autoExpand,
-                    unreadCount = unreadCount,
-                    timestampMs = timestampMs,
-                )
-            } catch (_: Throwable) {
-                null
-            }
-        }
+        internal fun parsePayloadJson(payloadJson: String): BubblePayload? =
+            ChatBubbleHelpers.parsePayloadJson(payloadJson)
     }
 }

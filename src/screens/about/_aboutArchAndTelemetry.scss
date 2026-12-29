@@ -1,0 +1,397 @@
+/* ============================================================
+   AboutScreen - Interactive 5-Layer Architecture Selector
+   ============================================================ */
+.about-arch-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 18px;
+  gap: 12px;
+  border-radius: 24px;
+  border: none;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.theme-dark .about-arch-card {
+  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.about-arch-selector {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+.about-arch-chip,
+.about-arch-tab {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  border-radius: var(--radius-control, 14px);
+  border: none;
+  background-color: var(--surface-control-tonal);
+  box-shadow: var(--tonal-specular-inset);
+  transition: opacity 0.14s ease, transform 0.14s ease, box-shadow 0.14s ease;
+
+  &:active {
+    opacity: 0.84;
+    box-shadow: var(--tonal-active-glow);
+    transform: scale(0.97);
+  }
+}
+
+.about-arch-chip--active {
+  border: none;
+  background-color: var(--pill-selected-bg);
+  background-image: none;
+  box-shadow: var(--pill-selected-shadow);
+}
+
+.about-arch-chip-text {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--color-05);
+}
+
+.about-arch-chip-text--active {
+  color: var(--pill-selected-fg);
+}
+
+.about-arch-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background-color: var(--surface-input);
+  border: none;
+  overflow: hidden;
+}
+
+.about-arch-detail-header {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.about-arch-code-badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background-color: var(--pill-selected-bg);
+  flex-shrink: 0;
+}
+
+.about-arch-code-badge-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--pill-selected-fg);
+}
+
+.about-arch-layer-title {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 21px;
+  color: var(--color-01);
+  flex: 1;
+  min-width: 0;
+}
+
+.about-arch-layer-sub {
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--color-05);
+  overflow-wrap: anywhere;
+}
+
+.about-arch-protocol-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background-color: var(--surface-card);
+  border: none;
+  box-shadow: var(--shadow-card);
+}
+
+.about-arch-protocol-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--info-ink);
+  overflow-wrap: anywhere;
+}
+
+.about-arch-decision {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--color-01);
+  overflow-wrap: anywhere;
+}
+
+.about-arch-owners {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+}
+
+.about-arch-owner-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: none;
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-card);
+}
+
+.about-arch-owner-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.about-arch-owner-text {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-01);
+}
+
+.about-stack-badges {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 6px;
+}
+
+.about-stack-badge {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  max-width: 100%;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background-color: var(--surface-control-tonal);
+  border: none;
+  box-shadow: var(--tonal-specular-inset);
+  overflow: hidden;
+}
+
+.about-stack-badge-text {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+  color: var(--color-01);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* ============================================================
+   AboutScreen - Live API Telemetry Card
+   ============================================================ */
+.about-status-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding: 18px;
+  gap: 14px;
+  border-radius: 24px;
+  border: none;
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.theme-dark .about-status-card {
+  box-shadow: var(--shadow-card), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.about-status-header {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 8px;
+}
+
+.about-card-title {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 22px;
+  color: var(--color-01);
+}
+
+.about-status-pill {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: none;
+  box-shadow: var(--tonal-specular-inset);
+}
+
+.about-status-pill--online {
+  background-color: var(--success-bg);
+}
+
+.about-status-pill--offline {
+  background-color: var(--danger-bg);
+}
+
+.about-status-pill--checking {
+  background-color: var(--surface-control-tonal);
+}
+
+.about-status-dot {
+  display: flex;
+  flex-direction: column;
+  width: 8px;
+  height: 8px;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+.about-status-dot--online {
+  background-color: var(--success-ink);
+}
+
+.about-status-dot--offline {
+  background-color: var(--danger-ink);
+}
+
+.about-status-dot--checking {
+  background-color: var(--color-05);
+}
+
+.about-status-pill-text {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.about-status-pill-text--online {
+  color: var(--success-ink);
+}
+
+.about-status-pill-text--offline {
+  color: var(--danger-ink);
+}
+
+.about-status-pill-text--checking {
+  color: var(--color-05);
+}
+
+.about-kv-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background-color: var(--surface-input);
+  border: none;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+
+.about-kv-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  gap: 12px;
+  min-width: 0;
+}
+
+.about-kv-row--stacked {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.about-kv-label {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--color-05);
+  flex-shrink: 0;
+}
+
+.about-kv-value {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-01);
+  text-align: right;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.about-kv-value--stacked {
+  text-align: left;
+  width: 100%;
+  flex: none;
+  word-break: break-all;
+}
+
+.about-kv-value--mono {
+  color: var(--accent-ink);
+}
+
+.about-telemetry-actions {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  gap: 10px;
+}
+
+.about-refresh-btn {
+  width: 100%;
+  min-height: 44px;
+  gap: 8px;
+}
+
+.about-web-link-btn {
+  width: 100%;
+  min-height: 46px;
+  gap: 8px;
+}
+
+.app-shell.a11y-more-contrast .about-member-card,
+.app-shell.a11y-more-contrast .about-arch-card,
+.app-shell.a11y-more-contrast .about-status-card {
+  border: 1px solid var(--border-strong);
+}
