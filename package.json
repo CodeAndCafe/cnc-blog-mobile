@@ -12,6 +12,7 @@
     "build:web-preview": "rsbuild build --config rsbuild.web-preview.config.ts",
     "build:android-web": "rsbuild build --config rsbuild.android-web.config.ts",
     "sync:android-assets": "node ./scripts/sync-android-assets.mjs",
+    "release:s3": "node ./scripts/publish-s3-release.mjs",
     "icons:android": "python ./scripts/generate-android-icons.py",
     "preview": "rspeedy preview",
     "preview:web": "rsbuild dev --config rsbuild.web-preview.config.ts",

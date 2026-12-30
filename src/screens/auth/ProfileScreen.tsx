@@ -9,6 +9,7 @@ import {
 } from '../../api/client';
 import { DeletePostSheet } from '../../components/DeletePostSheet';
 import { NavIcon } from '../../components/NavIcons';
+import { APP_DISPLAY_NAME, APP_VERSION_LABEL } from '../../lib/appVersion';
 import {
   readScreenScrollOffset,
   restoreScrollViewOffset,
@@ -426,6 +427,13 @@ export function ProfileScreen() {
                     openAbout();
                   }}
                 />
+                <AccountDivider />
+                <AccountListRow
+                  leading={<AccountRowIcon name="monitor" />}
+                  title={t('pages.profile.appVersion')}
+                  subtitle={`${APP_DISPLAY_NAME} ${APP_VERSION_LABEL}`}
+                  staticRow
+                />
               </AccountGroupCard>
             </>
           ) : (
@@ -666,6 +674,14 @@ export function ProfileScreen() {
                       'background only';
                       void handleCopyUserId();
                     }}
+                  />
+
+                  <AccountDivider />
+                  <AccountListRow
+                    leading={<AccountRowIcon name="monitor" />}
+                    title={t('pages.profile.appVersion')}
+                    subtitle={`${APP_DISPLAY_NAME} ${APP_VERSION_LABEL}`}
+                    staticRow
                   />
                 </AccountGroupCard>
               </AccountSection>

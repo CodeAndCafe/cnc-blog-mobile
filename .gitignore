@@ -19,23 +19,29 @@ android/.gradle/
 android/**/build/
 android/app/src/main/assets/mobile/
 
-# Signing secrets & release binaries (NEVER commit!)
+# Signing secrets & release binaries (NEVER commit or push!)
 android/keystore/
 keystore.properties
+keystore.pass
+.secrets/
 *.jks
 *.keystore
 *.p12
 *.apk
 *.aab
 *.idsig
+release/latest.json
 
 # Testing & coverage
 coverage/
 
-# Environment & secrets
+# Environment & secrets (NEVER commit or push!)
 .env
-.env.local
-.env.*.local
+.env.*
+*.env
+!.env.example
+!.env.development
+!.env.production
 
 # Logs
 npm-debug.log*

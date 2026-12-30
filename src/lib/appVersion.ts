@@ -1,0 +1,4 @@
+export const APP_DISPLAY_NAME = 'Code & Cafe';
+export const APP_VERSION_NAME = '1.2.15';
+export const APP_VERSION_CODE = 21;
+export const APP_VERSION_LABEL = `v${APP_VERSION_NAME} (build ${APP_VERSION_CODE})`;

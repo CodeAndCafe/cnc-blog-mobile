@@ -6,8 +6,8 @@ Cross-platform mobile client for **Code & Cafe** (`codeandcafe.com`), built with
 
 - **UI Framework**: ReactLynx (`@lynx-js/react`) with dark (`#090d1f`) and light (`#ffffff`) themes and `en` / `vi` / `ja` i18n.
 - **Dual Lynx Bundler**: Rspeedy (`@lynx-js/rspeedy`) emits:
-  - `dist/main.lynx.bundle` — native Lynx Explorer bundle
-  - `dist/main.web.bundle` — Lynx Web Platform bundle executed inside `<lynx-view>`
+  - `dist/main.lynx.bundle` - native Lynx Explorer bundle
+  - `dist/main.web.bundle` - Lynx Web Platform bundle executed inside `<lynx-view>`
 - **Production Android APK Host (`android/` + `android-web-shell/`)**:
   - Native Kotlin/Gradle Android app (`com.codeandcafe.blog`, `minSdk 26`, `targetSdk 35`, `compileSdk 35`, AGP `8.7.3`, Gradle `8.11.1`, Kotlin `2.0.21`).
   - Hosts `AndroidX WebView` with a custom `MimeAwareAssetsPathHandler` + `WebViewAssetLoader` mounted at **`https://codeandcafe.com/_mobile/`** serving `index.html`, `main.web.bundle`, JS, CSS, and `.wasm` 100% offline from `android/app/src/main/assets/mobile/`.
@@ -126,3 +126,17 @@ The verification gate enforces:
 - `zipalign -c -p 4`
 - `apksigner verify --verbose --print-certs --min-sdk-version 26` (v1 + v2 + v3 schemes, 1 non-debug signer)
 - Offline assets (`index.html`, `main.web.bundle`, `.wasm`, `.js`) and `https://api.codeandcafe.com` wiring with zero localhost/emulator URL, host-path, or secret leaks.
+
+### Step 5: Publish Signed APK & `latest.json` to SeaweedFS S3
+
+`scripts/publish-s3-release.mjs` uses zero external dependencies (path-style AWS SigV4 with `User-Agent` excluded from `SignedHeaders` for Cloudflare WAF compatibility) and **auto-loads credentials from `~/.secrets/s3-release.env`** (or `S3_ENV_FILE`) when `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` are not set in env vars:
+
+```bash
+# Dry-run: generate release/latest.json locally
+npm run release:s3 -- --dry-run
+
+# Live publish to bucket `cnc-blog`, prefix `releases/android/`
+npm run release:s3 -- --ensure-bucket --changelog-file path/to/changelog.json
+```
+
+See `../AGENTS.md` for the complete release runbook for both `cnc-blog` and `cnc-mini-games`.
