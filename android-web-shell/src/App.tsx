@@ -26,10 +26,12 @@ import {
 import { PRESET_CANVAS } from './shell/themeSurface';
 import { useAndroidBootLifecycle } from './shell/useAndroidBootLifecycle';
 import { useLynxHostBridge } from './shell/useLynxHostBridge';
+import { isNewYearOverlayCandidate } from './newYear/newYearCelebration';
 import { isWinterSnowSeason } from './winter/winterSeason';
 
 const LiveKitCallOverlay = lazy(() => import('./call/LiveKitCallOverlay'));
 const MediaViewerOverlay = lazy(() => import('./media/MediaViewerOverlay'));
+const NewYearCelebrationOverlay = lazy(() => import('./newYear/NewYearCelebrationOverlay'));
 const WinterSnowfallOverlay = lazy(() => import('./winter/WinterSnowfallOverlay'));
 
 export function App() {
@@ -38,6 +40,7 @@ export function App() {
   const [overlayMounted, setOverlayMounted] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [inWinterSeason, setInWinterSeason] = useState<boolean>(() => isWinterSnowSeason());
+  const [newYearDone, setNewYearDone] = useState<boolean>(false);
 
   const btsReadyRef = useRef<boolean>(false);
   const checkReadyRef = useRef<(() => void) | null>(null);
@@ -325,6 +328,7 @@ export function App() {
     setErrorMessage('');
     setShellState('loading');
     setOverlayMounted(true);
+    setNewYearDone(false);
     setReloadKey((prev) => prev + 1);
   }, []);
 
@@ -366,6 +370,10 @@ export function App() {
   };
   const shouldMountSnowfall =
     host.snowfallEnabled && shellState === 'ready' && inWinterSeason && !host.snowfallSuppressed;
+  const newYearCandidate = useMemo(() => isNewYearOverlayCandidate(), [reloadKey]);
+  const shouldMountNewYear =
+    !initialProps.isBubble && shellState === 'ready' && !newYearDone && newYearCandidate;
+  const handleNewYearDismiss = useCallback(() => setNewYearDone(true), []);
 
   return (
     <div
@@ -436,6 +444,20 @@ export function App() {
             containerMode="viewport"
             safeAreaTop={host.safeAreaInsets.safeAreaTop}
             safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
+          />
+        </Suspense>
+      )}
+
+      {shouldMountNewYear && (
+        <Suspense fallback={null}>
+          <NewYearCelebrationOverlay
+            locale={host.activeLocale}
+            theme={host.activeTheme}
+            containerMode="viewport"
+            safeAreaTop={host.safeAreaInsets.safeAreaTop}
+            safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
+            getAndroidBridge={getAndroidBridge}
+            onDismiss={handleNewYearDismiss}
           />
         </Suspense>
       )}

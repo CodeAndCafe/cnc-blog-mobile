@@ -676,5 +676,13 @@
     "startError": "Không thể bắt đầu cuộc gọi. Bạn thử lại nhé.",
     "joinError": "Không thể tham gia cuộc gọi. Bạn thử lại nhé.",
     "connectionError": "Mất kết nối tới phòng gọi."
+  },
+  "newYear": {
+    "badge": "CODE & CAFE",
+    "farewell": "Tạm biệt {{oldYear}}",
+    "greeting": "Chúc Mừng Năm Mới {{newYear}}!",
+    "subtitle": "Cùng Code & Cafe khởi đầu hành trình mới đầy cảm hứng",
+    "skip": "Bỏ qua",
+    "ariaLabel": "Chào mừng năm mới {{newYear}}"
   }
 }

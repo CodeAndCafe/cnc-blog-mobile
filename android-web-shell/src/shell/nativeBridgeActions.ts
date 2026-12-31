@@ -455,6 +455,7 @@ export function applyStorageSetBridgeAction(params: {
   activeLocaleRef: MutableRefObject<'en' | 'vi' | 'ja'>;
   setActiveTheme: (theme: ThemeMode) => void;
   setActivePreset: (preset: ThemePresetId) => void;
+  setActiveLocale?: (locale: 'en' | 'vi' | 'ja') => void;
   applySnowfallUpdate: (raw: unknown) => boolean;
 }): { ok: boolean } {
   const key = typeof params.data?.key === 'string' ? params.data.key : '';
@@ -481,6 +482,7 @@ export function applyStorageSetBridgeAction(params: {
     const nextLocale = normalizeLocale(value);
     const changed = params.activeLocaleRef.current !== nextLocale;
     params.activeLocaleRef.current = nextLocale;
+    params.setActiveLocale?.(nextLocale);
     if (!changed) return { ok: true };
   } else if (key === 'snowfallEnabled') {
     params.applySnowfallUpdate(value);

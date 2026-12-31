@@ -9,6 +9,7 @@ import type { NativeChatBubbleStatus } from '../../android-web-shell/src/shell/s
 import { fallbackStorageSet } from '../../android-web-shell/src/shell/storageAndCache';
 import { PRESET_CANVAS } from '../../android-web-shell/src/shell/themeSurface';
 import { useLynxHostBridge } from '../../android-web-shell/src/shell/useLynxHostBridge';
+import { isNewYearOverlayCandidate } from '../../android-web-shell/src/newYear/newYearCelebration';
 import { isWinterSnowSeason } from '../../android-web-shell/src/winter/winterSeason';
 import {
   mockDismissBubble,
@@ -35,6 +36,9 @@ const LiveKitCallOverlay = lazy(
 const MediaViewerOverlay = lazy(
   () => import('../../android-web-shell/src/media/MediaViewerOverlay'),
 );
+const NewYearCelebrationOverlay = lazy(
+  () => import('../../android-web-shell/src/newYear/NewYearCelebrationOverlay'),
+);
 const WinterSnowfallOverlay = lazy(
   () => import('../../android-web-shell/src/winter/WinterSnowfallOverlay'),
 );
@@ -49,6 +53,7 @@ export function App() {
   const [canGoBack, setCanGoBack] = useState<boolean>(false);
   const [viewportReady, setViewportReady] = useState<boolean>(false);
   const [curtainMounted, setCurtainMounted] = useState<boolean>(true);
+  const [newYearDone, setNewYearDone] = useState<boolean>(false);
 
   const btsReadyRef = useRef<boolean>(false);
   const checkReadyRef = useRef<(() => void) | null>(null);
@@ -181,6 +186,7 @@ export function App() {
     setCurtainMounted(true);
     setStatus('loading');
     setStatusDetail('Reloading /main.web.bundle...');
+    setNewYearDone(false);
     setReloadKey((k) => k + 1);
   }, []);
 
@@ -247,6 +253,10 @@ export function App() {
   };
   const shouldMountSnowfall =
     host.snowfallEnabled && viewportReady && isWinterSnowSeason() && !host.snowfallSuppressed;
+  const newYearCandidate = useMemo(() => isNewYearOverlayCandidate(), [reloadKey]);
+  const shouldMountNewYear =
+    !initialProps.isBubble && viewportReady && !newYearDone && newYearCandidate;
+  const handleNewYearDismiss = useCallback(() => setNewYearDone(true), []);
 
   return (
     <div className={`preview-root preview-root--${host.activeTheme}`} style={activeSurfaceStyle}>
@@ -333,6 +343,17 @@ export function App() {
                   onActionRequested={host.handleCallActionRequested}
                   onCloseOverlay={host.handleCloseCallOverlay}
                   containerMode="contained"
+                />
+              </Suspense>
+            )}
+
+            {shouldMountNewYear && (
+              <Suspense fallback={null}>
+                <NewYearCelebrationOverlay
+                  locale={host.activeLocale}
+                  theme={host.activeTheme}
+                  containerMode="contained"
+                  onDismiss={handleNewYearDismiss}
                 />
               </Suspense>
             )}

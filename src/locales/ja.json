@@ -676,5 +676,13 @@
     "startError": "通話を開始できませんでした。もう一度お試しください。",
     "joinError": "通話に参加できませんでした。もう一度お試しください。",
     "connectionError": "通話ルームへの接続が切れました。"
+  },
+  "newYear": {
+    "badge": "CODE & CAFE",
+    "farewell": "さようなら {{oldYear}}",
+    "greeting": "あけましておめでとう {{newYear}}！",
+    "subtitle": "Code & Cafe と新しい一年をはじめましょう",
+    "skip": "スキップ",
+    "ariaLabel": "新年 {{newYear}} のお祝い"
   }
 }

@@ -166,6 +166,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
 
   const [activeTheme, setActiveTheme] = useState<ThemeMode>(initialProps.theme);
   const [activePreset, setActivePreset] = useState<ThemePresetId>(initialProps.themePreset);
+  const [activeLocale, setActiveLocale] = useState<LocaleCode>(initialProps.locale);
   const [snowfallEnabled, setSnowfallEnabled] = useState<boolean>(initialProps.snowfallEnabled);
   const [explicitChatSurfaceActive, setExplicitChatSurfaceActive] = useState<boolean>(
     initialProps.isBubble,
@@ -252,6 +253,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     });
     setActiveTheme(initialProps.theme);
     setActivePreset(initialProps.themePreset);
+    setActiveLocale(initialProps.locale);
     setSnowfallEnabled(initialProps.snowfallEnabled);
     setExplicitChatSurfaceActive(initialProps.isBubble);
     setExplicitSurfaceSuppressed(false);
@@ -323,6 +325,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
             activeLocaleRef,
             setActiveTheme,
             setActivePreset,
+            setActiveLocale,
             applySnowfallUpdate,
           });
         case 'storage.remove':
@@ -822,6 +825,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     lynxViewRef,
     activeTheme,
     activePreset,
+    activeLocale,
     snowfallEnabled,
     snowfallEnabledRef,
     snowfallSuppressed,

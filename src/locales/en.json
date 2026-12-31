@@ -676,5 +676,13 @@
     "startError": "Could not start the call. Please try again.",
     "joinError": "Could not join the call. Please try again.",
     "connectionError": "Lost connection to the call room."
+  },
+  "newYear": {
+    "badge": "CODE & CAFE",
+    "farewell": "Farewell {{oldYear}}",
+    "greeting": "Happy New Year {{newYear}}!",
+    "subtitle": "Brewing fresh ideas and stories with Code & Cafe",
+    "skip": "Skip",
+    "ariaLabel": "New Year {{newYear}} Celebration"
   }
 }
