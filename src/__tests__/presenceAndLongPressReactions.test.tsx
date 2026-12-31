@@ -701,21 +701,21 @@ describe('Long-press floating reactions, real-time mobile presence, and v1.2.1 r
     const pkg = JSON.parse(
       fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'),
     ) as { version: string };
-    expect(pkg.version).toBe('1.2.18');
+    expect(pkg.version).toBe('1.2.19');
 
     const gradle = fs.readFileSync(
       path.join(PROJECT_ROOT, 'android/app/build.gradle.kts'),
       'utf8',
     );
-    expect(gradle).toContain('versionCode = 24');
-    expect(gradle).toContain('versionName = "1.2.18"');
+    expect(gradle).toContain('versionCode = 25');
+    expect(gradle).toContain('versionName = "1.2.19"');
 
     const verifyScript = fs.readFileSync(
       path.join(PROJECT_ROOT, 'scripts/verify-apk.sh'),
       'utf8',
     );
-    expect(verifyScript).toContain('EXPECTED_VERSION_CODE="${EXPECTED_VERSION_CODE:-24}"');
-    expect(verifyScript).toContain('EXPECTED_VERSION_NAME="${EXPECTED_VERSION_NAME:-1.2.18}"');
+    expect(verifyScript).toContain('EXPECTED_VERSION_CODE="${EXPECTED_VERSION_CODE:-25}"');
+    expect(verifyScript).toContain('EXPECTED_VERSION_NAME="${EXPECTED_VERSION_NAME:-1.2.19}"');
 
     const sseServiceKt = fs.readFileSync(
       path.join(PROJECT_ROOT, 'android/app/src/main/java/com/codeandcafe/blog/ChatBubbleSseService.kt'),

@@ -678,10 +678,10 @@
     "connectionError": "Mất kết nối tới phòng gọi."
   },
   "newYear": {
-    "badge": "CODE & CAFE",
     "farewell": "Tạm biệt {{oldYear}}",
-    "greeting": "Chúc Mừng Năm Mới {{newYear}}!",
-    "subtitle": "Cùng Code & Cafe khởi đầu hành trình mới đầy cảm hứng",
+    "welcome": "Chào {{newYear}}",
+    "greeting": "Chúc Mừng Năm Mới {{newYear}}",
+    "subtitle": "Khởi đầu rực rỡ cùng Code & Cafe",
     "skip": "Bỏ qua",
     "ariaLabel": "Chào mừng năm mới {{newYear}}"
   }

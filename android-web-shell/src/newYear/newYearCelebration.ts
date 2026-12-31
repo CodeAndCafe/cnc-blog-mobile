@@ -10,7 +10,6 @@ import type { ExtendedAndroidBridge } from '../shell/shellTypes';
 import { appStorageGet, appStorageSet } from '../shell/storageAndCache';
 
 export {
-  buildDigitReelSequence,
   computeYearTransition,
   getNewYearStorageKey,
   isNewYearsDay,

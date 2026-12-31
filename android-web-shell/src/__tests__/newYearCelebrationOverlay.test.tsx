@@ -9,14 +9,24 @@ import {
   resetInMemoryNewYearSeenCache,
   resolveNewYearTrigger,
 } from '../newYear/newYearCelebration';
-import {
-  NEW_YEAR_NORMAL_TIMINGS,
-  NEW_YEAR_REDUCED_TIMINGS,
-  NewYearCelebrationOverlay,
-} from '../newYear/NewYearCelebrationOverlay';
+import { NewYearCelebrationOverlay } from '../newYear/NewYearCelebrationOverlay';
+import { NEW_YEAR_NORMAL_TIMINGS, NEW_YEAR_REDUCED_TIMINGS } from '../newYear/newYearTimeline';
 import type { ExtendedAndroidBridge } from '../shell/shellTypes';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+
+/** The timeline starts after two painted frames. */
+function paintFirstFrames(): void {
+  act(() => {
+    vi.advanceTimersByTime(40);
+  });
+}
+
+function finishManualExit(): void {
+  act(() => {
+    vi.advanceTimersByTime(NEW_YEAR_NORMAL_TIMINGS.manualExitMs);
+  });
+}
 
 function mockReducedMotion(reduced: boolean): void {
   Object.defineProperty(window, 'matchMedia', {
@@ -85,59 +95,59 @@ describe('NewYearCelebrationOverlay (Android WebView shell & Web Preview)', () =
     const overlay = () =>
       mountContainer.querySelector('[data-testid="new-year-celebration-overlay"]');
 
-    // Stage 1: enter (0-850ms)
+    // Stage 1: enter
     expect(overlay()).not.toBeNull();
     expect(overlay()?.getAttribute('data-stage')).toBe('enter');
     expect(overlay()?.getAttribute('data-old-year')).toBe('2026');
     expect(overlay()?.getAttribute('data-new-year')).toBe('2027');
     expect(overlay()?.getAttribute('data-preview')).toBe('false');
-    expect(mountContainer.querySelector('[data-testid="new-year-farewell"]')?.textContent).toBe(
-      'Tạm biệt 2026',
-    );
+    expect(status()).toBe('Tạm biệt 2026');
+    expect(shownDigits()).toEqual(['2', '2', '6']);
     expect(mountContainer.querySelector('[data-testid="new-year-skip-button"]')?.textContent).toBe(
       'Bỏ qua',
     );
 
-    // Persisted immediately on trigger so reloads on Jan 1 never replay
+    // Persisted as soon as it is on screen so reloads on Jan 1 never replay
+    expect(window.localStorage.getItem(getNewYearStorageKey(2027))).toBeNull();
+    paintFirstFrames();
     expect(window.localStorage.getItem(getNewYearStorageKey(2027))).toBe('1');
     expect(hasSeenNewYearCelebration(2027)).toBe(true);
 
-    // Stage 2: sweep (850ms)
+    // Stage 2: sweep
     act(() => {
       vi.advanceTimersByTime(NEW_YEAR_NORMAL_TIMINGS.sweepAtMs);
     });
     expect(overlay()?.getAttribute('data-stage')).toBe('sweep');
-    expect(mountContainer.querySelector('.nyc-swipe-blade')).not.toBeNull();
+    expect(status()).toBe('Tạm biệt 2026');
 
-    // Stage 3: roll (1500ms)
+    // Stage 3: roll. The old line and digit are gone before new ones arrive
     act(() => {
       vi.advanceTimersByTime(NEW_YEAR_NORMAL_TIMINGS.rollAtMs - NEW_YEAR_NORMAL_TIMINGS.sweepAtMs);
     });
     expect(overlay()?.getAttribute('data-stage')).toBe('roll');
-    expect(mountContainer.querySelectorAll('.nyc-reel-track')).toHaveLength(1);
-    expect(mountContainer.querySelectorAll('.nyc-particle').length).toBeGreaterThanOrEqual(16);
+    expect(status()).toBe('');
+    expect(shownDigits()).toEqual(['2', '2', '7']);
 
-    // Stage 4: celebrate (2950ms)
+    // Stage 4: celebrate
     act(() => {
       vi.advanceTimersByTime(
         NEW_YEAR_NORMAL_TIMINGS.celebrateAtMs - NEW_YEAR_NORMAL_TIMINGS.rollAtMs,
       );
     });
     expect(overlay()?.getAttribute('data-stage')).toBe('celebrate');
-    expect(
-      mountContainer.querySelector('[data-testid="new-year-greeting-title"]')?.textContent,
-    ).toBe('Chúc Mừng Năm Mới 2027!');
+    expect(status()).toBe('Chào 2027');
+    expect(greeting()).toBe('Chúc Mừng Năm Mới 2027');
 
-    // Stage 5: exit (4550ms)
+    // Stage 5: exit
     act(() => {
       vi.advanceTimersByTime(
         NEW_YEAR_NORMAL_TIMINGS.exitAtMs - NEW_YEAR_NORMAL_TIMINGS.celebrateAtMs,
       );
     });
     expect(overlay()?.getAttribute('data-stage')).toBe('exit');
-    expect(overlay()?.classList.contains('nyc-overlay--exit')).toBe(true);
+    expect(status()).toBe('Chào 2027');
 
-    // Complete unmount at 5200ms
+    // Complete unmount
     act(() => {
       vi.advanceTimersByTime(
         NEW_YEAR_NORMAL_TIMINGS.unmountAtMs - NEW_YEAR_NORMAL_TIMINGS.exitAtMs,
@@ -147,6 +157,14 @@ describe('NewYearCelebrationOverlay (Android WebView shell & Web Preview)', () =
     expect(onDismiss).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  const status = () =>
+    mountContainer.querySelector('[data-testid="new-year-status"]')?.textContent;
+  const greeting = () =>
+    mountContainer.querySelector('[data-testid="new-year-greeting"] h2')?.textContent;
+  /** Digits as text. The unchanged zero is drawn as the eclipse. */
+  const shownDigits = () =>
+    Array.from(mountContainer.querySelectorAll('.cnc-ny-digit')).map((el) => el.textContent);
 
   it('stays completely silent on Dec 31 and Jan 2, never replays on Jan 1 once seen, and triggers again next year', () => {
     const onDismissDec31 = vi.fn();
@@ -170,6 +188,7 @@ describe('NewYearCelebrationOverlay (Android WebView shell & Web Preview)', () =
     expect(
       mountContainer.querySelector('[data-testid="new-year-celebration-overlay"]'),
     ).not.toBeNull();
+    paintFirstFrames();
 
     // Re-open on Jan 1, 2027 -> MUST NOT replay
     act(() => {
@@ -205,26 +224,25 @@ describe('NewYearCelebrationOverlay (Android WebView shell & Web Preview)', () =
     expect(overlay).not.toBeNull();
     expect(overlay?.getAttribute('data-old-year')).toBe('2029');
     expect(overlay?.getAttribute('data-new-year')).toBe('2030');
-    expect(overlay?.classList.contains('nyc-overlay--light')).toBe(true);
+    expect(overlay?.classList.contains('cnc-ny-overlay--light')).toBe(true);
 
-    const cards = Array.from(mountContainer.querySelectorAll('.nyc-digit-card'));
-    expect(cards).toHaveLength(4);
-    expect(cards.map((c) => c.getAttribute('data-changed'))).toEqual([
+    const slots = Array.from(mountContainer.querySelectorAll('.cnc-ny-slot'));
+    expect(slots).toHaveLength(4);
+    expect(slots.map((c) => c.getAttribute('data-ny-changed'))).toEqual([
       'false',
       'false',
       'true',
       'true',
     ]);
-    expect(cards.map((c) => c.getAttribute('data-old-digit'))).toEqual(['2', '0', '2', '9']);
-    expect(cards.map((c) => c.getAttribute('data-new-digit'))).toEqual(['2', '0', '3', '0']);
-    // Exactly 2 spinning 3D slot reels for the 2 changed digits
-    expect(mountContainer.querySelectorAll('.nyc-reel-track')).toHaveLength(2);
-    expect(mountContainer.querySelector('[data-testid="new-year-farewell"]')?.textContent).toBe(
-      'Farewell 2029',
-    );
-    expect(
-      mountContainer.querySelector('[data-testid="new-year-greeting-title"]')?.textContent,
-    ).toBe('Happy New Year 2030!');
+    expect(shownDigits()).toEqual(['2', '2', '9']);
+    expect(status()).toBe('Farewell 2029');
+    expect(greeting()).toBe('Happy New Year 2030');
+
+    paintFirstFrames();
+    act(() => {
+      vi.advanceTimersByTime(NEW_YEAR_NORMAL_TIMINGS.rollAtMs);
+    });
+    expect(shownDigits()).toEqual(['2', '3', '0']);
   });
 
   it('supports preview mode via ?previewNewYear=1 and ?previewNewYear=2027 without reading or mutating storage', () => {
@@ -251,12 +269,8 @@ describe('NewYearCelebrationOverlay (Android WebView shell & Web Preview)', () =
     expect(overlay?.getAttribute('data-preview')).toBe('true');
     expect(overlay?.getAttribute('data-old-year')).toBe('2026');
     expect(overlay?.getAttribute('data-new-year')).toBe('2027');
-    expect(mountContainer.querySelector('[data-testid="new-year-farewell"]')?.textContent).toBe(
-      'さようなら 2026',
-    );
-    expect(
-      mountContainer.querySelector('[data-testid="new-year-greeting-title"]')?.textContent,
-    ).toBe('あけましておめでとう 2027！');
+    expect(status()).toBe('さようなら 2026');
+    expect(greeting()).toBe('あけましておめでとう 2027');
     expect(mountContainer.querySelector('[data-testid="new-year-skip-button"]')?.textContent).toBe(
       'スキップ',
     );
@@ -267,6 +281,7 @@ describe('NewYearCelebrationOverlay (Android WebView shell & Web Preview)', () =
         mountContainer.querySelector('[data-testid="new-year-skip-button"]') as HTMLButtonElement
       ).click();
     });
+    finishManualExit();
     expect(mountContainer.querySelector('[data-testid="new-year-celebration-overlay"]')).toBeNull();
     expect(setItemSpy).not.toHaveBeenCalled();
     expect(getItemSpy).not.toHaveBeenCalled();
@@ -290,6 +305,14 @@ describe('NewYearCelebrationOverlay (Android WebView shell & Web Preview)', () =
         mountContainer.querySelector('[data-testid="new-year-skip-button"]') as HTMLButtonElement
       ).click();
     });
+    expect(
+      mountContainer
+        .querySelector('[data-testid="new-year-celebration-overlay"]')
+        ?.getAttribute('data-stage'),
+    ).toBe('exit');
+    // Skipped early: the picture fades as it is, without popping in the greeting
+    expect(status()).toBe('Tạm biệt 2026');
+    finishManualExit();
     expect(mountContainer.querySelector('[data-testid="new-year-celebration-overlay"]')).toBeNull();
     expect(onDismiss).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
@@ -310,17 +333,18 @@ describe('NewYearCelebrationOverlay (Android WebView shell & Web Preview)', () =
       );
     });
     const overlay = mountContainer.querySelector('[data-testid="new-year-celebration-overlay"]');
-    expect(overlay?.classList.contains('nyc-overlay--contained')).toBe(true);
+    expect(overlay?.classList.contains('cnc-ny-overlay--contained')).toBe(true);
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
+    finishManualExit();
     expect(mountContainer.querySelector('[data-testid="new-year-celebration-overlay"]')).toBeNull();
     expect(onDismissEsc).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('honors prefers-reduced-motion: reduce with ~2.2s gentle crossfade and zero confetti/swipe blade', () => {
+  it('honors prefers-reduced-motion: reduce with a single calm change', () => {
     mockReducedMotion(true);
     const onDismiss = vi.fn();
 
@@ -339,17 +363,17 @@ describe('NewYearCelebrationOverlay (Android WebView shell & Web Preview)', () =
 
     expect(overlay()?.getAttribute('data-reduced-motion')).toBe('true');
     expect(overlay()?.getAttribute('data-stage')).toBe('enter');
-    expect(mountContainer.querySelector('.nyc-confetti-layer')).toBeNull();
-    expect(mountContainer.querySelector('.nyc-swipe-blade')).toBeNull();
-    expect(mountContainer.querySelector('.nyc-reel-track')).toBeNull();
+    expect(status()).toBe('Farewell 2026');
+    paintFirstFrames();
 
-    // Crossfade to celebrate at 450ms
+    // The picture changes once
     act(() => {
       vi.advanceTimersByTime(NEW_YEAR_REDUCED_TIMINGS.celebrateAtMs);
     });
     expect(overlay()?.getAttribute('data-stage')).toBe('celebrate');
+    expect(status()).toBe('Welcome 2027');
+    expect(shownDigits()).toEqual(['2', '2', '7']);
 
-    // Exit at 1750ms
     act(() => {
       vi.advanceTimersByTime(
         NEW_YEAR_REDUCED_TIMINGS.exitAtMs - NEW_YEAR_REDUCED_TIMINGS.celebrateAtMs,
@@ -357,7 +381,6 @@ describe('NewYearCelebrationOverlay (Android WebView shell & Web Preview)', () =
     });
     expect(overlay()?.getAttribute('data-stage')).toBe('exit');
 
-    // Unmount at 2200ms
     act(() => {
       vi.advanceTimersByTime(
         NEW_YEAR_REDUCED_TIMINGS.unmountAtMs - NEW_YEAR_REDUCED_TIMINGS.exitAtMs,
@@ -386,6 +409,7 @@ describe('NewYearCelebrationOverlay (Android WebView shell & Web Preview)', () =
         />,
       );
     });
+    paintFirstFrames();
     expect(mockBridge.setStorage).toHaveBeenCalledWith('cnc_new_year_celebration_seen_2027', '1');
     expect(nativeStore.get('cnc_new_year_celebration_seen_2027')).toBe('1');
 

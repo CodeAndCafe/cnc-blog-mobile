@@ -678,10 +678,10 @@
     "connectionError": "Lost connection to the call room."
   },
   "newYear": {
-    "badge": "CODE & CAFE",
     "farewell": "Farewell {{oldYear}}",
-    "greeting": "Happy New Year {{newYear}}!",
-    "subtitle": "Brewing fresh ideas and stories with Code & Cafe",
+    "welcome": "Welcome {{newYear}}",
+    "greeting": "Happy New Year {{newYear}}",
+    "subtitle": "Wishing you a brilliant year with Code & Cafe",
     "skip": "Skip",
     "ariaLabel": "New Year {{newYear}} Celebration"
   }

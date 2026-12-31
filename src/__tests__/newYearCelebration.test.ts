@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
-  buildDigitReelSequence,
   computeYearTransition,
   getNewYearStorageKey,
   isNewYearsDay,
@@ -76,16 +75,6 @@ describe('Annual January 1st New Year Celebration logic, i18n parity & single-mo
     ]);
   });
 
-  it('builds a 10-step sequential odometer reel sequence landing cleanly on any target digit', () => {
-    for (let digit = 0; digit <= 9; digit += 1) {
-      const target = String(digit);
-      const reel = buildDigitReelSequence(target);
-      expect(reel).toHaveLength(10);
-      expect(reel[reel.length - 1]).toBe(target);
-      expect(new Set(reel).size).toBe(10);
-    }
-  });
-
   it('builds per-year storage keys and parses ?previewNewYear query parameters cleanly', () => {
     expect(getNewYearStorageKey(2027)).toBe(`${NEW_YEAR_STORAGE_KEY_PREFIX}2027`);
     expect(getNewYearStorageKey(2030)).toBe('cnc_new_year_celebration_seen_2030');
@@ -129,17 +118,18 @@ describe('Annual January 1st New Year Celebration logic, i18n parity & single-mo
 
     const viCopy = getNewYearCopy('vi', 2026, 2027);
     expect(viCopy.farewell).toBe('Tạm biệt 2026');
-    expect(viCopy.greeting).toBe('Chúc Mừng Năm Mới 2027!');
+    expect(viCopy.welcome).toBe('Chào 2027');
+    expect(viCopy.greeting).toBe('Chúc Mừng Năm Mới 2027');
     expect(viCopy.skip).toBe('Bỏ qua');
 
     const enCopy = getNewYearCopy('en', 2026, 2027);
     expect(enCopy.farewell).toBe('Farewell 2026');
-    expect(enCopy.greeting).toBe('Happy New Year 2027!');
+    expect(enCopy.greeting).toBe('Happy New Year 2027');
     expect(enCopy.skip).toBe('Skip');
 
     const jaCopy = getNewYearCopy('ja', 2026, 2027);
     expect(jaCopy.farewell).toBe('さようなら 2026');
-    expect(jaCopy.greeting).toBe('あけましておめでとう 2027！');
+    expect(jaCopy.greeting).toBe('あけましておめでとう 2027');
     expect(jaCopy.skip).toBe('スキップ');
   });
 

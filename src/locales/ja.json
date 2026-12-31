@@ -678,10 +678,10 @@
     "connectionError": "通話ルームへの接続が切れました。"
   },
   "newYear": {
-    "badge": "CODE & CAFE",
     "farewell": "さようなら {{oldYear}}",
-    "greeting": "あけましておめでとう {{newYear}}！",
-    "subtitle": "Code & Cafe と新しい一年をはじめましょう",
+    "welcome": "ようこそ {{newYear}}",
+    "greeting": "あけましておめでとう {{newYear}}",
+    "subtitle": "Code & Cafe と輝く一年の幕開けを",
     "skip": "スキップ",
     "ariaLabel": "新年 {{newYear}} のお祝い"
   }

@@ -1,8 +1,8 @@
 import type { LocaleCode } from '../shell/shellTypes';
 
 export interface NewYearLocaleTemplate {
-  badge: string;
   farewell: string;
+  welcome: string;
   greeting: string;
   subtitle: string;
   skip: string;
@@ -10,8 +10,8 @@ export interface NewYearLocaleTemplate {
 }
 
 export interface NewYearCopy {
-  badge: string;
   farewell: string;
+  welcome: string;
   greeting: string;
   subtitle: string;
   skip: string;
@@ -25,26 +25,26 @@ export interface NewYearCopy {
  */
 export const NEW_YEAR_LOCALE_TEMPLATES: Record<LocaleCode, NewYearLocaleTemplate> = {
   vi: {
-    badge: 'CODE & CAFE',
     farewell: 'Tạm biệt {{oldYear}}',
-    greeting: 'Chúc Mừng Năm Mới {{newYear}}!',
-    subtitle: 'Cùng Code & Cafe khởi đầu hành trình mới đầy cảm hứng',
+    welcome: 'Chào {{newYear}}',
+    greeting: 'Chúc Mừng Năm Mới {{newYear}}',
+    subtitle: 'Khởi đầu rực rỡ cùng Code & Cafe',
     skip: 'Bỏ qua',
     ariaLabel: 'Chào mừng năm mới {{newYear}}',
   },
   en: {
-    badge: 'CODE & CAFE',
     farewell: 'Farewell {{oldYear}}',
-    greeting: 'Happy New Year {{newYear}}!',
-    subtitle: 'Brewing fresh ideas and stories with Code & Cafe',
+    welcome: 'Welcome {{newYear}}',
+    greeting: 'Happy New Year {{newYear}}',
+    subtitle: 'Wishing you a brilliant year with Code & Cafe',
     skip: 'Skip',
     ariaLabel: 'New Year {{newYear}} Celebration',
   },
   ja: {
-    badge: 'CODE & CAFE',
     farewell: 'さようなら {{oldYear}}',
-    greeting: 'あけましておめでとう {{newYear}}！',
-    subtitle: 'Code & Cafe と新しい一年をはじめましょう',
+    welcome: 'ようこそ {{newYear}}',
+    greeting: 'あけましておめでとう {{newYear}}',
+    subtitle: 'Code & Cafe と輝く一年の幕開けを',
     skip: 'スキップ',
     ariaLabel: '新年 {{newYear}} のお祝い',
   },
@@ -63,8 +63,8 @@ export function getNewYearCopy(
 ): NewYearCopy {
   const tpl = NEW_YEAR_LOCALE_TEMPLATES[locale] ?? NEW_YEAR_LOCALE_TEMPLATES.vi;
   return {
-    badge: tpl.badge,
     farewell: interpolateYears(tpl.farewell, oldYear, newYear),
+    welcome: interpolateYears(tpl.welcome, oldYear, newYear),
     greeting: interpolateYears(tpl.greeting, oldYear, newYear),
     subtitle: tpl.subtitle,
     skip: tpl.skip,

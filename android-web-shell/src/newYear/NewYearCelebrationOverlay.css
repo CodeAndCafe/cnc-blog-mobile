@@ -1,824 +1,671 @@
-.nyc-overlay {
+/* =============================================================================
+   Annual January 1st intro overlay: "Eclipse"
+   The zero of the year is a total eclipse and an espresso cup seen from above.
+   Light runs around its rim and bursts once into a diamond flare while the last
+   digit changes like the date window of a watch.
+   Stages: enter -> sweep -> roll -> celebrate -> exit
+
+   Rules that keep it readable and smooth:
+   - Old and new text never share the DOM (see NewYearCelebrationView.tsx),
+     so no fill-mode or slow frame can stack one label on another.
+   - Entrance animations use `backwards`, never `both`: a kept final frame would
+     override the later exit styles.
+   - Text only moves by opacity and translate. Only text-free light scales.
+   - The light is a baked sprite (drawn by scripts/new-year-eclipse-art.html in
+     the cnc-blog-frontend repo, which this file mirrors). Live
+     conic gradients and masks froze the first frame for over half a second.
+   - Layers that light up later rest at opacity 0.004, not 0, so they are painted
+     while the backdrop fades in and not in the middle of the show.
+   - All motion is scoped to data-ny-reduced-motion='0'.
+   ============================================================================= */
+
+/* Only for the year. Android fonts have no matching hairline weight. */
+@font-face {
+  font-family: 'Inter New Year';
+  font-weight: 100 900;
+  font-display: block;
+  src: url('./inter-latin-wght-normal.woff2') format('woff2');
+}
+
+.cnc-ny-overlay {
+  /* Light theme: porcelain and champagne metal */
+  --ny-art: url('./eclipse-light.webp');
+  --ny-bg: #f3f2f0;
+  --ny-ink: #181614;
+  --ny-muted: #625b52;
+  --ny-digit: linear-gradient(168deg, #0f0e0d 22%, #4a443d 82%);
+  --ny-digit-new: linear-gradient(168deg, #6d4d22 18%, #a77c3f 84%);
+  --ny-line: rgba(24, 22, 20, 0.2);
+  --ny-deep: #120b07;
+  --ny-gold: #cda566;
+  --ny-light: #fff6e2;
+  --ny-light-edge: rgba(201, 152, 78, 0.85);
+  --ny-mote: #a98243;
+  --ny-grain: 0.05;
+  --ny-size: min(33vw, 41vh, 26rem);
+  --ny-silk: cubic-bezier(0.16, 1, 0.3, 1);
+
   position: fixed;
   inset: 0;
   z-index: 9999;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  isolation: isolate;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   overflow: hidden;
-  padding: calc(20px + max(var(--nyc-safe-top, 0px), env(safe-area-inset-top, 0px)))
-    calc(16px + env(safe-area-inset-right, 0px))
-    calc(24px + max(var(--nyc-safe-bottom, 0px), env(safe-area-inset-bottom, 0px)))
-    calc(16px + env(safe-area-inset-left, 0px));
-  user-select: none;
-  -webkit-user-select: none;
+  overscroll-behavior: contain;
+  padding: calc(
+      1rem + max(var(--ny-safe-top, 0px), env(safe-area-inset-top, 0px))
+    )
+    max(clamp(1.25rem, 3vw, 2.75rem), env(safe-area-inset-right))
+    calc(
+      1.25rem + max(var(--ny-safe-bottom, 0px), env(safe-area-inset-bottom, 0px))
+    )
+    max(clamp(1.25rem, 3vw, 2.75rem), env(safe-area-inset-left));
+  color: var(--ny-ink);
+  background: var(--ny-bg);
   font-family:
     -apple-system,
     BlinkMacSystemFont,
-    'SF Pro Display',
     'SF Pro Text',
     'Inter',
     'Segoe UI',
     Roboto,
     sans-serif;
-  opacity: 1;
-  transform: scale(1);
-  transition:
-    opacity 0.62s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.62s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: opacity, transform;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: cnc-ny-fade-in 260ms ease-out backwards;
 }
 
-.nyc-overlay--contained {
+.cnc-ny-overlay *,
+.cnc-ny-overlay *::before {
+  box-sizing: border-box;
+}
+
+/* Inside the phone frame of the web preview: size by the frame, not the window */
+.cnc-ny-overlay--contained {
+  --ny-size: min(33cqw, 41cqh, 26rem);
+
   position: absolute;
+  container-type: size;
 }
 
-.nyc-overlay--dark {
-  background:
-    radial-gradient(circle at 50% 42%, rgba(244, 198, 108, 0.16) 0%, rgba(16, 20, 38, 0.94) 54%, rgba(6, 8, 18, 0.98) 100%);
-  color: #f8f5ec;
+/* Dark theme: obsidian, platinum and candle light */
+.cnc-ny-overlay--dark {
+  --ny-art: url('./eclipse-dark.webp');
+  --ny-bg: #08080a;
+  --ny-ink: #f4f1ea;
+  --ny-muted: #a9a299;
+  --ny-digit: linear-gradient(168deg, #ffffff 16%, #cdbb9d 60%, #8f7a58 94%);
+  --ny-digit-new: linear-gradient(
+    168deg,
+    #fff6df 14%,
+    #e6c07c 56%,
+    #a87a38 94%
+  );
+  --ny-line: rgba(244, 241, 234, 0.2);
+  --ny-deep: #050404;
+  --ny-gold: #c6a268;
+  --ny-light: #ffffff;
+  --ny-light-edge: rgba(240, 200, 130, 0.9);
+  --ny-mote: #e2c48c;
+  --ny-grain: 0.045;
 }
 
-.nyc-overlay--light {
-  background:
-    radial-gradient(circle at 50% 42%, rgba(245, 196, 98, 0.24) 0%, rgba(251, 246, 236, 0.95) 56%, rgba(243, 234, 218, 0.98) 100%);
-  color: #211810;
+/* The words wait for a solid backdrop on the way in and leave before it on the
+   way out, so they never ghost over the text of the page underneath. */
+.cnc-ny-bar,
+.cnc-ny-stage {
+  animation: cnc-ny-fade-in 200ms ease-out 260ms backwards;
 }
 
-.nyc-overlay--enter {
-  animation: nyc-backdrop-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
+.cnc-ny-overlay[data-ny-stage='exit'] {
+  --ny-out: 220ms;
 
-.nyc-overlay--exit {
+  pointer-events: none;
   opacity: 0;
-  transform: scale(1.035);
+  animation: none;
+  transition: opacity calc(var(--ny-out) * 1.4) ease-out var(--ny-out);
+}
+
+.cnc-ny-overlay[data-ny-stage='exit'] :is(.cnc-ny-bar, .cnc-ny-stage) {
+  opacity: 0;
+  animation: none;
+  transition: opacity var(--ny-out) ease-out;
+}
+
+.cnc-ny-overlay[data-ny-stage='exit'][data-ny-reduced-motion='1'] {
+  --ny-out: 140ms;
+}
+
+.cnc-ny-overlay[data-ny-stage='exit'][data-ny-manual-exit='1'] {
+  --ny-out: 100ms;
+}
+
+.cnc-ny-overlay[data-ny-reduced-motion='1'][data-ny-stage='exit'][data-ny-manual-exit='1'] {
+  --ny-out: 46ms;
+}
+
+/* Sprite of 3 x 2 cells: corona, cup, comet / glint, dawn, backdrop.
+   Each drawing fills 496 of the 512 px of its cell. */
+.cnc-ny-backdrop,
+.cnc-ny-dawn,
+.cnc-ny-corona,
+.cnc-ny-cup::before,
+.cnc-ny-orbit,
+.cnc-ny-glint {
+  background-image: var(--ny-art);
+  background-size: 300% 200%;
+}
+
+/* Backdrop: warm light that arrives with the new year, then film grain */
+.cnc-ny-backdrop,
+.cnc-ny-dawn,
+.cnc-ny-grain {
+  position: absolute;
+  inset: -1%;
+  z-index: -2;
   pointer-events: none;
 }
 
-/* Top-right safe-area Skip button */
-.nyc-skip-btn {
-  position: absolute;
-  top: calc(14px + max(var(--nyc-safe-top, 0px), env(safe-area-inset-top, 0px)));
-  right: calc(14px + env(safe-area-inset-right, 0px));
-  z-index: 10;
-  appearance: none;
+.cnc-ny-backdrop {
+  background-position: 100% 100%;
+}
+
+.cnc-ny-dawn {
+  background-position: 50% 100%;
+  opacity: 0.004;
+  transition: opacity 1400ms ease-out;
+}
+
+.cnc-ny-overlay[data-ny-rolled='1'] .cnc-ny-dawn,
+.cnc-ny-overlay[data-ny-celebrated='1'] .cnc-ny-dawn {
+  opacity: 1;
+}
+
+.cnc-ny-grain {
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 1.4 -.2'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: var(--ny-grain);
+}
+
+/* Header */
+.cnc-ny-bar {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.cnc-ny-brand {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-height: 40px;
-  padding: 0 16px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  gap: 0.5rem;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.cnc-ny-skip-btn {
+  min-width: 4.75rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 1.25rem;
+  border: 1px solid var(--ny-line);
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--ny-ink);
+  font-family: inherit;
+  font-size: 0.8125rem;
+  font-weight: 450;
+  letter-spacing: 0.02em;
   cursor: pointer;
-  -webkit-backdrop-filter: blur(14px) saturate(160%);
-  backdrop-filter: blur(14px) saturate(160%);
-  transition:
-    transform 0.16s ease,
-    opacity 0.2s ease,
-    background-color 0.2s ease;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 200ms ease;
 }
 
-.nyc-overlay--dark .nyc-skip-btn {
-  color: rgba(252, 243, 222, 0.92);
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(247, 215, 140, 0.28);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+.cnc-ny-skip-btn:hover {
+  border-color: var(--ny-gold);
 }
 
-.nyc-overlay--light .nyc-skip-btn {
-  color: #3a2712;
-  background: rgba(255, 255, 255, 0.72);
-  border: 1px solid rgba(173, 121, 32, 0.28);
-  box-shadow: 0 4px 14px rgba(84, 56, 18, 0.12);
+.cnc-ny-skip-btn:focus-visible {
+  outline: 2px solid var(--ny-gold);
+  outline-offset: 3px;
 }
 
-.nyc-skip-btn:active {
-  transform: scale(0.95);
+.cnc-ny-brand svg {
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: none;
 }
 
-.nyc-skip-btn:focus-visible {
-  outline: 2px solid #f7d78c;
-  outline-offset: 2px;
+.cnc-ny-brand b {
+  color: #a85218;
+  font-weight: 600;
 }
 
-/* Ambient halo + golden shockwave */
-.nyc-ambient-glow {
-  position: absolute;
-  width: clamp(240px, 76vw, 480px);
-  height: clamp(240px, 76vw, 480px);
-  border-radius: 50%;
-  pointer-events: none;
-  opacity: 0.48;
-  transform: translate3d(0, -10px, 0) scale(0.92);
-  transition:
-    opacity 0.7s ease,
-    transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+.cnc-ny-overlay--dark .cnc-ny-brand b {
+  color: #e08a3c;
 }
 
-.nyc-overlay--dark .nyc-ambient-glow {
-  background: radial-gradient(
-    circle,
-    rgba(247, 215, 140, 0.34) 0%,
-    rgba(217, 146, 59, 0.12) 45%,
-    rgba(217, 146, 59, 0) 74%
-  );
-}
-
-.nyc-overlay--light .nyc-ambient-glow {
-  background: radial-gradient(
-    circle,
-    rgba(245, 184, 72, 0.36) 0%,
-    rgba(217, 130, 59, 0.12) 46%,
-    rgba(217, 130, 59, 0) 74%
-  );
-}
-
-.nyc-overlay--roll .nyc-ambient-glow,
-.nyc-overlay--celebrate .nyc-ambient-glow {
-  opacity: 0.95;
-  transform: translate3d(0, -10px, 0) scale(1.16);
-}
-
-.nyc-shockwave {
-  position: absolute;
-  width: clamp(180px, 54vw, 320px);
-  height: clamp(180px, 54vw, 320px);
-  border-radius: 50%;
-  pointer-events: none;
-  opacity: 0;
-  border: 2px solid rgba(247, 215, 140, 0.78);
-  box-shadow:
-    0 0 36px rgba(247, 215, 140, 0.45),
-    inset 0 0 24px rgba(247, 215, 140, 0.25);
-  transform: scale(0.42);
-}
-
-.nyc-overlay--light .nyc-shockwave {
-  border-color: rgba(196, 132, 24, 0.75);
-  box-shadow:
-    0 0 32px rgba(217, 152, 42, 0.36),
-    inset 0 0 20px rgba(217, 152, 42, 0.2);
-}
-
-.nyc-overlay--roll .nyc-shockwave,
-.nyc-overlay--celebrate .nyc-shockwave {
-  animation: nyc-shockwave-burst 1.15s cubic-bezier(0.16, 1, 0.3, 1) 0.55s both;
-}
-
-/* Confetti & sparks layer (100% GPU transform/opacity) */
-.nyc-confetti-layer {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.nyc-particle {
-  position: absolute;
-  width: var(--nyc-pw, 8px);
-  height: var(--nyc-ph, 14px);
-  border-radius: var(--nyc-pr, 3px);
-  background: var(--nyc-pc, #f7d78c);
-  opacity: 0;
-  transform: translate3d(0, 0, 0) rotate(0deg) scale(0.4);
-  will-change: transform, opacity;
-}
-
-.nyc-particle--spark {
-  border-radius: 50%;
-  box-shadow: 0 0 10px var(--nyc-pc, #f7d78c);
-}
-
-.nyc-overlay--roll .nyc-particle,
-.nyc-overlay--celebrate .nyc-particle {
-  animation: nyc-confetti-burst var(--nyc-pdur, 1.85s) cubic-bezier(0.16, 1, 0.3, 1) var(--nyc-pdelay, 0.6s) both;
-}
-
-/* Center stage */
-.nyc-stage {
-  position: relative;
-  z-index: 4;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  max-width: 480px;
-  gap: clamp(14px, 3.4vw, 22px);
+/* One centered axis with a lot of air */
+.cnc-ny-stage {
+  place-self: center;
+  display: grid;
+  justify-items: center;
+  max-width: 100%;
+  padding-bottom: 3vh;
   text-align: center;
 }
 
-.nyc-brand-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 14px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  animation: nyc-fade-up 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.nyc-overlay--dark .nyc-brand-pill {
-  color: #f7d78c;
-  background: rgba(247, 215, 140, 0.1);
-  border: 1px solid rgba(247, 215, 140, 0.28);
-}
-
-.nyc-overlay--light .nyc-brand-pill {
-  color: #8b5a14;
-  background: rgba(201, 144, 42, 0.12);
-  border: 1px solid rgba(176, 121, 24, 0.3);
-}
-
-.nyc-brand-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-
-/* Farewell pill */
-.nyc-farewell-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 28px;
-  padding: 4px 14px;
-  border-radius: 999px;
-  font-size: clamp(12.5px, 3.4vw, 14.5px);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  opacity: 0.92;
-  transform: translate3d(0, 0, 0);
-  transition:
-    opacity 0.45s ease,
-    transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
-  animation: nyc-fade-up 0.55s cubic-bezier(0.22, 1, 0.36, 1) 0.1s both;
-}
-
-.nyc-overlay--dark .nyc-farewell-pill {
-  color: rgba(245, 236, 215, 0.84);
-  background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-}
-
-.nyc-overlay--light .nyc-farewell-pill {
-  color: #6b4e24;
-  background: rgba(255, 255, 255, 0.65);
-  border: 1px solid rgba(168, 122, 42, 0.22);
-}
-
-.nyc-overlay--celebrate .nyc-farewell-pill {
-  opacity: 0.32;
-  transform: translate3d(0, -6px, 0) scale(0.95);
-}
-
-/* Year digit row + kinetic swipe blade */
-.nyc-year-row {
-  position: relative;
+/* Fixed height: the line is empty for a moment and nothing may shift */
+.cnc-ny-status {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: clamp(8px, 2.5vw, 15px);
-  padding: 8px 4px;
-  perspective: 820px;
+  height: 1.6em;
+  color: var(--ny-muted);
+  font-size: clamp(0.9375rem, 0.85rem + 0.35vw, 1.125rem);
+  font-weight: 400;
+  letter-spacing: 0.03em;
 }
 
-.nyc-swipe-blade {
-  position: absolute;
-  top: -12%;
-  bottom: -12%;
-  left: -18%;
-  width: 28%;
-  z-index: 8;
-  pointer-events: none;
-  opacity: 0;
-  border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    rgba(247, 215, 140, 0) 0%,
-    rgba(255, 235, 179, 0.5) 45%,
-    rgba(255, 249, 224, 0.96) 56%,
-    rgba(245, 180, 65, 0.72) 72%,
-    rgba(245, 180, 65, 0) 100%
-  );
-  filter: blur(1.5px);
-  transform: translate3d(-40%, 0, 0) skewX(-18deg);
-  will-change: transform, opacity;
+.cnc-ny-line {
+  white-space: nowrap;
 }
 
-.nyc-overlay--sweep .nyc-swipe-blade,
-.nyc-overlay--roll .nyc-swipe-blade {
-  animation: nyc-blade-sweep 0.88s cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-/* Metallic split-flap digit card */
-.nyc-digit-card {
-  position: relative;
-  width: clamp(60px, 19.2vw, 96px);
-  height: clamp(86px, 26.5vw, 134px);
-  border-radius: clamp(14px, 3.6vw, 20px);
+/* The year */
+.cnc-ny-year {
   display: flex;
   align-items: center;
-  justify-content: center;
-  overflow: hidden;
+  font-family: 'Inter New Year', sans-serif;
+  font-size: var(--ny-size);
+  font-weight: 200;
   font-variant-numeric: tabular-nums;
-  font-feature-settings: 'tnum' 1;
-  font-size: clamp(2.65rem, 12.2vw, 4.7rem);
-  font-weight: 800;
-  line-height: 1;
-  letter-spacing: -0.02em;
-  transform-style: preserve-3d;
-  animation: nyc-card-enter 0.65s cubic-bezier(0.22, 1, 0.36, 1) calc(var(--nyc-idx, 0) * 60ms) both;
-  transition:
-    box-shadow 0.45s ease,
-    border-color 0.45s ease,
-    transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  line-height: 1.16;
 }
 
-.nyc-overlay--dark .nyc-digit-card {
-  background: linear-gradient(
-    180deg,
-    rgba(35, 39, 62, 0.94) 0%,
-    rgba(19, 22, 38, 0.98) 49.5%,
-    rgba(13, 15, 28, 0.99) 50.5%,
-    rgba(25, 28, 46, 0.95) 100%
+.cnc-ny-slot {
+  position: relative;
+  width: 0.62em;
+  height: 1.16em;
+  overflow: hidden;
+}
+
+.cnc-ny-digit {
+  display: block;
+  background: var(--ny-digit);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-align: center;
+  user-select: none;
+}
+
+.cnc-ny-digit--new {
+  background-image: var(--ny-digit-new);
+}
+
+/* Feathered edges, like a recessed date window */
+.cnc-ny-slot[data-ny-changed='true'] {
+  -webkit-mask-image: linear-gradient(
+    transparent 4%,
+    #000 20%,
+    #000 80%,
+    transparent 96%
   );
-  border: 1px solid rgba(247, 215, 140, 0.24);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
-    0 18px 40px -10px rgba(0, 0, 0, 0.72),
-    0 0 0 1px rgba(255, 255, 255, 0.04);
-}
-
-.nyc-overlay--light .nyc-digit-card {
-  background: linear-gradient(
-    180deg,
-    rgba(255, 253, 248, 0.98) 0%,
-    rgba(248, 240, 224, 0.98) 49.5%,
-    rgba(240, 229, 206, 0.98) 50.5%,
-    rgba(252, 247, 236, 0.98) 100%
+  mask-image: linear-gradient(
+    transparent 4%,
+    #000 20%,
+    #000 80%,
+    transparent 96%
   );
-  border: 1px solid rgba(181, 128, 34, 0.34);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.95),
-    inset 0 -1px 0 rgba(140, 96, 22, 0.16),
-    0 16px 34px -10px rgba(96, 65, 18, 0.22);
 }
 
-/* Split-flap mechanical center hinge */
-.nyc-digit-card::after {
+/* The eclipse */
+.cnc-ny-slot--eclipse {
+  display: grid;
+  place-items: center;
+  width: 0.8em;
+  overflow: visible;
+}
+
+.cnc-ny-cup,
+.cnc-ny-orbit,
+.cnc-ny-diamond {
+  grid-area: 1 / 1;
+}
+
+/* A plain disc that the drawing covers: the zero is there even if the image is
+   late or blocked */
+.cnc-ny-cup {
+  position: relative;
+  width: 0.7em;
+  height: 0.7em;
+  border: 1px solid var(--ny-gold);
+  border-radius: 50%;
+  background: var(--ny-deep);
+}
+
+.cnc-ny-cup::before {
   content: '';
   position: absolute;
-  left: 0;
-  right: 0;
   top: 50%;
-  height: 1.5px;
-  z-index: 4;
-  pointer-events: none;
-  transform: translateY(-50%);
+  left: 50%;
+  width: 0.743em;
+  height: 0.743em;
+  margin: -0.3715em 0 0 -0.3715em;
+  background-position: 50% 0;
 }
 
-.nyc-overlay--dark .nyc-digit-card::after {
+.cnc-ny-corona {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: -1;
+  width: 4.13em;
+  height: 4.13em;
+  margin: -2.065em 0 0 -2.065em;
+  background-position: 0 0;
+  opacity: 0.3;
+  pointer-events: none;
+  transition: opacity 1200ms ease-out;
+}
+
+.cnc-ny-overlay[data-ny-rolled='1'] .cnc-ny-corona,
+.cnc-ny-overlay[data-ny-celebrated='1'] .cnc-ny-corona {
+  opacity: 1;
+}
+
+/* A comet of light that travels the rim; only the box rotates */
+.cnc-ny-orbit {
+  width: 0.747em;
+  height: 0.747em;
+  background-position: 100% 0;
+  opacity: 0.004;
+}
+
+/* Diamond ring at two o'clock */
+.cnc-ny-diamond {
+  position: relative;
+  width: 0.72em;
+  height: 0.72em;
+  pointer-events: none;
+}
+
+.cnc-ny-glint,
+.cnc-ny-streak {
+  position: absolute;
+  top: 25.5%;
+  left: 92.4%;
+  opacity: 0.004;
+}
+
+.cnc-ny-glint {
+  width: 0.58em;
+  height: 0.58em;
+  margin: -0.29em 0 0 -0.29em;
+  background-position: 0 100%;
+}
+
+.cnc-ny-streak {
+  width: 7em;
+  height: max(1.5px, 0.008em);
+  margin: max(-0.75px, -0.004em) 0 0 -3.5em;
   background: linear-gradient(
     90deg,
-    rgba(0, 0, 0, 0.2) 0%,
-    rgba(0, 0, 0, 0.65) 50%,
-    rgba(0, 0, 0, 0.2) 100%
+    transparent 0%,
+    var(--ny-light-edge) 42%,
+    var(--ny-light) 50%,
+    var(--ny-light-edge) 58%,
+    transparent 100%
   );
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-.nyc-overlay--light .nyc-digit-card::after {
-  background: linear-gradient(
-    90deg,
-    rgba(138, 96, 24, 0.08) 0%,
-    rgba(138, 96, 24, 0.26) 50%,
-    rgba(138, 96, 24, 0.08) 100%
-  );
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.7);
+.cnc-ny-overlay[data-ny-rolled='1'] .cnc-ny-glint,
+.cnc-ny-overlay[data-ny-celebrated='1'] .cnc-ny-glint {
+  opacity: 0.86;
 }
 
-/* Illuminated golden border during sweep / roll / celebrate */
-.nyc-overlay--sweep .nyc-digit-card[data-changed='false'],
-.nyc-overlay--roll .nyc-digit-card,
-.nyc-overlay--celebrate .nyc-digit-card {
-  border-color: rgba(247, 215, 140, 0.62);
+/* Greeting */
+.cnc-ny-greeting-block {
+  margin-top: clamp(0.25rem, 1.6vh, 1rem);
+  visibility: hidden;
 }
 
-.nyc-overlay--dark.nyc-overlay--celebrate .nyc-digit-card,
-.nyc-overlay--dark.nyc-overlay--roll .nyc-digit-card[data-changed='true'] {
-  box-shadow:
-    inset 0 1px 0 rgba(255, 245, 214, 0.35),
-    0 18px 42px -10px rgba(0, 0, 0, 0.76),
-    0 0 28px -4px rgba(247, 215, 140, 0.34);
+.cnc-ny-overlay[data-ny-celebrated='1'] .cnc-ny-greeting-block {
+  visibility: visible;
 }
 
-.nyc-overlay--light.nyc-overlay--celebrate .nyc-digit-card,
-.nyc-overlay--light.nyc-overlay--roll .nyc-digit-card[data-changed='true'] {
-  border-color: rgba(196, 134, 24, 0.72);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    0 18px 36px -10px rgba(132, 86, 16, 0.28),
-    0 0 24px -4px rgba(217, 152, 42, 0.32);
+.cnc-ny-title {
+  margin: 0;
+  font-size: clamp(1.5rem, 1rem + 1.9vw, 2.75rem);
+  font-weight: 300;
+  line-height: 1.35;
+  letter-spacing: -0.02em;
+  word-break: keep-all;
+  text-wrap: balance;
 }
 
-/* Metallic sheen sweep across all cards */
-.nyc-card-sheen {
+.cnc-ny-subtitle {
+  margin: 0.4rem 0 0;
+  color: var(--ny-muted);
+  font-size: clamp(0.9375rem, 0.85rem + 0.35vw, 1.125rem);
+  font-weight: 400;
+  line-height: 1.55;
+  text-wrap: balance;
+}
+
+.cnc-ny-overlay--contained .cnc-ny-title {
+  font-size: 1.5rem;
+}
+
+/* Gold dust along the outer frame */
+.cnc-ny-dust {
   position: absolute;
-  inset: -20%;
-  z-index: 5;
+  inset: 0;
+  z-index: -1;
   pointer-events: none;
-  opacity: 0;
-  background: linear-gradient(
-    115deg,
-    rgba(255, 255, 255, 0) 28%,
-    rgba(255, 242, 204, 0.42) 48%,
-    rgba(255, 255, 255, 0.65) 52%,
-    rgba(255, 242, 204, 0) 70%
-  );
-  transform: translate3d(-120%, 0, 0);
 }
 
-.nyc-overlay--roll .nyc-card-sheen,
-.nyc-overlay--celebrate .nyc-card-sheen {
-  animation: nyc-sheen-sweep 0.95s cubic-bezier(0.22, 1, 0.36, 1) calc(0.65s + var(--nyc-idx, 0) * 65ms) both;
-}
-
-/* Metallic digit typography */
-.nyc-digit-glyph {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 100%;
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
-}
-
-.nyc-overlay--dark .nyc-digit-glyph {
-  background-image: linear-gradient(
-    180deg,
-    #fffdf7 0%,
-    #f7df9c 44%,
-    #e5b351 64%,
-    #f8e6b4 100%
-  );
-}
-
-.nyc-overlay--light .nyc-digit-glyph {
-  background-image: linear-gradient(
-    180deg,
-    #4c300c 0%,
-    #8c5612 46%,
-    #b87318 70%,
-    #5d3a0e 100%
-  );
-}
-
-.nyc-digit-glyph--old {
+.cnc-ny-mote {
   position: absolute;
-  inset: 0;
-  z-index: 2;
-  will-change: transform, opacity;
-}
-
-.nyc-overlay--dark .nyc-digit-glyph--old {
-  background-image: linear-gradient(
-    180deg,
-    #e2e5f0 0%,
-    #b5bdd4 56%,
-    #8b95b3 100%
-  );
-}
-
-.nyc-overlay--light .nyc-digit-glyph--old {
-  background-image: linear-gradient(
-    180deg,
-    #5b544c 0%,
-    #7b7166 56%,
-    #46403a 100%
-  );
-}
-
-/* Stage 2: Physically fling old digit off-screen with tilt & motion trail */
-.nyc-overlay--sweep .nyc-digit-glyph--old,
-.nyc-overlay--roll .nyc-digit-glyph--old,
-.nyc-overlay--celebrate .nyc-digit-glyph--old,
-.nyc-overlay--exit .nyc-digit-glyph--old {
-  animation: nyc-old-digit-fling 0.72s cubic-bezier(0.4, 0, 0.2, 1) calc(var(--nyc-change-order, 0) * 90ms) forwards;
-}
-
-/* Stage 3: 3D perspective slot-reel drum spinning into new digit */
-.nyc-reel-viewport {
-  position: absolute;
-  inset: 0;
-  z-index: 3;
-  overflow: hidden;
+  border-radius: 50%;
+  background: var(--ny-mote);
   opacity: 0;
-  transform: rotateX(-24deg) scale(0.94);
-  transform-origin: center center;
-  will-change: transform, opacity;
 }
 
-.nyc-overlay--roll .nyc-reel-viewport,
-.nyc-overlay--celebrate .nyc-reel-viewport,
-.nyc-overlay--exit .nyc-reel-viewport {
-  opacity: 1;
-  animation: nyc-reel-drum-settle 1.18s cubic-bezier(0.16, 1, 0.3, 1) calc(var(--nyc-change-order, 0) * 110ms) forwards;
+/* Choreography */
+.cnc-ny-overlay[data-ny-reduced-motion='0'][data-ny-swept='0'] .cnc-ny-digit {
+  animation: cnc-ny-settle 1100ms var(--ny-silk)
+    calc(260ms + var(--ny-digit-index, 0) * 90ms) backwards;
 }
 
-.nyc-reel-track {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 1000%;
-  transform: translate3d(0, 0%, 0);
-  will-change: transform;
+.cnc-ny-overlay[data-ny-reduced-motion='0'] .cnc-ny-cup {
+  animation: cnc-ny-fade-in 900ms ease-out 350ms backwards;
 }
 
-.nyc-overlay--roll .nyc-reel-track,
-.nyc-overlay--celebrate .nyc-reel-track,
-.nyc-overlay--exit .nyc-reel-track {
-  animation: nyc-reel-spin 1.18s cubic-bezier(0.16, 1.06, 0.28, 1) calc(var(--nyc-change-order, 0) * 110ms) forwards;
+.cnc-ny-overlay[data-ny-reduced-motion='0'] .cnc-ny-line {
+  animation: cnc-ny-settle 800ms var(--ny-silk) backwards;
 }
 
-.nyc-reel-cell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 10%;
-  flex-shrink: 0;
+.cnc-ny-overlay[data-ny-reduced-motion='0'] .cnc-ny-line--farewell {
+  animation-delay: 420ms;
 }
 
-/* Stage 4: Localized Greeting & Subtitle */
-.nyc-greeting-block {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  min-height: 82px;
-  padding: 0 10px;
-  opacity: 0;
-  transform: translate3d(0, 14px, 0) scale(0.97);
-  transition:
-    opacity 0.58s cubic-bezier(0.22, 1, 0.36, 1),
-    transform 0.58s cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: opacity, transform;
+.cnc-ny-overlay[data-ny-swept='1'] .cnc-ny-line--farewell {
+  animation: cnc-ny-fade-out 320ms ease-out forwards;
 }
 
-.nyc-overlay--celebrate .nyc-greeting-block,
-.nyc-overlay--exit .nyc-greeting-block {
-  opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
+.cnc-ny-overlay[data-ny-reduced-motion='0'] .cnc-ny-orbit {
+  animation: cnc-ny-orbit 1650ms cubic-bezier(0.5, 0, 0.2, 1) 850ms;
 }
 
-.nyc-greeting-title {
-  margin: 0;
-  font-size: clamp(1.35rem, 6vw, 2.05rem);
-  font-weight: 800;
-  line-height: 1.22;
-  letter-spacing: -0.015em;
-  background-clip: text;
-  -webkit-background-clip: text;
-  color: transparent;
-  -webkit-text-fill-color: transparent;
+.cnc-ny-overlay[data-ny-reduced-motion='0'] .cnc-ny-corona {
+  animation: cnc-ny-breathe 7s ease-out;
 }
 
-.nyc-overlay--dark .nyc-greeting-title {
-  background-image: linear-gradient(90deg, #fff6df 0%, #f7d78c 48%, #ffebb8 100%);
+.cnc-ny-overlay[data-ny-swept='1']
+  .cnc-ny-slot[data-ny-changed='true']
+  .cnc-ny-digit {
+  animation: cnc-ny-wheel-out 460ms cubic-bezier(0.6, 0, 0.9, 0.5)
+    calc(var(--ny-change-order, 0) * 50ms) forwards;
 }
 
-.nyc-overlay--light .nyc-greeting-title {
-  background-image: linear-gradient(90deg, #5e380a 0%, #b06e14 50%, #6d410c 100%);
+.cnc-ny-overlay[data-ny-rolled='1']
+  .cnc-ny-slot[data-ny-changed='true']
+  .cnc-ny-digit {
+  animation: cnc-ny-wheel-in 900ms var(--ny-silk)
+    calc(var(--ny-change-order, 0) * 70ms) backwards;
 }
 
-.nyc-greeting-subtitle {
-  margin: 0;
-  max-width: 340px;
-  font-size: clamp(13px, 3.6vw, 15px);
-  font-weight: 500;
-  line-height: 1.48;
+.cnc-ny-overlay[data-ny-rolled='1'] .cnc-ny-glint {
+  animation: cnc-ny-flash 1500ms ease-out;
 }
 
-.nyc-overlay--dark .nyc-greeting-subtitle {
-  color: rgba(242, 236, 224, 0.78);
+.cnc-ny-overlay[data-ny-rolled='1'] .cnc-ny-streak {
+  animation: cnc-ny-streak 1900ms ease-out;
 }
 
-.nyc-overlay--light .nyc-greeting-subtitle {
-  color: rgba(58, 42, 22, 0.78);
+.cnc-ny-overlay[data-ny-rolled='1'] .cnc-ny-mote {
+  animation: cnc-ny-drift var(--ny-dur, 2800ms) ease-out var(--ny-delay, 0ms)
+    backwards;
 }
 
-/* Reduced motion mode */
-.nyc-overlay--reduced-motion .nyc-swipe-blade,
-.nyc-overlay--reduced-motion .nyc-shockwave,
-.nyc-overlay--reduced-motion .nyc-confetti-layer,
-.nyc-overlay--reduced-motion .nyc-card-sheen {
-  display: none;
+.cnc-ny-overlay[data-ny-reduced-motion='0'][data-ny-celebrated='1']
+  .cnc-ny-title {
+  animation: cnc-ny-settle 900ms var(--ny-silk) 140ms backwards;
 }
 
-.nyc-overlay--reduced-motion,
-.nyc-overlay--reduced-motion .nyc-digit-card,
-.nyc-overlay--reduced-motion .nyc-brand-pill,
-.nyc-overlay--reduced-motion .nyc-farewell-pill,
-.nyc-overlay--reduced-motion .nyc-greeting-block {
-  animation: none;
+.cnc-ny-overlay[data-ny-reduced-motion='0'][data-ny-celebrated='1']
+  .cnc-ny-subtitle {
+  animation: cnc-ny-settle 900ms var(--ny-silk) 320ms backwards;
 }
 
-.nyc-overlay--reduced-motion.nyc-overlay--exit {
-  transform: none;
-  transition: opacity 0.35s ease;
+/* Reduced motion: the picture changes once, with a plain fade on new content */
+.cnc-ny-overlay[data-ny-reduced-motion='1'][data-ny-celebrated='1']
+  :is(.cnc-ny-line, .cnc-ny-digit--new, .cnc-ny-title, .cnc-ny-subtitle) {
+  animation: cnc-ny-fade-in 280ms ease-out backwards;
 }
 
-.nyc-reduced-digit {
-  transition: opacity 0.35s ease;
-}
-
-/* Keyframes */
-@keyframes nyc-backdrop-in {
+@keyframes cnc-ny-fade-in {
   from {
+    opacity: 0.004;
+  }
+}
+
+@keyframes cnc-ny-fade-out {
+  to {
     opacity: 0;
   }
-  to {
-    opacity: 1;
-  }
 }
 
-@keyframes nyc-fade-up {
+@keyframes cnc-ny-settle {
   from {
-    opacity: 0;
-    transform: translate3d(0, 10px, 0);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
+    opacity: 0.004;
+    transform: translate3d(0, 14px, 0);
   }
 }
 
-@keyframes nyc-card-enter {
-  from {
-    opacity: 0;
-    transform: translate3d(0, 18px, 0) scale(0.92);
-  }
-  to {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-}
-
-@keyframes nyc-blade-sweep {
+@keyframes cnc-ny-orbit {
   0% {
     opacity: 0;
-    transform: translate3d(-60%, 0, 0) skewX(-18deg);
+    transform: rotate(-330deg);
   }
   18% {
     opacity: 1;
   }
-  82% {
-    opacity: 0.92;
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(420%, 0, 0) skewX(-18deg);
-  }
-}
-
-@keyframes nyc-old-digit-fling {
-  0% {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) rotate(0deg) scale(1);
-    filter: blur(0px);
-  }
-  28% {
-    opacity: 0.92;
-    transform: translate3d(12px, -10px, 0) rotate(9deg) scale(1.04);
-    filter: blur(0.6px);
-  }
-  100% {
-    opacity: 0;
-    transform: translate3d(115%, -68%, 0) rotate(32deg) scale(0.72);
-    filter: blur(3px);
-  }
-}
-
-@keyframes nyc-reel-drum-settle {
-  0% {
-    opacity: 0;
-    transform: rotateX(-28deg) scale(0.94);
-  }
-  18% {
-    opacity: 1;
-    transform: rotateX(12deg) scale(1.02);
-  }
-  78% {
-    opacity: 1;
-    transform: rotateX(-4deg) scale(1.03);
-  }
-  100% {
-    opacity: 1;
-    transform: rotateX(0deg) scale(1);
-  }
-}
-
-@keyframes nyc-reel-spin {
-  0% {
-    transform: translate3d(0, 0%, 0);
-  }
-  82% {
-    transform: translate3d(0, -91.6%, 0);
-  }
-  92% {
-    transform: translate3d(0, -89.4%, 0);
-  }
-  100% {
-    transform: translate3d(0, -90%, 0);
-  }
-}
-
-@keyframes nyc-shockwave-burst {
-  0% {
-    opacity: 0;
-    transform: scale(0.45);
-  }
-  22% {
-    opacity: 0.85;
-  }
-  100% {
-    opacity: 0;
-    transform: scale(2.15);
-  }
-}
-
-@keyframes nyc-sheen-sweep {
-  0% {
-    opacity: 0;
-    transform: translate3d(-120%, 0, 0);
-  }
-  25% {
+  88% {
     opacity: 1;
   }
   100% {
     opacity: 0;
-    transform: translate3d(140%, 0, 0);
+    transform: rotate(60deg);
   }
 }
 
-@keyframes nyc-confetti-burst {
+@keyframes cnc-ny-wheel-out {
+  to {
+    transform: translate3d(0, -100%, 0);
+  }
+}
+
+@keyframes cnc-ny-wheel-in {
+  from {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
+@keyframes cnc-ny-breathe {
+  from {
+    transform: rotate(-9deg);
+  }
+  to {
+    transform: rotate(7deg);
+  }
+}
+
+@keyframes cnc-ny-flash {
   0% {
     opacity: 0;
-    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.35);
+    transform: scale(0.4);
   }
   14% {
     opacity: 1;
+    transform: scale(1.9);
   }
-  75% {
-    opacity: 0.92;
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes cnc-ny-streak {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.1);
+  }
+  16% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes cnc-ny-drift {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0);
+  }
+  30% {
+    opacity: 0.9;
   }
   100% {
     opacity: 0;
-    transform: translate3d(var(--nyc-tx, 0px), var(--nyc-ty, -120px), 0) rotate(var(--nyc-rot, 240deg)) scale(0.95);
+    transform: translate3d(var(--ny-drift-x), var(--ny-drift-y), 0);
   }
 }
 
+/* Short landscape phones */
+@media (orientation: landscape) and (max-height: 500px) {
+  .cnc-ny-overlay {
+    --ny-size: min(24vw, 36vh);
+  }
+
+  .cnc-ny-stage {
+    padding-bottom: 0;
+  }
+
+  .cnc-ny-title {
+    font-size: 1.375rem;
+  }
+
+  .cnc-ny-subtitle {
+    margin-top: 0;
+  }
+}
+
+/* Safety net if the preference flips on while the overlay is open */
 @media (prefers-reduced-motion: reduce) {
-  .nyc-swipe-blade,
-  .nyc-shockwave,
-  .nyc-confetti-layer,
-  .nyc-card-sheen {
+  .cnc-ny-mote,
+  .cnc-ny-orbit {
     display: none;
-  }
-
-  .nyc-overlay,
-  .nyc-digit-card,
-  .nyc-brand-pill,
-  .nyc-farewell-pill,
-  .nyc-greeting-block {
-    animation: none !important;
-  }
-}
-
-@media (max-width: 360px) {
-  .nyc-year-row {
-    gap: 7px;
-  }
-
-  .nyc-digit-card {
-    width: 64px;
-    height: 92px;
-    border-radius: 14px;
-    font-size: 2.8rem;
   }
 }

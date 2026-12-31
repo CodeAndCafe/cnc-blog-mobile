@@ -64,23 +64,6 @@ export function computeYearTransition(newYear: number): YearTransition {
   };
 }
 
-/**
- * Builds a deterministic 10-digit odometer reel sequence ending on `newDigit`.
- * Example: for '7' -> ['8', '9', '0', '1', '2', '3', '4', '5', '6', '7'].
- */
-export function buildDigitReelSequence(newDigit: string): string[] {
-  const parsed = Number.parseInt(newDigit, 10);
-  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 9) {
-    return ['1', '2', '3', '4', '5', '6', '7', '8', '9', newDigit];
-  }
-  const start = (parsed + 1) % 10;
-  const sequence: string[] = [];
-  for (let step = 0; step < 10; step += 1) {
-    sequence.push(String((start + step) % 10));
-  }
-  return sequence;
-}
-
 export function isValidPreviewYear(year: unknown): year is number {
   return (
     typeof year === 'number' &&
