@@ -14,6 +14,7 @@ import type {
   IPostItem,
 } from '../../types/models';
 import { collectPresenceEntriesFromConversations } from './bootHelpers';
+import { dropDisconnectedHistory } from './chatSnapshotCache';
 import {
   mergeConversationList,
   mergeMessagesWithOptimisticReconciliation,
@@ -23,6 +24,7 @@ import type { RefreshChatConversationsOptions } from './types';
 
 export interface UseAppChatStreamParams {
   token: string | null;
+  unconfirmedThreadsRef: { current: Set<string> };
   startupReady: boolean;
   userIdRef: { current: string | null };
   presenceSessionIdRef: { current: string };
@@ -72,6 +74,7 @@ export interface UseAppChatStreamParams {
 
 export function useAppChatStream({
   token,
+  unconfirmedThreadsRef,
   startupReady,
   userIdRef,
   presenceSessionIdRef,
@@ -125,7 +128,9 @@ export function useAppChatStream({
     let cancelled = false;
     let hasConnectedOnce = false;
     const threadResyncInFlight = new Set<string>();
-    setChatMessagesByConversation({});
+    const needsThreadLoad = (convId: string) =>
+      chatMessagesRef.current[convId] === undefined ||
+      unconfirmedThreadsRef.current.has(convId);
 
     void loadChatConversations(token);
 
@@ -142,10 +147,17 @@ export function useAppChatStream({
           if (msgRes.conversation.id) {
             setChatConversations((prev) => mergeConversationList(prev, msgRes.conversation));
           }
+          // Confirmed threads keep their loaded history, because the thread's pagination
+          // cursor continues from it.
+          const wasUnconfirmed = unconfirmedThreadsRef.current.delete(convId);
           setChatMessagesByConversation((prev) => ({
             ...prev,
             [convId]: mergeMessagesWithOptimisticReconciliation(
-              prev[convId] ?? [],
+              dropDisconnectedHistory(
+                prev[convId] ?? [],
+                msgRes.messages,
+                wasUnconfirmed && msgRes.hasMore,
+              ),
               msgRes.messages,
               userIdRef.current,
             ),
@@ -217,7 +229,7 @@ export function useAppChatStream({
           }
         } else {
           const activeConvId = activeChatConversationIdRef.current;
-          if (activeConvId && chatMessagesRef.current[activeConvId] === undefined) {
+          if (activeConvId && needsThreadLoad(activeConvId)) {
             resyncThreadMessages(activeConvId);
           }
         }
@@ -274,7 +286,7 @@ export function useAppChatStream({
           setChatConnected(connected);
           if (connected) {
             const activeConvId = activeChatConversationIdRef.current;
-            if (activeConvId && chatMessagesRef.current[activeConvId] === undefined) {
+            if (activeConvId && needsThreadLoad(activeConvId)) {
               resyncThreadMessages(activeConvId);
             }
           }
@@ -290,7 +302,7 @@ export function useAppChatStream({
           void loadChatConversations(token, { force: true });
         }
         const activeConvId = activeChatConversationIdRef.current;
-        if (activeConvId && (hasConnectedOnce || chatMessagesRef.current[activeConvId] === undefined)) {
+        if (activeConvId && (hasConnectedOnce || needsThreadLoad(activeConvId))) {
           resyncThreadMessages(activeConvId);
         }
         if (hasConnectedOnce) {
@@ -358,6 +370,7 @@ export function useAppChatStream({
     setPresenceByUserId,
     setTotalUnreadChat,
     syncConversationNicknamesToMessages,
+    unconfirmedThreadsRef,
     updateChatMessageReactions,
     userIdRef,
   ]);

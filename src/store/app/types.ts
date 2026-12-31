@@ -122,7 +122,11 @@ export interface AppContextValue {
     messageId: string,
     reactions: IChatReactionSummary[],
   ) => void;
-  setConversationMessages: (conversationId: string, messages: IChatMessage[]) => void;
+  setConversationMessages: (
+    conversationId: string,
+    messages: IChatMessage[],
+    options?: { latestPageHasMore?: boolean },
+  ) => void;
   forwardModalPost: IPostItem | null;
   forwardModalHint: string | null;
   openForwardPost: (post: IPostItem, hint?: string | null) => void;

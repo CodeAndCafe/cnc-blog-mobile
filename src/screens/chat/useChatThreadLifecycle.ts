@@ -128,7 +128,11 @@ export interface UseChatThreadLifecycleOptions {
   registerBackHandler: (id: string, priority: number, handler: () => boolean) => () => void;
   refreshChatConversations: (options?: RefreshChatConversationsOptions) => Promise<void>;
   upsertChatConversation: (conv: IChatConversation) => void;
-  setConversationMessages: (conversationId: string, messages: IChatMessage[]) => void;
+  setConversationMessages: (
+    conversationId: string,
+    messages: IChatMessage[],
+    options?: { latestPageHasMore?: boolean },
+  ) => void;
   markChatRead: (conversationId: string) => Promise<void>;
 }
 
@@ -332,7 +336,7 @@ export function useChatThreadLifecycle({
           if (res.conversation.id) {
             upsertChatConversation(res.conversation);
           }
-          setConversationMessages(convId, res.messages);
+          setConversationMessages(convId, res.messages, { latestPageHasMore: res.hasMore });
           updateConvPagination(convId, {
             hasMore: res.hasMore,
             nextBeforeId: res.nextBeforeId,
@@ -695,7 +699,9 @@ export function useChatThreadLifecycle({
         if (res.conversation.id) {
           upsertChatConversation(res.conversation);
         }
-        setConversationMessages(selectedConversationId, res.messages);
+        setConversationMessages(selectedConversationId, res.messages, {
+          latestPageHasMore: res.hasMore,
+        });
         updateConvPagination(selectedConversationId, {
           hasMore: res.hasMore,
           nextBeforeId: res.nextBeforeId,

@@ -29,6 +29,7 @@ import {
   createPresenceSessionId,
   patchConversationPresence,
 } from './bootHelpers';
+import { clearChatSnapshot, dropDisconnectedHistory } from './chatSnapshotCache';
 import {
   mergeConversationList,
   mergeMessagesWithOptimisticReconciliation,
@@ -38,6 +39,7 @@ import {
 } from './chatReconciliation';
 import type { RefreshChatConversationsOptions } from './types';
 import { useAppChatStream } from './useAppChatStream';
+import { useChatSnapshotSync } from './useChatSnapshotSync';
 import { useAppPresenceAndResume } from './useAppPresenceAndResume';
 
 export interface UseAppChatStateParams {
@@ -88,6 +90,9 @@ export function useAppChatState({
   const [presenceByUserId, setPresenceByUserId] = useState<Record<string, IChatUserPresence>>({});
   const [chatThreadActiveState, setChatThreadActiveState] = useState<boolean>(false);
   const [activeChatConversationId, setActiveChatConversationIdState] = useState<string | null>(null);
+
+  const [listLoadedToken, setListLoadedToken] = useState<string | null>(null);
+  const unconfirmedThreadsRef = useRef<Set<string>>(new Set());
 
   const callEventListenersRef = useRef<Set<(payload: ChatStreamPayload) => void>>(new Set());
   const callResyncListenersRef = useRef<Set<() => void>>(new Set());
@@ -144,6 +149,7 @@ export function useAppChatState({
 
   const resetChatOnLogout = useCallback((previousToken: string | null) => {
     if (previousToken) {
+      clearChatSnapshot(previousToken);
       hasSentActivePresenceRef.current = false;
       void sendPresenceHeartbeat(presenceSessionIdRef.current, false, previousToken, {
         keepalive: true,
@@ -155,6 +161,7 @@ export function useAppChatState({
     lastChatListSuccessRef.current = { token: '', at: 0 };
     chatListErrorRef.current = null;
     setChatListError(null);
+    setListLoadedToken(null);
     setChatConversations([]);
     setTotalUnreadChat(0);
     setChatConnected(false);
@@ -209,6 +216,7 @@ export function useAppChatState({
           lastChatListSuccessRef.current = { token: activeToken, at: Date.now() };
           setChatConversations(sortConversations(res.conversations));
           setTotalUnreadChat(res.totalUnread);
+          setListLoadedToken(activeToken);
           const seededPresence = collectPresenceEntriesFromConversations(res.conversations);
           if (Object.keys(seededPresence).length > 0) {
             setPresenceByUserId((prev) => ({ ...prev, ...seededPresence }));
@@ -519,14 +527,23 @@ export function useAppChatState({
   );
 
   const setConversationMessages = useCallback(
-    (conversationId: string, messages: IChatMessage[]) => {
+    (
+      conversationId: string,
+      messages: IChatMessage[],
+      options?: { latestPageHasMore?: boolean },
+    ) => {
       if (!conversationId) {
         return;
       }
+      unconfirmedThreadsRef.current.delete(conversationId);
       setChatMessagesByConversation((prev) => ({
         ...prev,
         [conversationId]: mergeMessagesWithOptimisticReconciliation(
-          prev[conversationId] ?? [],
+          dropDisconnectedHistory(
+            prev[conversationId] ?? [],
+            messages,
+            options?.latestPageHasMore ?? false,
+          ),
           messages,
           userIdRef.current,
         ),
@@ -720,8 +737,28 @@ export function useAppChatState({
     [navigateAuth, openChat, setNotificationsOpen, tokenRef, upsertChatConversation, userIdRef, userRef],
   );
 
+  useChatSnapshotSync({
+    token,
+    isBubbleMode,
+    listLoadedToken,
+    tokenRef,
+    userIdRef,
+    chatConversations,
+    totalUnreadChat,
+    chatMessagesByConversation,
+    chatConversationsRef,
+    chatMessagesRef,
+    activeChatConversationIdRef,
+    lastChatListSuccessRef,
+    unconfirmedThreadsRef,
+    setChatConversations,
+    setTotalUnreadChat,
+    setChatMessagesByConversation,
+  });
+
   useAppChatStream({
     token,
+    unconfirmedThreadsRef,
     startupReady,
     userIdRef,
     presenceSessionIdRef,

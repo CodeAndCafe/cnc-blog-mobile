@@ -113,12 +113,12 @@ function fnv1aHash(input: string): string {
   return (hash >>> 0).toString(36);
 }
 
-function getAuthScope(token?: string | null): string {
+export function getAuthScope(token?: string | null): string {
   const trimmed = typeof token === 'string' ? token.trim() : '';
   return trimmed ? `u_${fnv1aHash(trimmed)}` : 'anon';
 }
 
-function getBaseScope(baseUrl: string): string {
+export function getBaseScope(baseUrl: string): string {
   const normalized = (baseUrl || '').trim().replace(/\/+$/, '').toLowerCase();
   return normalized ? fnv1aHash(normalized) : 'rel';
 }
@@ -230,7 +230,7 @@ function readPersistedStringSync(storageKey: string): string | null {
   }
 }
 
-function writePersistedString(storageKey: string, value: string): void {
+export function writePersistedString(storageKey: string, value: string): void {
   if (!storageKey || value.length > MAX_PERSISTED_ITEM_CHARS) {
     return;
   }
@@ -253,7 +253,7 @@ function writePersistedString(storageKey: string, value: string): void {
   }
 }
 
-function removePersistedString(storageKey: string): void {
+export function removePersistedString(storageKey: string): void {
   const storage = getDirectLocalStorage();
   if (storage) {
     try {
@@ -300,7 +300,7 @@ function clearPersistedStrings(): void {
   }
 }
 
-function readPersistedStringAsync(storageKey: string): Promise<string | null> {
+export function readPersistedStringAsync(storageKey: string): Promise<string | null> {
   const syncVal = readPersistedStringSync(storageKey);
   if (syncVal !== null) {
     return Promise.resolve(syncVal);

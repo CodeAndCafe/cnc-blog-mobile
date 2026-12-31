@@ -20,6 +20,7 @@ import {
 import { LynxInput } from '../components/LynxInput';
 import { ChatScreen } from '../screens/ChatScreen';
 import { AppProvider, useApp } from '../store/AppContext';
+import { writeChatSnapshot } from '../store/app/chatSnapshotCache';
 import type { IChatConversation, IChatMessage, IUserProfile } from '../types/models';
 
 const SELF_USER_ID = '550e8400-e29b-41d4-a716-446655440007';
@@ -514,8 +515,12 @@ describe('Mobile Chat Fixes: IME Composition, Confirm Send, SSE CLOSED Fallback,
         );
       }
       if (url.includes(`/api/chat/conversations/${CONV_A_ID}/messages`)) {
-        msgFetchAttempt += 1;
-        if (msgFetchAttempt === 1) {
+        // The background prefetch (limit=30) fails silently; only the opened thread reports errors.
+        const isPrefetch = url.includes('limit=30');
+        if (!isPrefetch) {
+          msgFetchAttempt += 1;
+        }
+        if (isPrefetch || msgFetchAttempt === 1) {
           return Promise.resolve(
             new Response(JSON.stringify({ message: 'Transient thread timeout' }), { status: 503 }),
           );
@@ -579,6 +584,47 @@ describe('Mobile Chat Fixes: IME Composition, Confirm Send, SSE CLOSED Fallback,
       expect(getByText('Recovered thread message!')).toBeTruthy();
       expect(queryByText('Transient thread timeout')).toBeNull();
     });
+  });
+
+  it('shows the saved chat list and thread while the network is stalled, and deletes them on logout', async () => {
+    (globalThis as unknown as { EventSource: unknown }).EventSource = ControllableMockEventSource;
+    globalThis.fetch = vi.fn(() => new Promise<Response>(() => {})) as unknown as typeof fetch;
+
+    const token = 'jwt-snapshot';
+    const snapshotKeys = () =>
+      Object.keys(window.localStorage).filter((key) =>
+        key.startsWith('cnc_post_cache_v1_chat_'),
+      );
+    writeChatSnapshot(token, {
+      conversations: [makeConv(CONV_A_ID, 'Minh Nguyễn')],
+      totalUnread: 0,
+      messages: { [CONV_A_ID]: [makeMsg('msg-saved', CONV_A_ID, 'Saved thread message')] },
+    });
+    expect(snapshotKeys()).toHaveLength(1);
+
+    let auth: ReturnType<typeof useApp>['auth'] | null = null;
+    function Harness() {
+      auth = useApp().auth;
+      const { setSession } = auth;
+      useEffect(() => {
+        setSession(token, SELF_USER_ID, MOCK_SELF_PROFILE);
+      }, [setSession]);
+      return <ChatScreen />;
+    }
+    const { getByText } = render(
+      <AppProvider initialLocale="en" initialRoute={{ name: 'chat' }}>
+        <Harness />
+      </AppProvider>,
+    );
+
+    await waitFor(() => expect(getByText('Minh Nguyễn')).toBeTruthy());
+    fireEvent.tap(getByText('Minh Nguyễn'));
+    await waitFor(() => expect(getByText('Saved thread message')).toBeTruthy());
+
+    act(() => {
+      auth!.clearSession();
+    });
+    await waitFor(() => expect(snapshotKeys()).toHaveLength(0));
   });
 
   it('does NOT open /api/notifications/stream or fetch /api/notifications when isBubbleMode is true', async () => {
