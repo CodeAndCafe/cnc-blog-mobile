@@ -338,5 +338,29 @@ describe('Mobile web-shell performance optimizations', () => {
     expect(rafQueue).toHaveLength(0);
     vi.advanceTimersByTime(180);
     expect(rafQueue.length).toBeGreaterThan(0);
+
+    // Opening soft keyboard pauses snowfall immediately and skips height-shrink canvas reallocations
+    const canvas = mountContainer.querySelector('canvas.winter-snowfall-canvas') as HTMLCanvasElement;
+    const initialCanvasHeight = canvas.height;
+    window.dispatchEvent(
+      new CustomEvent('cnc-keyboard-metrics', {
+        detail: { heightDp: 300, liveHeightDp: 300, visible: true, animating: false, measured: true },
+      }),
+    );
+    expect(rafQueue).toHaveLength(0);
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 520 });
+    window.dispatchEvent(new window.Event('resize'));
+    expect(canvas.height).toBe(initialCanvasHeight);
+
+    // Closing soft keyboard resumes snowfall cleanly after the 320ms IME transition cooldown
+    window.dispatchEvent(
+      new CustomEvent('cnc-keyboard-metrics', {
+        detail: { heightDp: 300, liveHeightDp: 0, visible: false, animating: false, measured: true },
+      }),
+    );
+    vi.advanceTimersByTime(200);
+    expect(rafQueue).toHaveLength(0);
+    vi.advanceTimersByTime(160);
+    expect(rafQueue.length).toBeGreaterThan(0);
   });
 });

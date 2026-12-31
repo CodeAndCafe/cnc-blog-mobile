@@ -38,6 +38,7 @@ const TARGET_FPS = 30;
 const MIN_FRAME_INTERVAL_MS = 28;
 const TOUCH_MOMENTUM_RESUME_MS = 240;
 const SCROLL_MOMENTUM_RESUME_MS = 160;
+const KEYBOARD_TRANSITION_RESUME_MS = 320;
 const SPRITE_SIZE = 64;
 const DRAW_SCALE = 2.25;
 const CONTENT_ZONE_ALPHA_FACTOR = 0.78;
@@ -556,6 +557,13 @@ export function WinterSnowfallOverlay({
     let disposed = false;
     let touchActive = false;
     let interactionPaused = false;
+    let keyboardOpen = Boolean(
+      typeof window !== 'undefined' &&
+        typeof (window as unknown as { __CNC_IME_LIVE_HEIGHT_DP__?: unknown })
+          .__CNC_IME_LIVE_HEIGHT_DP__ === 'number' &&
+        ((window as unknown as { __CNC_IME_LIVE_HEIGHT_DP__?: number }).__CNC_IME_LIVE_HEIGHT_DP__ ??
+          0) > 0,
+    );
     let resumeTimerId: ReturnType<typeof setTimeout> | null = null;
 
     const measureTargetSize = (): { nextW: number; nextH: number } => {
@@ -580,6 +588,18 @@ export function WinterSnowfallOverlay({
       const nextDpr = Math.min(window.devicePixelRatio || 1, MAX_DPR);
 
       if (nextW === prevW && nextH === prevH && nextDpr === dpr && flakes.length > 0) {
+        return;
+      }
+
+      // Skip GPU canvas backing-store reallocation when height shrinks solely because the
+      // Android soft keyboard opened (same width); parent overflow:hidden clips cleanly.
+      if (
+        flakes.length > 0 &&
+        prevW > 0 &&
+        nextW === prevW &&
+        nextDpr === dpr &&
+        (keyboardOpen || nextH < prevH)
+      ) {
         return;
       }
 
@@ -631,7 +651,7 @@ export function WinterSnowfallOverlay({
     };
 
     const renderFrame = (timestamp: number) => {
-      if (disposed || document.hidden || interactionPaused || touchActive) {
+      if (disposed || document.hidden || interactionPaused || touchActive || keyboardOpen) {
         stopLoop();
         return;
       }
@@ -701,7 +721,14 @@ export function WinterSnowfallOverlay({
     };
 
     const startLoop = () => {
-      if (disposed || document.hidden || interactionPaused || touchActive || rafId !== null) {
+      if (
+        disposed ||
+        document.hidden ||
+        interactionPaused ||
+        touchActive ||
+        keyboardOpen ||
+        rafId !== null
+      ) {
         return;
       }
       lastDrawTimestamp = 0;
@@ -712,10 +739,23 @@ export function WinterSnowfallOverlay({
       clearResumeTimer();
       resumeTimerId = setTimeout(() => {
         resumeTimerId = null;
-        if (disposed || touchActive) return;
+        if (disposed || touchActive || keyboardOpen) return;
         interactionPaused = false;
         startLoop();
       }, delayMs);
+    };
+
+    const handleKeyboardMetrics = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ visible?: unknown; animating?: unknown }>).detail;
+      const nextOpen = Boolean(detail?.visible) || Boolean(detail?.animating);
+      keyboardOpen = nextOpen;
+      if (nextOpen) {
+        interactionPaused = true;
+        clearResumeTimer();
+        stopLoop();
+      } else {
+        scheduleInteractionResume(KEYBOARD_TRANSITION_RESUME_MS);
+      }
     };
 
     const handleTouchStart = () => {
@@ -754,6 +794,7 @@ export function WinterSnowfallOverlay({
     startLoop();
 
     window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('cnc-keyboard-metrics', handleKeyboardMetrics);
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('touchstart', handleTouchStart, { capture: true, passive: true });
     window.addEventListener('touchend', handleTouchEnd, { capture: true, passive: true });
@@ -779,6 +820,7 @@ export function WinterSnowfallOverlay({
       stopLoop();
       flakesRef.current = [];
       window.removeEventListener('resize', resizeCanvas);
+      window.removeEventListener('cnc-keyboard-metrics', handleKeyboardMetrics);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('touchstart', handleTouchStart, true);
       window.removeEventListener('touchend', handleTouchEnd, true);

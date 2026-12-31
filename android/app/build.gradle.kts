@@ -25,8 +25,8 @@ android {
         applicationId = "com.codeandcafe.blog"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.2.16"
+        versionCode = 23
+        versionName = "1.2.17"
 
         buildConfigField("String", "API_BASE_URL", "\"https://api.codeandcafe.com\"")
     }

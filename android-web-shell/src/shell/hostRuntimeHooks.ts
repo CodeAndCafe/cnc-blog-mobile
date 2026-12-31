@@ -143,6 +143,21 @@ export function createHostKeyboardAndViewportController(params: {
       syncKeyboardCssAndGlobal(nextHeight, nextLiveHeight);
     }
     const nextMeasured = measured || nextHeight > 0;
+    const prev = keyboardMetricsRef.current;
+    const nextViewportHeight = measureHostViewportHeight(el);
+    const nextViewportWidth = measureHostViewportWidth(el, preferElementWidth);
+    const unchanged =
+      prev.heightDp === nextHeight &&
+      prev.liveHeightDp === nextLiveHeight &&
+      prev.visible === visible &&
+      prev.animating === animating &&
+      prev.measured === nextMeasured &&
+      nextViewportHeight === lastViewportHeightRef.current &&
+      nextViewportWidth === lastViewportWidthRef.current;
+    if (unchanged) {
+      return;
+    }
+    const globalPropsChanged = prev.heightDp !== nextHeight || prev.visible !== visible;
     keyboardMetricsRef.current = {
       heightDp: nextHeight,
       liveHeightDp: nextLiveHeight,
@@ -152,11 +167,13 @@ export function createHostKeyboardAndViewportController(params: {
       measured: nextMeasured,
     };
     if (lynxViewRef.current) {
-      lynxViewRef.current.globalProps = {
-        ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
-        keyboardHeightDp: nextHeight,
-        keyboardVisible: visible,
-      };
+      if (globalPropsChanged) {
+        lynxViewRef.current.globalProps = {
+          ...(lynxViewRef.current.globalProps as Record<string, unknown> | undefined),
+          keyboardHeightDp: nextHeight,
+          keyboardVisible: visible,
+        };
+      }
       lynxViewRef.current.sendGlobalEvent('keyboardMetricsChanged', [
         {
           heightDp: nextHeight,
@@ -165,8 +182,8 @@ export function createHostKeyboardAndViewportController(params: {
           animating,
           progress: nextProgress,
           measured: nextMeasured,
-          viewportHeight: measureHostViewportHeight(el),
-          viewportWidth: measureHostViewportWidth(el, preferElementWidth),
+          viewportHeight: nextViewportHeight,
+          viewportWidth: nextViewportWidth,
         },
       ]);
     }
@@ -212,7 +229,9 @@ export function createHostKeyboardAndViewportController(params: {
     );
   };
 
-  const handleHostViewportResize = () => {
+  let resizeRafId: number | null = null;
+
+  const flushHostViewportResize = () => {
     const nextHeight = measureHostViewportHeight(el);
     if (nextHeight <= 0) return;
     const nextWidth = measureHostViewportWidth(el, preferElementWidth);
@@ -291,9 +310,31 @@ export function createHostKeyboardAndViewportController(params: {
     }
   };
 
+  // Coalesce burst resize signals (ResizeObserver + visualViewport.resize + window.resize)
+  // into a single frame so keyboard transitions never fire redundant Lynx worker IPC bursts.
+  const handleHostViewportResize = () => {
+    if (typeof window.requestAnimationFrame !== 'function') {
+      flushHostViewportResize();
+      return;
+    }
+    if (resizeRafId !== null) return;
+    resizeRafId = window.requestAnimationFrame(() => {
+      resizeRafId = null;
+      flushHostViewportResize();
+    });
+  };
+
+  const dispose = () => {
+    if (resizeRafId !== null && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(resizeRafId);
+      resizeRafId = null;
+    }
+  };
+
   return {
     handleNativeKeyboardMetrics,
     handleHostViewportResize,
+    dispose,
   };
 }
 

@@ -769,6 +769,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
       );
       visualViewport?.removeEventListener?.('resize', viewportCtrl.handleHostViewportResize);
       window.removeEventListener('resize', viewportCtrl.handleHostViewportResize);
+      viewportCtrl.dispose();
       hostResizeObserver?.disconnect();
       detachSnowAndMedia();
     };

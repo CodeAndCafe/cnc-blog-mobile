@@ -38,6 +38,24 @@ internal class WebViewEventDispatcher(
     private var lastDispatchedKeyboardProgress: Float = -1f
 
     @Volatile
+    private var lastDispatchedSafeAreaTopDp: Int = -1
+
+    @Volatile
+    private var lastDispatchedSafeAreaBottomDp: Int = -1
+
+    @Volatile
+    private var lastDispatchedImeBottomDp: Int = -1
+
+    @Volatile
+    private var lastDispatchedImeLiveHeightDp: Int = -1
+
+    @Volatile
+    private var lastDispatchedImeVisible: Boolean? = null
+
+    @Volatile
+    private var lastDispatchedImeAnimating: Boolean? = null
+
+    @Volatile
     private var pendingConversationId: String? = null
 
     @Volatile
@@ -77,6 +95,12 @@ internal class WebViewEventDispatcher(
         lastDispatchedKeyboardMeasured = null
         lastDispatchedKeyboardAnimating = null
         lastDispatchedKeyboardProgress = -1f
+        lastDispatchedSafeAreaTopDp = -1
+        lastDispatchedSafeAreaBottomDp = -1
+        lastDispatchedImeBottomDp = -1
+        lastDispatchedImeLiveHeightDp = -1
+        lastDispatchedImeVisible = null
+        lastDispatchedImeAnimating = null
     }
 
     fun onPageFinished(
@@ -304,7 +328,13 @@ internal class WebViewEventDispatcher(
     fun dispatchSafeAreaInsets(topDp: Int, bottomDp: Int) {
         val safeTop = topDp.coerceAtLeast(0)
         val safeBottom = bottomDp.coerceAtLeast(0)
-        getWebView()?.evaluateJavascript(
+        if (safeTop == lastDispatchedSafeAreaTopDp && safeBottom == lastDispatchedSafeAreaBottomDp) {
+            return
+        }
+        val current = getWebView() ?: return
+        lastDispatchedSafeAreaTopDp = safeTop
+        lastDispatchedSafeAreaBottomDp = safeBottom
+        current.evaluateJavascript(
             "window.__cncSafeAreaInsets && window.__cncSafeAreaInsets($safeTop, $safeBottom)",
             null,
         )
@@ -319,10 +349,23 @@ internal class WebViewEventDispatcher(
     ) {
         val safeImeBottom = imeBottomDp.coerceAtLeast(0)
         val safeLiveHeight = liveHeightDp.coerceAtLeast(0)
+        if (
+            safeImeBottom == lastDispatchedImeBottomDp &&
+            safeLiveHeight == lastDispatchedImeLiveHeightDp &&
+            imeVisible == lastDispatchedImeVisible &&
+            animating == lastDispatchedImeAnimating
+        ) {
+            return
+        }
+        val current = getWebView() ?: return
+        lastDispatchedImeBottomDp = safeImeBottom
+        lastDispatchedImeLiveHeightDp = safeLiveHeight
+        lastDispatchedImeVisible = imeVisible
+        lastDispatchedImeAnimating = animating
         val jsVisible = if (imeVisible) "true" else "false"
         val jsAnimating = if (animating) "true" else "false"
         val clampedProgress = if (progress.isFinite()) progress.coerceIn(0f, 1f) else 0f
-        getWebView()?.evaluateJavascript(
+        current.evaluateJavascript(
             "window.__cncImeInsets && window.__cncImeInsets($safeImeBottom, $jsVisible, $safeLiveHeight, $jsAnimating, $clampedProgress)",
             null,
         )

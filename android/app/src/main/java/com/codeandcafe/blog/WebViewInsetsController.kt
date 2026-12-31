@@ -7,19 +7,15 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
-import kotlin.math.roundToInt
 
 /**
  * Unified system-bar and IME inset controller shared by [MainActivity] (edge-to-edge on API 30+,
  * system-fitted on API 26-29) and [BubbleChatActivity] (system-fitted embedded bubble window).
  *
- * Implements real [WindowInsetsAnimationCompat.Callback] `onPrepare`, `onStart`, `onProgress`,
- * and `onEnd` streaming so animated IME height tracks smoothly per-frame with 0px double-crush
- * when handing off between the soft keyboard and the inline emoji/sticker tray.
- *
- * On API < 30 or OEM keyboards that skip per-frame `onProgress` callbacks, the same baseline
- * subtraction (`closedBottomInsetPx`) and slot-reservation contract hold total bottom height
- * within <= 2px without double-subtracting the navigation bar.
+ * Applies target IME padding atomically once per open/close transition in
+ * [ViewCompat.setOnApplyWindowInsetsListener] and reconciles in
+ * [WindowInsetsAnimationCompat.Callback.onEnd] without resizing the Chromium WebView surface or
+ * dispatching `evaluateJavascript` on every 60-120Hz `onProgress` frame.
  */
 internal class WebViewInsetsController(
     private val activity: AppCompatActivity,
@@ -111,10 +107,14 @@ internal class WebViewInsetsController(
         }
 
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, windowInsets ->
-            applyWindowInsets(view, windowInsets, animating = isImeAnimating, progress = if (currentImeVisible) 1f else 0f)
+            applyWindowInsets(view, windowInsets)
             WindowInsetsCompat.CONSUMED
         }
 
+        // Keep WindowInsetsAnimationCompat registered for gesture cancellation reconciliation
+        // in onEnd, but NEVER resize rootContainer padding or stream evaluateJavascript IPC
+        // on every 60-120Hz onProgress frame (resizing a Chromium WebView surface per-frame
+        // triggers 30+ Blink reflows and backdrop-filter GPU passes during IME slide).
         ViewCompat.setWindowInsetsAnimationCallback(
             rootContainer,
             object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
@@ -122,13 +122,6 @@ internal class WebViewInsetsController(
                     super.onPrepare(animation)
                     if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
                         isImeAnimating = true
-                        onImeUpdated(
-                            currentImeBottomDp,
-                            currentLiveHeightDp,
-                            currentImeVisible,
-                            true,
-                            0f,
-                        )
                     }
                 }
 
@@ -138,16 +131,6 @@ internal class WebViewInsetsController(
                 ): WindowInsetsAnimationCompat.BoundsCompat {
                     if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
                         isImeAnimating = true
-                        val rootInsets = ViewCompat.getRootWindowInsets(rootContainer)
-                        if (rootInsets != null) {
-                            onWindowInsetsUpdated(
-                                rootInsets,
-                                isEdgeToEdge,
-                                lastClosedBottomInsetPx,
-                                true,
-                                0f,
-                            )
-                        }
                     }
                     return super.onStart(animation, bounds)
                 }
@@ -156,14 +139,6 @@ internal class WebViewInsetsController(
                     insets: WindowInsetsCompat,
                     runningAnimations: MutableList<WindowInsetsAnimationCompat>,
                 ): WindowInsetsCompat {
-                    val imeAnim = runningAnimations.firstOrNull { anim ->
-                        (anim.typeMask and WindowInsetsCompat.Type.ime()) != 0
-                    }
-                    if (imeAnim != null) {
-                        isImeAnimating = true
-                        val fraction = imeAnim.interpolatedFraction.coerceIn(0f, 1f)
-                        applyAnimatedImeFrame(rootContainer, insets, fraction)
-                    }
                     return insets
                 }
 
@@ -172,16 +147,7 @@ internal class WebViewInsetsController(
                     if ((animation.typeMask and WindowInsetsCompat.Type.ime()) != 0) {
                         isImeAnimating = false
                         val rootInsets = ViewCompat.getRootWindowInsets(rootContainer) ?: return
-                        val finalImeInsets = rootInsets.getInsets(WindowInsetsCompat.Type.ime())
-                        val finalVisible =
-                            rootInsets.isVisible(WindowInsetsCompat.Type.ime()) ||
-                                finalImeInsets.bottom > 0
-                        applyWindowInsets(
-                            rootContainer,
-                            rootInsets,
-                            animating = false,
-                            progress = if (finalVisible) 1f else 0f,
-                        )
+                        applyWindowInsets(rootContainer, rootInsets)
                     }
                 }
             },
@@ -190,11 +156,26 @@ internal class WebViewInsetsController(
         ViewCompat.requestApplyInsets(rootContainer)
     }
 
+    private fun applyRootPaddingIfChanged(
+        view: View,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+    ) {
+        if (
+            view.paddingLeft != left ||
+            view.paddingTop != top ||
+            view.paddingRight != right ||
+            view.paddingBottom != bottom
+        ) {
+            view.setPadding(left, top, right, bottom)
+        }
+    }
+
     private fun applyWindowInsets(
         view: View,
         windowInsets: WindowInsetsCompat,
-        animating: Boolean,
-        progress: Float,
     ) {
         val density = activity.resources.displayMetrics.density
         val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
@@ -216,6 +197,7 @@ internal class WebViewInsetsController(
         } else {
             windowInsets.isVisible(WindowInsetsCompat.Type.ime()) || imeInsets.bottom > 0
         }
+        val progress = if (imeVisible) 1f else 0f
 
         if (isEdgeToEdge) {
             lastNonImeTopPx = 0
@@ -224,10 +206,10 @@ internal class WebViewInsetsController(
                 imeBottomPx = imeInsets.bottom,
                 imeVisible = imeVisible,
                 closedBottomInsetPx = 0,
-                isImeAnimating = animating,
+                isImeAnimating = false,
             )
             // Keep top & navigation bar truly edge-to-edge while padding side cutouts & active IME.
-            view.setPadding(sideLeft, 0, sideRight, bottomPadding)
+            applyRootPaddingIfChanged(view, sideLeft, 0, sideRight, bottomPadding)
 
             val (topDp, bottomDp) = WebViewKeyboardMetricsHelper.resolveSafeAreaInsetsDp(
                 topPx = topPx,
@@ -244,7 +226,7 @@ internal class WebViewInsetsController(
             }
         } else {
             lastNonImeTopPx = topPx
-            if (!imeVisible && !animating) {
+            if (!imeVisible) {
                 // Record the actual bottom inset applied to rootContainer while IME is closed
                 // (0 when DecorView already consumed nav bar, or real navBarPx when unconsumed).
                 lastClosedBottomInsetPx = maxOf(systemBars.bottom, displayCutout.bottom)
@@ -254,9 +236,9 @@ internal class WebViewInsetsController(
                 imeBottomPx = imeInsets.bottom,
                 imeVisible = imeVisible,
                 closedBottomInsetPx = lastClosedBottomInsetPx,
-                isImeAnimating = animating,
+                isImeAnimating = false,
             )
-            view.setPadding(sideLeft, topPx, sideRight, bottomPadding)
+            applyRootPaddingIfChanged(view, sideLeft, topPx, sideRight, bottomPadding)
             currentSafeAreaTopDp = 0
             currentSafeAreaBottomDp = 0
         }
@@ -284,66 +266,20 @@ internal class WebViewInsetsController(
         val imeChanged =
             imeBottomDp != currentImeBottomDp ||
                 liveHeightDp != currentLiveHeightDp ||
-                imeVisible != currentImeVisible ||
-                animating
+                imeVisible != currentImeVisible
         currentImeBottomDp = imeBottomDp
         currentLiveHeightDp = liveHeightDp
         currentImeVisible = imeVisible
 
         if (imeChanged) {
-            onImeUpdated(imeBottomDp, liveHeightDp, imeVisible, animating, progress)
+            onImeUpdated(imeBottomDp, liveHeightDp, imeVisible, false, progress)
         }
         onWindowInsetsUpdated(
             windowInsets,
             isEdgeToEdge,
             lastClosedBottomInsetPx,
-            animating,
+            false,
             progress,
-        )
-    }
-
-    private fun applyAnimatedImeFrame(
-        view: View,
-        insets: WindowInsetsCompat,
-        fraction: Float,
-    ) {
-        val density = activity.resources.displayMetrics.density
-        val imeBottomPx = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom.coerceAtLeast(0)
-        val bottomPadding = WebViewKeyboardMetricsHelper.computeRootPaddingBottomPx(
-            isEdgeToEdge = isEdgeToEdge,
-            imeBottomPx = imeBottomPx,
-            imeVisible = imeBottomPx > 0,
-            closedBottomInsetPx = lastClosedBottomInsetPx,
-            isImeAnimating = true,
-        )
-        val topPad = if (isEdgeToEdge) 0 else lastNonImeTopPx
-        view.setPadding(lastSideLeftPx, topPad, lastSideRightPx, bottomPadding)
-
-        val subtractedBottomPx = WebViewKeyboardMetricsHelper.resolveSubtractedBottomPx(
-            isEdgeToEdge = isEdgeToEdge,
-            navBottomPx = lastNavBottomPx,
-            closedBottomInsetPx = lastClosedBottomInsetPx,
-        )
-        val liveHeightDp = WebViewKeyboardMetricsHelper.computeAnimatedKeyboardHeightDp(
-            imeBottomPx = imeBottomPx,
-            subtractedBottomPx = subtractedBottomPx,
-            density = density,
-        )
-        val safeDensity = if (density.isFinite() && density > 0f) density else 1f
-        val imeBottomDp = (imeBottomPx / safeDensity).roundToInt().coerceAtLeast(0)
-        val imeVisible = liveHeightDp > 0
-
-        currentImeBottomDp = imeBottomDp
-        currentLiveHeightDp = liveHeightDp
-        currentImeVisible = imeVisible
-
-        onImeUpdated(imeBottomDp, liveHeightDp, imeVisible, true, fraction)
-        onWindowInsetsUpdated(
-            insets,
-            isEdgeToEdge,
-            lastClosedBottomInsetPx,
-            true,
-            fraction,
         )
     }
 }

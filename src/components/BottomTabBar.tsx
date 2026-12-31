@@ -1,5 +1,6 @@
-import { memo } from '@lynx-js/react';
+import { memo, useEffect, useState } from '@lynx-js/react';
 
+import { getLynxRuntime } from '../api/client';
 import {
   useAuth,
   useChatUnreadCount,
@@ -22,11 +23,91 @@ const TAB_ITEMS: readonly TabItemConfig[] = [
   { key: 'account', labelKey: 'tabs.account' },
 ];
 
+function extractImeVisibleFlag(raw: unknown): boolean | null {
+  const payload = Array.isArray(raw) ? raw[0] : raw;
+  if (!payload || typeof payload !== 'object') return null;
+  const obj = payload as Record<string, unknown>;
+  if (typeof obj.imeVisible === 'boolean') return obj.imeVisible;
+  if (typeof obj.visible === 'boolean') return obj.visible;
+  return null;
+}
+
+function useSoftKeyboardOpen(): boolean {
+  const [open, setOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    'background only';
+    const cleanups: Array<() => void> = [];
+    const applyVisible = (next: boolean | null) => {
+      if (next === null) return;
+      setOpen((prev) => (prev === next ? prev : next));
+    };
+
+    try {
+      const rt = getLynxRuntime() as
+        | {
+            getJSModule?: (name: string) => {
+              addListener?: (event: string, fn: (...args: unknown[]) => void) => void;
+              removeListener?: (event: string, fn: (...args: unknown[]) => void) => void;
+            };
+          }
+        | undefined;
+      const emitter = rt?.getJSModule?.('GlobalEventEmitter');
+      if (emitter && typeof emitter.addListener === 'function') {
+        const onIme = (...args: unknown[]) => applyVisible(extractImeVisibleFlag(args[0]));
+        const onMetrics = (...args: unknown[]) => applyVisible(extractImeVisibleFlag(args[0]));
+        emitter.addListener('imeInsetsChanged', onIme);
+        emitter.addListener('keyboardMetricsChanged', onMetrics);
+        cleanups.push(() => {
+          emitter.removeListener?.('imeInsetsChanged', onIme);
+          emitter.removeListener?.('keyboardMetricsChanged', onMetrics);
+        });
+      }
+    } catch {
+      // Ignore when GlobalEventEmitter is unavailable.
+    }
+
+    try {
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        const onWindowMetrics = (evt: Event) => {
+          applyVisible(extractImeVisibleFlag((evt as CustomEvent<unknown>).detail));
+        };
+        window.addEventListener('cnc-keyboard-metrics', onWindowMetrics);
+        cleanups.push(() => {
+          window.removeEventListener('cnc-keyboard-metrics', onWindowMetrics);
+        });
+      }
+    } catch {
+      // Ignore in worker-only runtimes.
+    }
+
+    return () => {
+      for (const cleanup of cleanups) {
+        try {
+          cleanup();
+        } catch {
+          // Ignore cleanup errors.
+        }
+      }
+    };
+  }, []);
+
+  return open;
+}
+
 export const BottomTabBar = memo(function BottomTabBar() {
   const { t } = useThemeLocale();
   const auth = useAuth();
   const { activeTab, navigateTab } = useNavigation();
   const totalUnreadChat = useChatUnreadCount();
+  const keyboardOpen = useSoftKeyboardOpen();
+
+  // Hide floating glass tab bar while Android soft keyboard is open so it never
+  // jumps into the middle of the screen or triggers blur recomposition during IME slide.
+  if (keyboardOpen) {
+    return null;
+  }
+
   const showChatBadge = auth.isLoggedIn && totalUnreadChat > 0;
   const unreadChatLabel = totalUnreadChat > 99 ? '99+' : String(totalUnreadChat);
 
