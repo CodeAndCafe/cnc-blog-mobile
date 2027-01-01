@@ -25,8 +25,8 @@ android {
         applicationId = "com.codeandcafe.blog"
         minSdk = 26
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.2.19"
+        versionCode = 26
+        versionName = "1.2.20"
 
         buildConfigField("String", "API_BASE_URL", "\"https://api.codeandcafe.com\"")
     }
@@ -111,10 +111,10 @@ tasks.withType<AbstractArchiveTask>().configureEach {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("androidx.activity:activity-ktx:1.9.3")
-    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.core:core-ktx:1.16.0")
+    implementation("androidx.appcompat:appcompat:1.7.1")
+    implementation("androidx.activity:activity-ktx:1.10.1")
+    implementation("androidx.webkit:webkit:1.14.0")
 
     testImplementation("junit:junit:4.13.2")
 }

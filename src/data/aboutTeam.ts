@@ -205,7 +205,7 @@ export function sanitizePublicCv(raw: IPublicCvResponse | null): ISanitizedPubli
 
 const MEMBER_BASE: Record<TeamMemberKey, { skills: string[] }> = {
   phuoc: {
-    skills: ['UI/UX', 'Design System', 'TanStack Start', 'React 18', 'TypeScript', 'Tailwind CSS', 'ReactLynx'],
+    skills: ['UI/UX', 'Design System', 'TanStack Start', 'React 19', 'TypeScript', 'Tailwind CSS', 'ReactLynx'],
   },
   nguyen: {
     skills: ['Go', 'PostgreSQL 18', 'Valkey 9', 'SSE', 'OIDC Security', 'Rust'],
@@ -243,7 +243,7 @@ export const ABOUT_TEAM_MEMBERS: Record<LanguageCode, readonly IAboutTeamMember[
       'UI/UX & Frontend chính',
       'Thiết kế giao diện & Frontend',
       'Phụ trách hệ thống giao diện, chuyển động và bố cục đáp ứng trên web lẫn app Android Code & Cafe. Tập trung vào khả năng đọc rõ, độ tương phản và thao tác gọn trên màn hình nhỏ.',
-      'Thiết kế hệ thống component 14 theme sáng/tối cho blog, CV Studio và Messenger trên TanStack Start (Tailwind CSS 3) lẫn ReactLynx.',
+      'Thiết kế hệ thống component 14 theme sáng/tối cho blog, CV Studio và Messenger trên TanStack Start (Tailwind CSS 4) lẫn ReactLynx.',
     ],
     [
       'nguyen',
@@ -251,8 +251,8 @@ export const ABOUT_TEAM_MEMBERS: Record<LanguageCode, readonly IAboutTeamMember[
       'Nguyên',
       'Core / Backend & Systems chính',
       'Hệ thống lõi & Backend',
-      'Xây dựng tầng lõi Go 1.26, PostgreSQL 18 (UUID v7), Valkey 9 và kênh đẩy tin realtime SSE cho Code & Cafe. Chú trọng độ trễ thấp, fail-open và an toàn phiên đăng nhập.',
-      'Phát triển API Go 1.26, pool pgx/v5, chiến lược cache Valkey 9, Pub/Sub SSE Messenger và luồng Rauthy OIDC PKCE.',
+      'Xây dựng tầng lõi Go 1.27, PostgreSQL 18 (UUID v7), Valkey 9 và kênh đẩy tin realtime SSE cho Code & Cafe. Chú trọng độ trễ thấp, fail-open và an toàn phiên đăng nhập.',
+      'Phát triển API Go 1.27, pool pgx/v5, chiến lược cache Valkey 9, Pub/Sub SSE Messenger và luồng Rauthy OIDC PKCE.',
     ],
     [
       'hieu',
@@ -260,7 +260,7 @@ export const ABOUT_TEAM_MEMBERS: Record<LanguageCode, readonly IAboutTeamMember[
       'Hiếu',
       'Full-Stack & Tech Lead',
       'Full-Stack & điều phối kỹ thuật',
-      'Nối mảng web TanStack Start, app Android ReactLynx/Kotlin và Go 1.26 API thành luồng chạy thống nhất, phụ trách LiveKit, SeaweedFS S3, Coolify CI/CD và tiến độ bàn giao.',
+      'Nối mảng web TanStack Start, app Android ReactLynx/Kotlin và Go 1.27 API thành luồng chạy thống nhất, phụ trách LiveKit, SeaweedFS S3, Coolify CI/CD và tiến độ bàn giao.',
       'Kết nối full-stack cho mục phỏng vấn, CV Studio, gọi video LiveKit, SeaweedFS S3, Coolify và phát hành web lẫn APK Android.',
     ],
   ]),
@@ -272,7 +272,7 @@ export const ABOUT_TEAM_MEMBERS: Record<LanguageCode, readonly IAboutTeamMember[
       'UI/UX & Frontend Lead',
       'UI/UX & Frontend Engineer',
       'Owns the design system, motion language, and responsive layouts across Code & Cafe web and Android screens. Focuses on typography, contrast, and clean mobile ergonomics.',
-      '14 light/dark theme system and components for the blog, CV Studio, and Messenger on TanStack Start (Tailwind CSS 3) and ReactLynx.',
+      '14 light/dark theme system and components for the blog, CV Studio, and Messenger on TanStack Start (Tailwind CSS 4) and ReactLynx.',
     ],
     [
       'nguyen',
@@ -280,8 +280,8 @@ export const ABOUT_TEAM_MEMBERS: Record<LanguageCode, readonly IAboutTeamMember[
       'Nguyen',
       'Core / Backend & Systems Lead',
       'Core & Backend Systems Engineer',
-      'Builds the Go 1.26 backend, PostgreSQL 18 (UUID v7), Valkey 9 caching, and SSE realtime hub powering Code & Cafe. Focuses on low latency, fail-open reliability, and session security.',
-      'Go 1.26 APIs, pgx/v5 pooling, Valkey 9 caching strategies, Messenger SSE fan-out, and Rauthy OIDC PKCE security.',
+      'Builds the Go 1.27 backend, PostgreSQL 18 (UUID v7), Valkey 9 caching, and SSE realtime hub powering Code & Cafe. Focuses on low latency, fail-open reliability, and session security.',
+      'Go 1.27 APIs, pgx/v5 pooling, Valkey 9 caching strategies, Messenger SSE fan-out, and Rauthy OIDC PKCE security.',
     ],
     [
       'hieu',
@@ -289,7 +289,7 @@ export const ABOUT_TEAM_MEMBERS: Record<LanguageCode, readonly IAboutTeamMember[
       'Hieu',
       'Full-Stack & Tech Lead',
       'Full-Stack Engineer & Tech Lead',
-      'Connects TanStack Start web, ReactLynx/Kotlin Android, and Go 1.26 APIs into one shipping pipeline while handling LiveKit, SeaweedFS S3, and Coolify CI/CD.',
+      'Connects TanStack Start web, ReactLynx/Kotlin Android, and Go 1.27 APIs into one shipping pipeline while handling LiveKit, SeaweedFS S3, and Coolify CI/CD.',
       'Full-stack integration for Interviews, CV Studio, LiveKit HD video calls, SeaweedFS S3 storage, Coolify, and web/Android releases.',
     ],
   ]),
@@ -301,7 +301,7 @@ export const ABOUT_TEAM_MEMBERS: Record<LanguageCode, readonly IAboutTeamMember[
       'UI/UX・フロントエンド主担当',
       'UI/UX・フロントエンドエンジニア',
       'Code & Cafe の Web と Android 全体でデザインシステム、モーション、レスポンシブ設計を担当。可読性、コントラスト、モバイル操作性を重視します。',
-      'TanStack Start（Tailwind CSS 3）と ReactLynx における 14 テーマ、ブログ、CV Studio、チャット画面の設計。',
+      'TanStack Start（Tailwind CSS 4）と ReactLynx における 14 テーマ、ブログ、CV Studio、チャット画面の設計。',
     ],
     [
       'nguyen',
@@ -309,8 +309,8 @@ export const ABOUT_TEAM_MEMBERS: Record<LanguageCode, readonly IAboutTeamMember[
       'Nguyen',
       'コア・バックエンド主担当',
       'コア・バックエンドシステムエンジニア',
-      'Go 1.26 バックエンド、PostgreSQL 18（UUID v7）、Valkey 9 キャッシュ、SSE リアルタイム基盤を担当。低遅延、fail-open 設計、認証保護に注力します。',
-      'Go 1.26 API、pgx/v5 プール、Valkey 9 キャッシュ設計、SSE メッセンジャー配信、Rauthy OIDC PKCE 実装。',
+      'Go 1.27 バックエンド、PostgreSQL 18（UUID v7）、Valkey 9 キャッシュ、SSE リアルタイム基盤を担当。低遅延、fail-open 設計、認証保護に注力します。',
+      'Go 1.27 API、pgx/v5 プール、Valkey 9 キャッシュ設計、SSE メッセンジャー配信、Rauthy OIDC PKCE 実装。',
     ],
     [
       'hieu',
@@ -318,7 +318,7 @@ export const ABOUT_TEAM_MEMBERS: Record<LanguageCode, readonly IAboutTeamMember[
       'Hieu',
       'フルスタック・テックリード',
       'フルスタックエンジニア・テックリード',
-      'TanStack Start、ReactLynx/Kotlin Android、Go 1.26 API の結合と LiveKit・SeaweedFS S3・Coolify CI/CD・進行管理を担当します。',
+      'TanStack Start、ReactLynx/Kotlin Android、Go 1.27 API の結合と LiveKit・SeaweedFS S3・Coolify CI/CD・進行管理を担当します。',
       '面接体験記や CV Studio の統合、LiveKit HD 通話、SeaweedFS S3、Coolify 運用、Web/Android リリース整備。',
     ],
   ]),
@@ -338,7 +338,7 @@ const LAYER_BASE: readonly {
     index: 1,
     code: 'L1',
     protocol: 'HTTPS · SSR · ReactLynx',
-    stackTags: ['TanStack Start', 'React 18', 'Vite 8', 'Tailwind CSS 3', 'ReactLynx', 'Kotlin'],
+    stackTags: ['TanStack Start', 'React 19', 'Vite 8', 'Tailwind CSS 4', 'ReactLynx', 'Kotlin'],
     contributors: ['phuoc', 'hieu'],
     liveUrl: `${CODE_AND_CAFE_WEB_URL}/app`,
   },
@@ -355,8 +355,8 @@ const LAYER_BASE: readonly {
     id: 'rust-core',
     index: 3,
     code: 'L3',
-    protocol: 'REST JSON · Go 1.26 · CGO_ENABLED=0',
-    stackTags: ['Go 1.26', 'net/http ServeMux', '6 Route Groups', 'Lua Rate Limit'],
+    protocol: 'REST JSON · Go 1.27 · CGO_ENABLED=0',
+    stackTags: ['Go 1.27', 'net/http ServeMux', '6 Route Groups', 'Lua Rate Limit'],
     contributors: ['nguyen', 'hieu'],
     liveUrl: `${CODE_AND_CAFE_WEB_URL}/interviews`,
   },
@@ -395,7 +395,7 @@ export const ABOUT_ARCHITECTURE_LAYERS: Record<LanguageCode, readonly IAboutArch
   vi: unpackLayers([
     [
       'Giao diện web & Android',
-      'TanStack Start SSR và App Android APK v1.2.19 (ReactLynx + Kotlin) đồng bộ 14 theme sáng/tối và 3 ngôn ngữ.',
+      'TanStack Start SSR và App Android APK v1.2.20 (ReactLynx + Kotlin) đồng bộ 14 theme sáng/tối và 3 ngôn ngữ.',
       'Cache HTML SSR ở Nitro cho /app và /about (5p fresh / 24h stale), còn bản Android gói offline ReactLynx kèm bong bóng chat Kotlin.',
     ],
     [
@@ -404,8 +404,8 @@ export const ABOUT_ARCHITECTURE_LAYERS: Record<LanguageCode, readonly IAboutArch
       'SSE đi qua Cloudflare lành để đẩy chat và trạng thái online, còn WebRTC gọi Video HD đi thẳng qua LiveKit SFU với khung hình Fit-to-frame.',
     ],
     [
-      'API lõi Go 1.26',
-      'Binary Go 1.26 biên dịch tĩnh (CGO_ENABLED=0) gánh 6 nhóm route ServeMux và 10 package nghiệp vụ.',
+      'API lõi Go 1.27',
+      'Binary Go 1.27 biên dịch tĩnh (CGO_ENABLED=0) gánh 6 nhóm route ServeMux và 10 package nghiệp vụ.',
       'Một binary Go thuần không CGO giúp kiểm soát giới hạn body từng nhóm route, dễ bảo trì và giữ RAM gọn nhẹ.',
     ],
     [
@@ -422,7 +422,7 @@ export const ABOUT_ARCHITECTURE_LAYERS: Record<LanguageCode, readonly IAboutArch
   en: unpackLayers([
     [
       'Web & Android Clients',
-      'TanStack Start SSR web app and Android APK v1.2.19 (ReactLynx + Kotlin) sharing 14 themes and 3 languages.',
+      'TanStack Start SSR web app and Android APK v1.2.20 (ReactLynx + Kotlin) sharing 14 themes and 3 languages.',
       'Nitro SSR HTML cache serves /app and /about fast (5m fresh / 24h stale), while Android bundles ReactLynx offline with Kotlin chat bubbles.',
     ],
     [
@@ -431,8 +431,8 @@ export const ABOUT_ARCHITECTURE_LAYERS: Record<LanguageCode, readonly IAboutArch
       'SSE passes cleanly through Cloudflare for chat and presence, while WebRTC HD calls stream directly through LiveKit SFU with fit-to-frame framing.',
     ],
     [
-      'Go 1.26 API Core',
-      'Single statically compiled pure-Go 1.26 binary (CGO_ENABLED=0) organizing 6 ServeMux route groups and 10 handlers.',
+      'Go 1.27 API Core',
+      'Single statically compiled pure-Go 1.27 binary (CGO_ENABLED=0) organizing 6 ServeMux route groups and 10 handlers.',
       'One CGO-free Go binary keeps per-route body limits and compression explicit while remaining simple to extend and light on RAM.',
     ],
     [
@@ -449,7 +449,7 @@ export const ABOUT_ARCHITECTURE_LAYERS: Record<LanguageCode, readonly IAboutArch
   ja: unpackLayers([
     [
       'Web・Android クライアント',
-      'TanStack Start SSR と Android APK v1.2.19（ReactLynx + Kotlin）が14テーマ・3言語で動作します。',
+      'TanStack Start SSR と Android APK v1.2.20（ReactLynx + Kotlin）が14テーマ・3言語で動作します。',
       'Nitro SSR キャッシュで /app と /about を高速配信し（5分生鮮 / 24時間SWR）、Android版はReactLynxを同梱しつつKotlinでチャットバブルを動かします。',
     ],
     [
@@ -458,8 +458,8 @@ export const ABOUT_ARCHITECTURE_LAYERS: Record<LanguageCode, readonly IAboutArch
       'Cloudflare 越しの SSE でテキスト・オンライン状態を配信し、音声・映像通話は LiveKit SFU でFit-to-frame表示します。',
     ],
     [
-      'Go 1.26 コアAPI',
-      'CGO 無効（CGO_ENABLED=0）の単一 Go 1.26 バイナリで 6 つの ServeMux ルートグループと 10 ハンドラを統括します。',
+      'Go 1.27 コアAPI',
+      'CGO 無効（CGO_ENABLED=0）の単一 Go 1.27 バイナリで 6 つの ServeMux ルートグループと 10 ハンドラを統括します。',
       'CGOなしの単一バイナリでルートごとのボディ上限や圧縮設定を明確に制御し、低いメモリ消費で保ちやすい構造にしました。',
     ],
     [

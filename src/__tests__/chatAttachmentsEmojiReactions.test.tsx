@@ -567,7 +567,7 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       );
     }) as unknown as typeof fetch;
 
-    const { container, getByText } = render(
+    const { container, getByText, unmount } = render(
       <AppProvider initialLocale="en" initialRoute={{ name: 'chat', conversationId: CONV_ID }}>
         <SignedInChatHarness initialConversationId={CONV_ID} />
       </AppProvider>,
@@ -752,7 +752,7 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       );
     }) as unknown as typeof fetch;
 
-    const { container, getByText } = render(
+    const { container, getByText, unmount } = render(
       <AppProvider initialLocale="en" initialRoute={{ name: 'chat', conversationId: CONV_ID }}>
         <SignedInChatHarness initialConversationId={CONV_ID} />
       </AppProvider>,
@@ -996,7 +996,7 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       );
     }) as unknown as typeof fetch;
 
-    const { container, getByText } = render(
+    const { container, getByText, unmount } = render(
       <AppProvider initialLocale="en" initialRoute={{ name: 'chat', conversationId: CONV_ID }}>
         <SignedInChatHarness initialConversationId={CONV_ID} />
       </AppProvider>,
@@ -1144,6 +1144,8 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       expect(getByText('Sticker: Hi!')).toBeTruthy();
     });
 
+    unmount();
+
     // Verify NavIcon renders more-horizontal & sticker icons with resolved hex color
     for (const iconName of ['more-horizontal', 'sticker'] as const) {
       const iconView = render(
@@ -1253,7 +1255,7 @@ describe('Mobile S3 Attachments, Emoji Picker, Reactions & NewPost Cover Upload'
       );
     }) as unknown as typeof fetch;
 
-    const { container, getByText } = render(
+    const { container, getByText, unmount } = render(
       <AppProvider initialLocale="en" initialRoute={{ name: 'chat', conversationId: CONV_ID }}>
         <SignedInChatHarness initialConversationId={CONV_ID} />
       </AppProvider>,

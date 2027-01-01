@@ -8,7 +8,7 @@ const HEX: string[] = Array.from({ length: 256 }, (_, i) =>
   i.toString(16).padStart(2, '0'),
 );
 
-function fillRandomBytes(bytes: Uint8Array): void {
+function fillRandomBytes(bytes: Uint8Array<ArrayBuffer>): void {
   if (
     typeof globalThis.crypto !== 'undefined' &&
     typeof globalThis.crypto.getRandomValues === 'function'

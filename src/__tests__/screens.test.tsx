@@ -500,7 +500,7 @@ describe('CNC Blog Mobile Screens', () => {
 
     fireEvent.tap(getByText('L3'));
     await waitFor(() => {
-      expect(getByText('API lõi Go 1.26')).toBeTruthy();
+      expect(getByText('API lõi Go 1.27')).toBeTruthy();
     });
 
     // Live Go API telemetry normalized from CNC Blog Backend API -> Code & Cafe Go API
