@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
@@ -16,7 +17,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
+import com.codeandcafe.blog.update.AppUpdateController
+import com.codeandcafe.blog.update.AppUpdateNotifier
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity() {
 
@@ -27,6 +31,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webViewHost: MobileWebViewHost
     private lateinit var ssoDialogController: RauthySsoDialogController
     private lateinit var filePickerController: ActivityFilePickerController
+    private lateinit var pictureInPicture: CallPictureInPictureController
+    private lateinit var appUpdateController: AppUpdateController
 
     @Volatile
     private var initialConversationId: String? = null
@@ -41,9 +47,6 @@ class MainActivity : AppCompatActivity() {
     private var seededSafeAreaBottomDp: Int = 0
 
     @Volatile
-    private var hasRequestedNotificationOnce: Boolean = false
-
-    @Volatile
     private var isCallSessionActive: Boolean = false
 
     @Volatile
@@ -52,6 +55,11 @@ class MainActivity : AppCompatActivity() {
     @Volatile
     private var initialWebViewMounted: Boolean = false
 
+    @Volatile
+    private var callSurface = CallSurfaceState()
+
+    private var webReady: Boolean = false
+    private var manualNotificationRequestAtMs: Long = 0L
     private var pendingInitialMountRunnable: Runnable? = null
     private var pendingInitialCallActionJson: String? = null
 
@@ -66,7 +74,16 @@ class MainActivity : AppCompatActivity() {
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) { _ ->
+    ) { granted ->
+        val requestedAt = manualNotificationRequestAtMs
+        manualNotificationRequestAtMs = 0L
+        // Android answers "denied" at once, without a dialog, when the user blocked the
+        // permission earlier. Only the system settings screen can help in that case.
+        if (!granted && requestedAt > 0L &&
+            SystemClock.elapsedRealtime() - requestedAt < SILENT_DENIAL_MS
+        ) {
+            bubbleManager.openNotificationSettings(this)
+        }
         webViewHost.dispatchBubbleStatusChanged(bubbleManager.getBubbleStatus().toJsonString())
     }
 
@@ -115,6 +132,14 @@ class MainActivity : AppCompatActivity() {
         bubbleManager = ChatBubbleManager(this).apply { ensureChannel() }
         callAudioManager = CallAudioManager(this)
         callNotificationManager = CallNotificationManager(this).apply { ensureChannel() }
+        pictureInPicture = CallPictureInPictureController(this)
+        appUpdateController = AppUpdateController(
+            activity = this,
+            dispatchToWeb = { updateJson -> webViewHost.dispatchAppUpdate(updateJson) },
+        )
+        if (intent?.action == AppUpdateNotifier.ACTION_OPEN_UPDATE && savedInstanceState == null) {
+            appUpdateController.onOpenRequested()
+        }
         if (!initialCallActionJson.isNullOrBlank()) {
             callNotificationManager.cancelIncomingCall(null)
             bubbleManager.dismissAllBubbles()
@@ -131,6 +156,7 @@ class MainActivity : AppCompatActivity() {
             webViewHostProvider = { webViewHost },
             bridgeFilePickerLauncher = bridgeFilePickerLauncher,
             webViewFileChooserLauncher = webViewFileChooserLauncher,
+            onBeforeLaunch = { pictureInPicture.suspendUntilResume() },
         )
 
         ssoDialogController = RauthySsoDialogController(
@@ -177,12 +203,10 @@ class MainActivity : AppCompatActivity() {
                 isCallSessionActive = active
                 if (active) {
                     callNotificationManager.cancelIncomingCall(null)
-                    callNotificationManager.showOngoingCall(
-                        title = null,
-                        isVideo = speakerOn,
-                    )
+                    ActiveCallService.start(this, isVideo = callSurface.isVideo)
                 } else {
-                    callNotificationManager.cancelOngoingCall()
+                    callSurface = CallSurfaceState()
+                    ActiveCallService.stop(this)
                     if (wasActive) {
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
@@ -191,8 +215,21 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+                runOnUiThread { onCallActiveChanged(active) }
                 callAudioManager.setCallAudioMode(active, speakerOn)
             },
+            getCallPictureInPictureSupported = { pictureInPicture.isSupported() },
+            onEnterCallPictureInPicture = { enterCallPictureInPicture() },
+            onSetCallSurfaceState = { next -> updateCallSurface(next) },
+            onCheckAppUpdate = { appUpdateController.checkNow() },
+            onStartAppUpdate = { appUpdateController.startDownload() },
+            onSnoozeAppUpdate = { appUpdateController.snooze() },
+            onWebReadyExtra = {
+                webReady = true
+                appUpdateController.onWebReady()
+                scheduleFirstNotificationPermissionRequest()
+            },
+            onSignedIn = { scheduleFirstNotificationPermissionRequest() },
             onSetSpeakerphone = { enabled ->
                 callAudioManager.setSpeakerphone(enabled)
             },
@@ -355,6 +392,10 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.action == AppUpdateNotifier.ACTION_OPEN_UPDATE) {
+            appUpdateController.onOpenRequested()
+            return
+        }
         val callActionJson = CallNotificationManager.extractCallActionJson(intent)
         if (intent.action == CallNotificationManager.ACTION_OPEN_CALL ||
             !callActionJson.isNullOrBlank()
@@ -402,6 +443,71 @@ class MainActivity : AppCompatActivity() {
         webViewHost.dispatchActiveBubblesChanged(bubbleManager.getActiveBubbleIdsReconciledJson())
         webViewHost.dispatchAppResumed()
         webViewHost.dispatchAppForegroundChanged(true)
+        pictureInPicture.onResume()
+        if (isCallSessionActive) {
+            // Renews the microphone right in case the call started while the app was not visible.
+            ActiveCallService.start(this, isVideo = callSurface.isVideo)
+        }
+        appUpdateController.onResume()
+        scheduleFirstNotificationPermissionRequest()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        isStartedForUser.set(true)
+    }
+
+    override fun onStop() {
+        isStartedForUser.set(false)
+        super.onStop()
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        pictureInPicture.onUserLeaveHint()
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (isInPictureInPictureMode) {
+            webViewHost.hideKeyboard(clearWebViewFocus = true)
+        }
+        webViewHost.dispatchPictureInPicture(isInPictureInPictureMode)
+    }
+
+    private fun onCallActiveChanged(active: Boolean) {
+        if (isFinishing || isDestroyed) return
+        pictureInPicture.onCallActiveChanged(active)
+        if (!active && isInPictureInPictureMode) {
+            // The call ended inside the floating window: an empty window has no purpose.
+            moveTaskToBack(true)
+        }
+    }
+
+    private fun updateCallSurface(next: CallSurfaceState): Boolean {
+        val typeChanged = callSurface.isVideo != next.isVideo
+        callSurface = next
+        if (typeChanged && isCallSessionActive) {
+            ActiveCallService.start(this, isVideo = next.isVideo)
+        }
+        runOnUiThread { pictureInPicture.onSurfaceChanged(next) }
+        return true
+    }
+
+    private fun enterCallPictureInPicture(): Boolean {
+        if (isFinishing || isDestroyed || !isCallSessionActive) return false
+        if (!pictureInPicture.isSupported()) return false
+        runOnUiThread {
+            if (!pictureInPicture.isAllowed()) {
+                pictureInPicture.openSettings()
+            } else {
+                pictureInPicture.enter()
+            }
+        }
+        return true
     }
 
     override fun onPause() {
@@ -419,7 +525,7 @@ class MainActivity : AppCompatActivity() {
         isRequestingCallPermissions = false
         unregisterActiveInstance(this)
         callAudioManager.release()
-        callNotificationManager.cancelOngoingCall()
+        ActiveCallService.stop(this)
         try {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } catch (_: Throwable) {
@@ -482,6 +588,7 @@ class MainActivity : AppCompatActivity() {
         isRequestingCallPermissions = true
         runOnUiThread {
             if (!isFinishing && !isDestroyed) {
+                pictureInPicture.suspendUntilResume()
                 try {
                     callPermissionsLauncher.launch(missing.toTypedArray())
                 } catch (_: Throwable) {
@@ -529,6 +636,38 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
+    /**
+     * Android 13+ blocks every notification (messages and incoming calls) until the user agrees.
+     * A signed-in user is asked once, shortly after the first screen is ready.
+     */
+    private fun scheduleFirstNotificationPermissionRequest() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !webReady) return
+        webViewHost.rootContainer.postDelayed(
+            { requestFirstNotificationPermission() },
+            FIRST_PERMISSION_REQUEST_DELAY_MS,
+        )
+    }
+
+    private fun requestFirstNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (!shouldAskNotificationPermission(
+                hasSession = vault.hasAuthSession(),
+                alreadyAsked = vault.wasNotificationPermissionAsked(),
+                hasPermission = bubbleManager.hasNotificationPermission(),
+                isResumed = isActivityResumed && !isFinishing && !isDestroyed,
+                isCallBusy = isCallSessionActive || isRequestingCallPermissions,
+            )
+        ) {
+            return
+        }
+        vault.markNotificationPermissionAsked()
+        try {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } catch (_: Throwable) {
+            // The account screen still offers the same permission.
+        }
+    }
+
     private fun requestPostNotificationsPermission(): Boolean {
         if (isFinishing || isDestroyed) return false
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
@@ -555,12 +694,13 @@ class MainActivity : AppCompatActivity() {
         }
         runOnUiThread {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isFinishing && !isDestroyed) {
-                val permanentlyDenied = hasRequestedNotificationOnce &&
+                val permanentlyDenied = vault.wasNotificationPermissionAsked() &&
                     !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
                 if (permanentlyDenied) {
                     bubbleManager.openNotificationSettings(this)
                 } else {
-                    hasRequestedNotificationOnce = true
+                    vault.markNotificationPermissionAsked()
+                    manualNotificationRequestAtMs = SystemClock.elapsedRealtime()
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
@@ -571,6 +711,27 @@ class MainActivity : AppCompatActivity() {
     companion object {
         private val instanceLock = Any()
         private var activeInstance: WeakReference<MainActivity>? = null
+        private val isStartedForUser = AtomicBoolean(false)
+
+        private const val SILENT_DENIAL_MS = 400L
+        private const val FIRST_PERMISSION_REQUEST_DELAY_MS = 1_500L
+
+        internal fun isVisibleToUser(): Boolean = isStartedForUser.get()
+
+        /** Runs a floating window or notification button. False when no screen owns the call. */
+        internal fun dispatchCallControl(control: String): Boolean {
+            val host = synchronized(instanceLock) { activeInstance?.get() } ?: return false
+            if (host.isFinishing || host.isDestroyed || !host.isCallSessionActive) return false
+            return host.webViewHost.dispatchCallControl(control)
+        }
+
+        internal fun shouldAskNotificationPermission(
+            hasSession: Boolean,
+            alreadyAsked: Boolean,
+            hasPermission: Boolean,
+            isResumed: Boolean,
+            isCallBusy: Boolean,
+        ): Boolean = hasSession && !alreadyAsked && !hasPermission && isResumed && !isCallBusy
 
         private fun registerActiveInstance(activity: MainActivity) {
             synchronized(instanceLock) {

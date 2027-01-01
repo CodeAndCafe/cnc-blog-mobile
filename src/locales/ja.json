@@ -528,6 +528,10 @@
       "bubbleSystemSetup": "Android の権限と設定",
       "userIdCopied": "コピー済み",
       "appVersion": "アプリバージョン",
+      "checkUpdate": "確認",
+      "notificationsTitle": "通知",
+      "notificationsOff": "オフ: メッセージと通話に気づけません",
+      "notificationsEnable": "オンにする",
       "winterSnowfallTitle": "冬の降雪エフェクト",
       "winterSnowfallSubtitle": "毎年冬限定のやさしい降雪 (12/10 - 1/6)"
     },

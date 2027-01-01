@@ -34,6 +34,9 @@ export function useChatBubbleState() {
   const notifGranted =
     nativeBubbleStatus.permissionGranted && nativeBubbleStatus.notificationsEnabled;
   const bubblesAllowed = nativeBubbleStatus.bubblesAllowed;
+  // Both flags are false in the browser preview, where there is no Android permission to ask for.
+  const notificationsBlocked =
+    !notifGranted && (nativeBubbleStatus.bubblesSupported || nativeBubbleStatus.serviceRunning);
   const isReady = notifGranted && bubblesAllowed;
   const isActive =
     isReady && preferences.systemBubbleEnabled && nativeBubbleStatus.serviceRunning;
@@ -64,6 +67,7 @@ export function useChatBubbleState() {
     systemBubbleEnabled: preferences.systemBubbleEnabled,
     setSystemBubbleEnabled,
     notifGranted,
+    notificationsBlocked,
     bubblesAllowed,
     isReady,
     isActive,

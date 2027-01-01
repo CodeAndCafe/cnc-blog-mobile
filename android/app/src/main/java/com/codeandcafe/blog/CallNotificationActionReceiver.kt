@@ -9,13 +9,23 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 /**
- * Handles inline incoming call notification actions (such as "Decline") without launching
+ * Handles the mute and hang up buttons of the floating call window and ongoing call notification,
+ * and inline incoming call notification actions (such as "Decline") without launching
  * [MainActivity]. Immediately cancels the ringing notification and posts an authenticated
  * `POST /api/chat/calls/{callId}/decline` request on a background thread via [goAsync].
  */
 class CallNotificationActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
+        if (intent?.action == CallNotificationManager.ACTION_CALL_CONTROL) {
+            val control = intent.getStringExtra(CallNotificationManager.EXTRA_CALL_CONTROL).orEmpty()
+            val delivered = MainActivity.dispatchCallControl(control)
+            if (!delivered && control == CallNotificationManager.CALL_CONTROL_LEAVE) {
+                // No screen owns the call any more: never leave a dead call notification behind.
+                ActiveCallService.stop(context)
+            }
+            return
+        }
         if (intent?.action != CallNotificationManager.ACTION_DECLINE_CALL) {
             return
         }

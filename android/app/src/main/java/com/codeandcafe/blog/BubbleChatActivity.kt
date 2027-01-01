@@ -30,9 +30,6 @@ class BubbleChatActivity : AppCompatActivity() {
     @Volatile
     private var isActivityResumed: Boolean = false
 
-    @Volatile
-    private var hasRequestedNotificationOnce: Boolean = false
-
     private val backPressedCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             if (!webViewHost.dispatchAndroidBack()) {
@@ -248,12 +245,12 @@ class BubbleChatActivity : AppCompatActivity() {
         }
         runOnUiThread {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !isFinishing && !isDestroyed) {
-                val permanentlyDenied = hasRequestedNotificationOnce &&
+                val permanentlyDenied = vault.wasNotificationPermissionAsked() &&
                     !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
                 if (permanentlyDenied) {
                     bubbleManager.openNotificationSettings(this)
                 } else {
-                    hasRequestedNotificationOnce = true
+                    vault.markNotificationPermissionAsked()
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }

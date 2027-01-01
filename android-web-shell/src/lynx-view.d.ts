@@ -31,6 +31,17 @@ export interface NativeAndroidBridge {
   setKeepScreenOn?: (enabled: boolean) => boolean;
   setIncomingCallAlert?: (active: boolean) => boolean;
   openCallInMainApp?: (payloadJson: string) => boolean;
+  isCallPictureInPictureSupported?: () => boolean;
+  enterCallPictureInPicture?: () => boolean;
+  setCallSurfaceState?: (
+    isVideo: boolean,
+    micEnabled: boolean,
+    videoWidth: number,
+    videoHeight: number,
+  ) => boolean;
+  checkAppUpdate?: () => boolean;
+  startAppUpdate?: () => boolean;
+  snoozeAppUpdate?: () => boolean;
   pickAndUploadFile?: (requestJson: string) => boolean;
   stageMediaPick?: (requestJson: string) => boolean;
   uploadStagedMedia?: (requestJson: string) => boolean;
@@ -91,6 +102,9 @@ declare global {
     __cncCallPermissionsResult?: (statusJson: string) => void;
     __cncCallAction?: (payloadJson: string) => void;
     __cncAppResumed?: () => void;
+    __cncPictureInPicture?: (active: boolean) => void;
+    __cncCallControl?: (control: string) => void;
+    __cncAppUpdate?: (updateJson: string) => void;
     __cncFileUploadResult?: (payloadJson: string) => void;
     __cncStagedMediaResult?: (payloadJson: string) => void;
     __cncUploadProgress?: (payloadJson: string) => void;

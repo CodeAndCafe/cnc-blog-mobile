@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
 import {
   CoreRoom,
   createRoom,
@@ -22,10 +30,12 @@ import type {
   CallSessionStatePayload,
 } from './callBridgeTypes';
 import { requestNativeCallPermissions } from './callBridgeTypes';
+import { CallFloatingView, resolveFloatingModel } from './CallFloatingView';
 import {
   FillModeIcon,
   FitModeIcon,
   FlipCameraIcon,
+  FloatingWindowIcon,
   MinimizeChevronIcon,
 } from './CallIcons';
 import { CallControlsBar, CallPipBar, CallStage } from './CallOverlayChrome';
@@ -63,7 +73,13 @@ export interface LiveKitCallOverlayProps {
   containerMode?: 'viewport' | 'contained';
   safeAreaTop?: number;
   safeAreaBottom?: number;
+  /** True while Android shows the app in its small floating window. */
+  floating?: boolean;
 }
+
+type VideoSize = { width: number; height: number };
+
+const NO_VIDEO_SIZE: VideoSize = { width: 0, height: 0 };
 
 type OverlayPhase = 'connecting' | 'connected' | 'reconnecting' | 'error';
 
@@ -296,6 +312,7 @@ export function LiveKitCallOverlay({
   containerMode = 'viewport',
   safeAreaTop = 0,
   safeAreaBottom = 0,
+  floating = false,
 }: LiveKitCallOverlayProps) {
   const [phase, setPhase] = useState<OverlayPhase>('connecting');
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -309,6 +326,7 @@ export function LiveKitCallOverlay({
   const [videoFitMode, setVideoFitMode] = useState<VideoFitMode>('auto');
   const [primaryResolvedFit, setPrimaryResolvedFit] = useState<ResolvedVideoFit>('contain');
   const [localPipLandscape, setLocalPipLandscape] = useState<boolean>(false);
+  const [videoSize, setVideoSize] = useState<VideoSize>(NO_VIDEO_SIZE);
   const [elapsedSec, setElapsedSec] = useState<number>(0);
   const [renderTick, setRenderTick] = useState<number>(0);
   const [activeSpeakerIds, setActiveSpeakerIds] = useState<Set<string>>(() => new Set());
@@ -381,6 +399,7 @@ export function LiveKitCallOverlay({
     setVideoFitMode('auto');
     setPrimaryResolvedFit('contain');
     setLocalPipLandscape(false);
+    setVideoSize(NO_VIDEO_SIZE);
     setElapsedSec(0);
     setActiveSpeakerIds(new Set());
     lastSyncedMinimizedRef.current = { callId, minimized: minimizedRef.current };
@@ -683,9 +702,22 @@ export function LiveKitCallOverlay({
     isPermissionErr: isMediaPermissionError,
   });
 
-  const handlePrimaryVideoDimensions = useCallback((dims: VideoDimensionsSnapshot) => {
-    setPrimaryResolvedFit((prev) => (prev === dims.resolvedFit ? prev : dims.resolvedFit));
+  const handleVideoSize = useCallback((dims: VideoDimensionsSnapshot) => {
+    if (dims.width <= 0 || dims.height <= 0) return;
+    setVideoSize((prev) =>
+      prev.width === dims.width && prev.height === dims.height
+        ? prev
+        : { width: dims.width, height: dims.height },
+    );
   }, []);
+
+  const handlePrimaryVideoDimensions = useCallback(
+    (dims: VideoDimensionsSnapshot) => {
+      setPrimaryResolvedFit((prev) => (prev === dims.resolvedFit ? prev : dims.resolvedFit));
+      handleVideoSize(dims);
+    },
+    [handleVideoSize],
+  );
 
   const handleLocalPipDimensions = useCallback((dims: VideoDimensionsSnapshot) => {
     if (dims.width > 0 && dims.height > 0) {
@@ -708,6 +740,60 @@ export function LiveKitCallOverlay({
     void renderTick;
     return buildCallParticipantModels(roomRef.current, session, activeSpeakerIds, strings.you);
   }, [activeSpeakerIds, renderTick, session, strings.you]);
+
+  const floatingModel = resolveFloatingModel(screenShareModel, remoteModels, localModel);
+  const floatingHasVideo = Boolean(floatingModel?.screenTrack ?? floatingModel?.cameraTrack);
+  const isVideoCall =
+    floatingHasVideo || camEnabled || Boolean(session && session.call.callType === 'video');
+  const surfaceWidth = floatingHasVideo ? videoSize.width : 0;
+  const surfaceHeight = floatingHasVideo ? videoSize.height : 0;
+
+  // Android draws the floating window and its mute button, so it needs the current call state.
+  useEffect(() => {
+    if (!sessionKey || phase === 'error') return;
+    try {
+      getAndroidBridgeRef.current?.()?.setCallSurfaceState?.(
+        isVideoCall,
+        micEnabled,
+        surfaceWidth,
+        surfaceHeight,
+      );
+    } catch {
+      // Ignore when the native bridge is unavailable
+    }
+  }, [isVideoCall, micEnabled, phase, sessionKey, surfaceHeight, surfaceWidth]);
+
+  const callControlRef = useRef<(control: string) => void>(() => {});
+  callControlRef.current = (control) => {
+    if (control === 'toggle_mic') void handleToggleMic();
+    else if (control === 'leave') terminateCall('leave');
+  };
+  useEffect(() => {
+    if (!sessionKey) return;
+    const handler = (control: string) => callControlRef.current(control);
+    window.__cncCallControl = handler;
+    return () => {
+      if (window.__cncCallControl === handler) delete window.__cncCallControl;
+    };
+  }, [sessionKey]);
+
+  const canFloatOutside = useMemo(() => {
+    if (!sessionKey) return false;
+    try {
+      return Boolean(getAndroidBridgeRef.current?.()?.isCallPictureInPictureSupported?.());
+    } catch {
+      return false;
+    }
+  }, [sessionKey]);
+
+  const handleFloatOutside = useCallback(() => {
+    try {
+      if (getAndroidBridgeRef.current?.()?.enterCallPictureInPicture?.()) return;
+    } catch {
+      // Fall back to the in-app mini bar below
+    }
+    onMinimizedChange(true);
+  }, [onMinimizedChange]);
 
   if (!session) return null;
 
@@ -738,15 +824,37 @@ export function LiveKitCallOverlay({
     </div>
   );
 
+  // The audio elements keep the same place in the tree in every layout: switching between the full
+  // screen, the mini bar and the floating window must never interrupt the sound.
+  const withAudio = (content: ReactNode) => (
+    <>
+      {audioSink}
+      {content}
+    </>
+  );
+
+  if (floating) {
+    return withAudio(
+      <CallFloatingView
+        model={floatingModel ?? waitingPeerModel}
+        title={title}
+        statusText={statusText}
+        micEnabled={micEnabled}
+        mirrorLocal={facingMode === 'user'}
+        onVideoDimensions={handleVideoSize}
+        VideoComponent={VideoElement}
+      />,
+    );
+  }
+
   const safeAreaStyle = {
     '--lk-safe-top': `${Math.max(0, safeAreaTop)}px`,
     '--lk-safe-bottom': `${Math.max(0, safeAreaBottom)}px`,
   } as CSSProperties;
 
   if (minimized) {
-    return (
+    return withAudio(
       <CallPipBar
-        audioSink={audioSink}
         containerMode={containerMode}
         safeAreaStyle={safeAreaStyle}
         theme={theme}
@@ -758,8 +866,9 @@ export function LiveKitCallOverlay({
         onExpand={() => onMinimizedChange(false)}
         onToggleMic={() => void handleToggleMic()}
         onLeave={() => terminateCall('leave')}
+        onVideoDimensions={handleVideoSize}
         VideoComponent={VideoElement}
-      />
+      />,
     );
   }
 
@@ -777,7 +886,7 @@ export function LiveKitCallOverlay({
       (primaryRemote?.cameraTrack || allModels.some((m) => Boolean(m.cameraTrack))),
   );
 
-  return (
+  return withAudio(
     <div
       className={rootClassName}
       style={safeAreaStyle}
@@ -785,8 +894,6 @@ export function LiveKitCallOverlay({
       aria-modal="true"
       aria-label={title}
     >
-      {audioSink}
-
       <div className="lk-overlay-topbar">
         <button
           type="button"
@@ -844,6 +951,17 @@ export function LiveKitCallOverlay({
           >
             <FlipCameraIcon />
           </button>
+
+          {canFloatOutside && (
+            <button
+              type="button"
+              className="lk-icon-orb"
+              aria-label={strings.floatOutside}
+              onClick={handleFloatOutside}
+            >
+              <FloatingWindowIcon />
+            </button>
+          )}
         </div>
       </div>
 
@@ -895,7 +1013,7 @@ export function LiveKitCallOverlay({
         onLeave={() => terminateCall('leave')}
         onEndAll={() => terminateCall('end')}
       />
-    </div>
+    </div>,
   );
 }
 

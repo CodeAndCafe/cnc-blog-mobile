@@ -65,6 +65,8 @@ class ChatBubbleSseService : Service() {
         val readerUserId: String,
     )
 
+    internal enum class MessageAlertMode { NONE, NOTIFICATION, BUBBLE }
+
     internal data class IncomingCallSseEvent(
         val kind: String,
         val callId: String,
@@ -412,8 +414,7 @@ class ChatBubbleSseService : Service() {
         val parsed = parseChatSseEventJson(dataJson) ?: return
 
         if (parsed.kind == "conversation_read") {
-            if (bubbleManager.isBubblesSupported() &&
-                shouldDismissOnConversationRead(
+            if (shouldDismissOnConversationRead(
                     readerUserId = parsed.readerUserId,
                     myUserId = myUserId,
                     conversationId = parsed.conversationId,
@@ -447,23 +448,19 @@ class ChatBubbleSseService : Service() {
             return
         }
 
-        val bubbleStatus = if (bubbleManager.isBubblesSupported()) {
-            bubbleManager.getBubbleStatus()
-        } else {
-            return
-        }
-
-        if (!shouldPostBackgroundBubble(
-                kind = parsed.kind,
-                senderId = parsed.senderId,
-                myUserId = myUserId,
-                isMainAppForeground = isMainAppForeground.get(),
-                systemBubbleEnabled = vault.isSystemBubbleEnabled(),
-                bubblePreference = bubbleStatus.bubblePreference,
-                conversationId = parsed.conversationId,
-                selectedConversationIds = vault.getSelectedBubbleConversationIds(),
-            )
-        ) {
+        val bubbleStatus = bubbleManager.getBubbleStatus()
+        val alertMode = resolveMessageAlertMode(
+            kind = parsed.kind,
+            senderId = parsed.senderId,
+            myUserId = myUserId,
+            isMainAppForeground = isMainAppForeground.get(),
+            bubblesAllowed = bubbleStatus.bubblesSupported && bubbleStatus.bubblesAllowed,
+            systemBubbleEnabled = vault.isSystemBubbleEnabled(),
+            bubblePreference = bubbleStatus.bubblePreference,
+            conversationId = parsed.conversationId,
+            selectedConversationIds = vault.getSelectedBubbleConversationIds(),
+        )
+        if (alertMode == MessageAlertMode.NONE) {
             return
         }
 
@@ -480,20 +477,22 @@ class ChatBubbleSseService : Service() {
             .ifBlank { getString(R.string.chat_bubble_default_sender) }
         val effectiveMessage = parsed.messageText.ifBlank { effectiveTitle }
 
-        bubbleManager.showBubble(
-            ChatBubbleManager.BubblePayload(
-                conversationId = parsed.conversationId,
-                title = effectiveTitle,
-                senderName = effectiveSender,
-                messageText = effectiveMessage,
-                avatarUrl = parsed.avatarUrl,
-                isGroup = parsed.isGroup,
-                autoExpand = false,
-                unreadCount = parsed.unreadCount,
-                timestampMs = System.currentTimeMillis(),
-            ),
-            isAppForeground = false,
+        val payload = ChatBubbleManager.BubblePayload(
+            conversationId = parsed.conversationId,
+            title = effectiveTitle,
+            senderName = effectiveSender,
+            messageText = effectiveMessage,
+            avatarUrl = parsed.avatarUrl,
+            isGroup = parsed.isGroup,
+            autoExpand = false,
+            unreadCount = parsed.unreadCount,
+            timestampMs = System.currentTimeMillis(),
         )
+        val shownAsBubble = alertMode == MessageAlertMode.BUBBLE &&
+            bubbleManager.showBubble(payload, isAppForeground = false)
+        if (!shownAsBubble) {
+            bubbleManager.showMessageNotification(payload)
+        }
     }
 
     private fun handleCallSseEvent(event: IncomingCallSseEvent, myUserId: String) {
@@ -670,30 +669,34 @@ class ChatBubbleSseService : Service() {
             return hasAuthSession && !isMainAppForeground
         }
 
-        internal fun shouldPostBackgroundBubble(
+        /**
+         * Decides how a background message reaches the user. Turning bubbles off (in the app or in
+         * Android settings) only removes the bubble: the message is still a normal notification.
+         */
+        internal fun resolveMessageAlertMode(
             kind: String,
             senderId: String,
             myUserId: String,
             isMainAppForeground: Boolean,
+            bubblesAllowed: Boolean,
             systemBubbleEnabled: Boolean = true,
             bubblePreference: String = ChatBubbleManager.BUBBLE_PREF_ALL,
             conversationId: String = "",
             selectedConversationIds: Set<String> = emptySet(),
-        ): Boolean {
-            if (!systemBubbleEnabled) return false
-            if (isMainAppForeground) return false
-            if (kind != "message_created") return false
+        ): MessageAlertMode {
+            if (isMainAppForeground || kind != "message_created") return MessageAlertMode.NONE
             if (myUserId.isNotBlank() && senderId.isNotBlank() && senderId == myUserId) {
-                return false
+                return MessageAlertMode.NONE
             }
+            if (!bubblesAllowed || !systemBubbleEnabled) return MessageAlertMode.NOTIFICATION
             if (bubblePreference == ChatBubbleManager.BUBBLE_PREF_SELECTED &&
                 selectedConversationIds.isNotEmpty() &&
                 conversationId.isNotBlank() &&
                 conversationId !in selectedConversationIds
             ) {
-                return false
+                return MessageAlertMode.NOTIFICATION
             }
-            return true
+            return MessageAlertMode.BUBBLE
         }
 
         internal fun shouldDismissOnConversationRead(

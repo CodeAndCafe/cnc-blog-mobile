@@ -18,6 +18,7 @@ internal class ActivityFilePickerController(
     private val webViewHostProvider: () -> MobileWebViewHost,
     private val bridgeFilePickerLauncher: ActivityResultLauncher<Intent>,
     private val webViewFileChooserLauncher: ActivityResultLauncher<Array<String>>,
+    private val onBeforeLaunch: () -> Unit = {},
 ) {
     private sealed class PendingPickerRequest {
         data class DirectUpload(
@@ -194,6 +195,7 @@ internal class ActivityFilePickerController(
         }
         pendingWebViewFileCallback = callback
         return try {
+            onBeforeLaunch()
             webViewFileChooserLauncher.launch(mimeTypes)
             true
         } catch (_: Throwable) {
@@ -240,6 +242,7 @@ internal class ActivityFilePickerController(
                 maxFiles = maxFiles,
             )
             try {
+                onBeforeLaunch()
                 bridgeFilePickerLauncher.launch(pickerIntent)
             } catch (_: Throwable) {
                 try {

@@ -105,6 +105,14 @@ export interface AndroidCallBridgeLike {
   setKeepScreenOn?: (enabled: boolean) => boolean;
   setIncomingCallAlert?: (active: boolean) => boolean;
   openCallInMainApp?: (payloadJson: string) => boolean;
+  isCallPictureInPictureSupported?: () => boolean;
+  enterCallPictureInPicture?: () => boolean;
+  setCallSurfaceState?: (
+    isVideo: boolean,
+    micEnabled: boolean,
+    videoWidth: number,
+    videoHeight: number,
+  ) => boolean;
 }
 
 export function isTerminalCallStatus(status: CallStatus | string | undefined): boolean {

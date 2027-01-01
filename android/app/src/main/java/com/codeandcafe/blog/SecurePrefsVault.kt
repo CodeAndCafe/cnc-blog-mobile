@@ -148,6 +148,18 @@ class SecurePrefsVault(context: Context) {
             .apply()
     }
 
+    /**
+     * Android shows its notification permission dialog only until the user says no, so the app
+     * remembers across restarts that it already asked instead of asking on every launch.
+     */
+    fun wasNotificationPermissionAsked(): Boolean = synchronized(vaultLock) {
+        uiPrefs.getBoolean(KEY_NOTIFICATION_PERMISSION_ASKED, false)
+    }
+
+    fun markNotificationPermissionAsked() = synchronized(vaultLock) {
+        uiPrefs.edit().putBoolean(KEY_NOTIFICATION_PERMISSION_ASKED, true).apply()
+    }
+
     fun hasAuthSession(): Boolean = synchronized(vaultLock) {
         val token = readEncrypted(KEY_TOKEN)
         val userId = readEncrypted(KEY_USER_ID)
@@ -531,6 +543,7 @@ class SecurePrefsVault(context: Context) {
         const val KEY_LOCALE = "locale"
         const val KEY_CHAT_BUBBLE_PREFS = "chatBubblePrefs"
         const val KEY_SYSTEM_BUBBLE_ENABLED = "systemBubbleEnabled"
+        const val KEY_NOTIFICATION_PERMISSION_ASKED = "notificationPermissionAsked"
         const val KEY_LAST_KEYBOARD_HEIGHT_DP = "last_keyboard_height_dp"
         const val KEY_MOBILE_KEYBOARD_HEIGHT_DP = "cnc_mobile_keyboard_height_dp"
 

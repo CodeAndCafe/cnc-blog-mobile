@@ -13,6 +13,7 @@ export interface CallStrings {
   close: string;
   minimize: string;
   expand: string;
+  floatOutside: string;
   flipCamera: string;
   muteMic: string;
   unmuteMic: string;
@@ -43,6 +44,7 @@ export const CALL_STRINGS: Record<CallLocaleCode, CallStrings> = {
     close: 'Đóng',
     minimize: 'Thu nhỏ cuộc gọi',
     expand: 'Mở rộng cuộc gọi',
+    floatOutside: 'Thu nhỏ ra ngoài ứng dụng',
     flipCamera: 'Đổi camera',
     muteMic: 'Tắt micro',
     unmuteMic: 'Bật micro',
@@ -71,6 +73,7 @@ export const CALL_STRINGS: Record<CallLocaleCode, CallStrings> = {
     close: 'Close',
     minimize: 'Minimize call',
     expand: 'Expand call',
+    floatOutside: 'Float outside the app',
     flipCamera: 'Flip camera',
     muteMic: 'Mute microphone',
     unmuteMic: 'Unmute microphone',
@@ -99,6 +102,7 @@ export const CALL_STRINGS: Record<CallLocaleCode, CallStrings> = {
     close: '閉じる',
     minimize: '通話を最小化',
     expand: '通話を拡大',
+    floatOutside: 'アプリの外に小さく表示',
     flipCamera: 'カメラ切替',
     muteMic: 'ミュート',
     unmuteMic: 'ミュート解除',

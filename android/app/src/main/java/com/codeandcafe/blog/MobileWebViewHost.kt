@@ -56,6 +56,14 @@ class MobileWebViewHost(
     private val onSetKeepScreenOn: (Boolean) -> Boolean = { false },
     private val onSetIncomingCallAlert: (Boolean) -> Boolean = { false },
     private val onOpenCallInMainApp: (String) -> Boolean = { false },
+    private val getCallPictureInPictureSupported: () -> Boolean = { false },
+    private val onEnterCallPictureInPicture: () -> Boolean = { false },
+    private val onSetCallSurfaceState: (CallSurfaceState) -> Boolean = { false },
+    private val onCheckAppUpdate: () -> Boolean = { false },
+    private val onStartAppUpdate: () -> Boolean = { false },
+    private val onSnoozeAppUpdate: () -> Boolean = { false },
+    private val onWebReadyExtra: () -> Unit = {},
+    private val onSignedIn: () -> Unit = {},
     private val onPickAndUploadFile: (String) -> Boolean = { false },
     private val onStageMediaPick: (String) -> Boolean = { false },
     private val onUploadStagedMedia: (String) -> Boolean = { false },
@@ -332,6 +340,12 @@ class MobileWebViewHost(
     fun dispatchActiveBubblesChanged(idsJson: String) =
         eventDispatcher.dispatchActiveBubblesChanged(idsJson)
 
+    fun dispatchCallControl(control: String): Boolean = eventDispatcher.dispatchCallControl(control)
+
+    fun dispatchPictureInPicture(active: Boolean) = eventDispatcher.dispatchPictureInPicture(active)
+
+    fun dispatchAppUpdate(updateJson: String) = eventDispatcher.dispatchAppUpdate(updateJson)
+
     fun dispatchCallAction(payloadJson: String) =
         eventDispatcher.dispatchCallAction(payloadJson)
 
@@ -554,6 +568,12 @@ class MobileWebViewHost(
             onSetKeepScreenOn = onSetKeepScreenOn,
             onSetIncomingCallAlert = onSetIncomingCallAlert,
             onOpenCallInMainApp = onOpenCallInMainApp,
+            readCallPictureInPictureSupported = getCallPictureInPictureSupported,
+            onEnterCallPictureInPicture = onEnterCallPictureInPicture,
+            onSetCallSurfaceState = onSetCallSurfaceState,
+            onCheckAppUpdate = onCheckAppUpdate,
+            onStartAppUpdate = onStartAppUpdate,
+            onSnoozeAppUpdate = onSnoozeAppUpdate,
             onPickAndUploadFile = onPickAndUploadFile,
             onStageMediaPick = onStageMediaPick,
             onUploadStagedMedia = onUploadStagedMedia,
@@ -568,7 +588,10 @@ class MobileWebViewHost(
             onHideKeyboardKeepingFocus = { hideKeyboard(clearWebViewFocus = false) },
             hasNativeSplash = true,
             readNativeSplashVisible = { overlaysController.isSplashVisible() },
-            onWebReady = { dismissSplashOverlay(immediate = false) },
+            onWebReady = {
+                dismissSplashOverlay(immediate = false)
+                activity.runOnUiThread { onWebReadyExtra() }
+            },
         )
     }
 
@@ -788,9 +811,10 @@ class MobileWebViewHost(
             bubbleManager.dismissAllBubbles()
             val callNotifManager = CallNotificationManager(activity)
             callNotifManager.cancelIncomingCall(null)
-            callNotifManager.cancelOngoingCall()
+            ActiveCallService.stop(activity)
         } else {
             ChatBubbleSseService.startServiceIfEligible(activity)
+            activity.runOnUiThread { onSignedIn() }
         }
         dispatchBubbleStatusWithServiceSync()
     }

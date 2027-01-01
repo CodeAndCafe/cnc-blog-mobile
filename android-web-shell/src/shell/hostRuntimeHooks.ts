@@ -7,6 +7,7 @@ import {
   persistStoredKeyboardHeightDp,
   syncKeyboardCssAndGlobal,
 } from './keyboardMetrics';
+import { isPictureInPictureActive } from './pictureInPicture';
 import {
   MIN_MEASURED_KEYBOARD_DP,
   SNOWFALL_EVENT_NAME,
@@ -190,6 +191,7 @@ export function createHostKeyboardAndViewportController(params: {
   };
 
   const handleNativeKeyboardMetrics = (evt: Event) => {
+    if (isPictureInPictureActive()) return;
     const detail = (
       evt as CustomEvent<{
         heightDp?: unknown;
@@ -232,6 +234,7 @@ export function createHostKeyboardAndViewportController(params: {
   let resizeRafId: number | null = null;
 
   const flushHostViewportResize = () => {
+    if (isPictureInPictureActive()) return;
     const nextHeight = measureHostViewportHeight(el);
     if (nextHeight <= 0) return;
     const nextWidth = measureHostViewportWidth(el, preferElementWidth);

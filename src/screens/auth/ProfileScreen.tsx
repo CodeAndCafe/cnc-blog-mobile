@@ -10,6 +10,7 @@ import {
 import { DeletePostSheet } from '../../components/DeletePostSheet';
 import { NavIcon } from '../../components/NavIcons';
 import { APP_DISPLAY_NAME, APP_VERSION_LABEL } from '../../lib/appVersion';
+import { checkAppUpdate } from '../../lib/appUpdate';
 import {
   readScreenScrollOffset,
   restoreScrollViewOffset,
@@ -432,7 +433,13 @@ export function ProfileScreen() {
                   leading={<AccountRowIcon name="monitor" />}
                   title={t('pages.profile.appVersion')}
                   subtitle={`${APP_DISPLAY_NAME} ${APP_VERSION_LABEL}`}
-                  staticRow
+                  trailing={
+                    <text className="account-row-action-text">{t('pages.profile.checkUpdate')}</text>
+                  }
+                  onTap={() => {
+                    'background only';
+                    checkAppUpdate();
+                  }}
                 />
               </AccountGroupCard>
             </>
@@ -574,6 +581,27 @@ export function ProfileScreen() {
 
                   {chatBubbleState && (
                     <>
+                      {/* Only while something is wrong: without this permission Android hides
+                          every message and call, with or without bubbles. */}
+                      {chatBubbleState.notificationsBlocked && (
+                        <>
+                          <AccountDivider />
+                          <AccountListRow
+                            leading={<AccountRowIcon name="bell" size={17} accent />}
+                            title={t('pages.profile.notificationsTitle')}
+                            subtitle={t('pages.profile.notificationsOff')}
+                            trailing={
+                              <text className="account-row-action-text">
+                                {t('pages.profile.notificationsEnable')}
+                              </text>
+                            }
+                            onTap={() => {
+                              'background only';
+                              void chatBubbleState.requestNativeNotificationPermission();
+                            }}
+                          />
+                        </>
+                      )}
                       <AccountDivider />
                       {chatBubbleState.isSupported ? (
                         <AccountListRow
@@ -681,7 +709,13 @@ export function ProfileScreen() {
                     leading={<AccountRowIcon name="monitor" />}
                     title={t('pages.profile.appVersion')}
                     subtitle={`${APP_DISPLAY_NAME} ${APP_VERSION_LABEL}`}
-                    staticRow
+                    trailing={
+                      <text className="account-row-action-text">{t('pages.profile.checkUpdate')}</text>
+                    }
+                    onTap={() => {
+                      'background only';
+                      checkAppUpdate();
+                    }}
                   />
                 </AccountGroupCard>
               </AccountSection>

@@ -395,7 +395,7 @@ export const ABOUT_ARCHITECTURE_LAYERS: Record<LanguageCode, readonly IAboutArch
   vi: unpackLayers([
     [
       'Giao diện web & Android',
-      'TanStack Start SSR và App Android APK v1.2.20 (ReactLynx + Kotlin) đồng bộ 14 theme sáng/tối và 3 ngôn ngữ.',
+      'TanStack Start SSR và App Android APK v1.2.21 (ReactLynx + Kotlin) đồng bộ 14 theme sáng/tối và 3 ngôn ngữ.',
       'Cache HTML SSR ở Nitro cho /app và /about (5p fresh / 24h stale), còn bản Android gói offline ReactLynx kèm bong bóng chat Kotlin.',
     ],
     [
@@ -422,7 +422,7 @@ export const ABOUT_ARCHITECTURE_LAYERS: Record<LanguageCode, readonly IAboutArch
   en: unpackLayers([
     [
       'Web & Android Clients',
-      'TanStack Start SSR web app and Android APK v1.2.20 (ReactLynx + Kotlin) sharing 14 themes and 3 languages.',
+      'TanStack Start SSR web app and Android APK v1.2.21 (ReactLynx + Kotlin) sharing 14 themes and 3 languages.',
       'Nitro SSR HTML cache serves /app and /about fast (5m fresh / 24h stale), while Android bundles ReactLynx offline with Kotlin chat bubbles.',
     ],
     [
@@ -449,7 +449,7 @@ export const ABOUT_ARCHITECTURE_LAYERS: Record<LanguageCode, readonly IAboutArch
   ja: unpackLayers([
     [
       'Web・Android クライアント',
-      'TanStack Start SSR と Android APK v1.2.20（ReactLynx + Kotlin）が14テーマ・3言語で動作します。',
+      'TanStack Start SSR と Android APK v1.2.21（ReactLynx + Kotlin）が14テーマ・3言語で動作します。',
       'Nitro SSR キャッシュで /app と /about を高速配信し（5分生鮮 / 24時間SWR）、Android版はReactLynxを同梱しつつKotlinでチャットバブルを動かします。',
     ],
     [

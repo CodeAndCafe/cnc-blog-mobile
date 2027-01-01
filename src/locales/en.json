@@ -528,6 +528,10 @@
       "bubbleSystemSetup": "Android Permissions & Setup",
       "userIdCopied": "Copied",
       "appVersion": "App version",
+      "checkUpdate": "Check",
+      "notificationsTitle": "Notifications",
+      "notificationsOff": "Off: you will miss messages and calls",
+      "notificationsEnable": "Turn on",
       "winterSnowfallTitle": "Winter Snowfall",
       "winterSnowfallSubtitle": "Annual winter snowfall (Dec 10 - Jan 6)"
     },

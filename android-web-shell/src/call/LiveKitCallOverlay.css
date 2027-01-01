@@ -746,3 +746,98 @@
   pointer-events: none;
   opacity: 0;
 }
+
+/* Android picture-in-picture window. Sized in viewport units: the window can be as small as
+   108dp and the user can enlarge it. */
+.lk-floating-root {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #f5f5f7;
+  background: radial-gradient(circle at 50% 30%, #1b2436 0%, #090b12 78%);
+  user-select: none;
+  -webkit-user-select: none;
+  font-family:
+    -apple-system,
+    BlinkMacSystemFont,
+    'SF Pro Text',
+    'Inter',
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+}
+
+.lk-floating-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #05060a;
+}
+
+.lk-floating-person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4vmin;
+  width: 100%;
+  padding: 0 8vmin 12vmin;
+}
+
+.lk-floating-avatar {
+  width: 42vmin;
+  height: 42vmin;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16vmin;
+  font-weight: 700;
+  color: #ffffff;
+  background: linear-gradient(145deg, #b45f1f 0%, #7c3f12 100%);
+}
+
+.lk-floating-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.lk-floating-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: clamp(11px, 9vmin, 18px);
+  font-weight: 700;
+}
+
+.lk-floating-status {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: calc(100% - 12px);
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: clamp(10px, 7vmin, 13px);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  background: rgba(0, 0, 0, 0.58);
+}
+
+.lk-floating-status span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -16,6 +16,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
 /**
@@ -287,6 +288,18 @@ class CallNotificationManager(context: Context) {
             return false
         }
 
+        val notification = buildOngoingCallNotification(title, isVideo)
+        return try {
+            NotificationManagerCompat.from(appContext).notify(ACTIVE_CALL_NOTIFICATION_ID, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun buildOngoingCallNotification(title: String? = null, isVideo: Boolean = false): Notification {
         ensureActiveCallChannel()
 
         val contentTitle = title?.trim().orEmpty()
@@ -309,7 +322,8 @@ class CallNotificationManager(context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val notification = NotificationCompat.Builder(appContext, ACTIVE_CALL_CHANNEL_ID)
+        val texts = NativeTexts.forLocale(SecurePrefsVault(appContext).getLocale())
+        return NotificationCompat.Builder(appContext, ACTIVE_CALL_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notification_chat)
             .setContentTitle(contentTitle)
             .setContentText(contentText)
@@ -319,21 +333,19 @@ class CallNotificationManager(context: Context) {
             .setOngoing(true)
             .setSilent(true)
             .setUsesChronometer(true)
-            .setWhen(System.currentTimeMillis())
+            .setWhen(ongoingCallStartedAt())
             .setContentIntent(returnPendingIntent)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .addAction(
+                R.drawable.ic_call_end,
+                texts.hangUp,
+                buildCallControlPendingIntent(appContext, CALL_CONTROL_LEAVE),
+            )
             .build()
-
-        return try {
-            NotificationManagerCompat.from(appContext).notify(ACTIVE_CALL_NOTIFICATION_ID, notification)
-            true
-        } catch (_: SecurityException) {
-            false
-        } catch (_: Throwable) {
-            false
-        }
     }
 
     fun cancelOngoingCall() {
+        ongoingCallStartedAtMs.set(0L)
         try {
             NotificationManagerCompat.from(appContext).cancel(ACTIVE_CALL_NOTIFICATION_ID)
         } catch (_: Throwable) {
@@ -350,6 +362,11 @@ class CallNotificationManager(context: Context) {
         const val EXTRA_CALL_ID = "com.codeandcafe.blog.extra.CALL_ID"
         const val EXTRA_CONVERSATION_ID = "com.codeandcafe.blog.extra.CONVERSATION_ID"
 
+        const val ACTION_CALL_CONTROL = "com.codeandcafe.blog.action.CALL_CONTROL"
+        const val EXTRA_CALL_CONTROL = "com.codeandcafe.blog.extra.CALL_CONTROL"
+        const val CALL_CONTROL_TOGGLE_MIC = "toggle_mic"
+        const val CALL_CONTROL_LEAVE = "leave"
+
         const val CALL_TYPE_AUDIO = "audio"
         const val CALL_TYPE_VIDEO = "video"
 
@@ -365,6 +382,8 @@ class CallNotificationManager(context: Context) {
         // Disjoint from ChatBubbleManager (20k/40k/60k) and ChatBubbleSseService (19_901..19_902).
         internal const val ACTIVE_CALL_NOTIFICATION_ID = 79_900
         private const val ACTIVE_CALL_REQUEST_CODE = 79_901
+        private const val CALL_TOGGLE_MIC_REQUEST_CODE = 79_902
+        private const val CALL_LEAVE_REQUEST_CODE = 79_903
         private const val CALL_NOTIFICATION_ID_BASE = 80_000
         private const val CALL_BODY_REQUEST_CODE_BASE = 100_000
         private const val CALL_ANSWER_REQUEST_CODE_BASE = 120_000
@@ -373,6 +392,32 @@ class CallNotificationManager(context: Context) {
 
         private val activeCallsLock = Any()
         private val activeCallIds = LinkedHashSet<String>()
+        private val ongoingCallStartedAtMs = AtomicLong(0L)
+
+        /** Keeps the call timer running when the notification is updated during the call. */
+        private fun ongoingCallStartedAt(): Long {
+            ongoingCallStartedAtMs.compareAndSet(0L, System.currentTimeMillis())
+            return ongoingCallStartedAtMs.get()
+        }
+
+        /** Mute and hang up buttons of the floating window and the ongoing call notification. */
+        internal fun buildCallControlPendingIntent(context: Context, control: String): PendingIntent {
+            val appCtx = context.applicationContext
+            val intent = Intent(appCtx, CallNotificationActionReceiver::class.java).apply {
+                action = ACTION_CALL_CONTROL
+                putExtra(EXTRA_CALL_CONTROL, control)
+            }
+            return PendingIntent.getBroadcast(
+                appCtx,
+                if (control == CALL_CONTROL_LEAVE) {
+                    CALL_LEAVE_REQUEST_CODE
+                } else {
+                    CALL_TOGGLE_MIC_REQUEST_CODE
+                },
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }
 
         fun extractCallActionJson(intent: Intent?): String? {
             if (intent == null) return null
@@ -497,204 +542,6 @@ class CallNotificationManager(context: Context) {
                 }
             }
             return out.toString()
-        }
-    }
-}
-
-/**
- * Lightweight, zero-dependency RFC 8259 JSON object parser so pure Kotlin SSE helpers
- * behave identically in Android runtime and JVM unit tests (where `org.json` is stubbed).
- */
-internal object MiniJson {
-    private const val MAX_INPUT_LENGTH = 65_536
-    private const val MAX_DEPTH = 16
-
-    fun parseObject(raw: String): Map<String, Any?>? {
-        if (raw.isBlank() || raw.length > MAX_INPUT_LENGTH) return null
-        return try {
-            val reader = Reader(raw)
-            reader.skipWhitespace()
-            val value = reader.parseValue(0)
-            reader.skipWhitespace()
-            if (!reader.isAtEnd()) return null
-            @Suppress("UNCHECKED_CAST")
-            value as? Map<String, Any?>
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
-    fun Map<*, *>?.optTrimmedString(key: String): String {
-        val raw = this?.get(key) as? String ?: return ""
-        return raw.trim()
-    }
-
-    fun Map<*, *>?.optObject(key: String): Map<*, *>? {
-        return this?.get(key) as? Map<*, *>
-    }
-
-    private class Reader(private val src: String) {
-        private var pos: Int = 0
-
-        fun isAtEnd(): Boolean = pos >= src.length
-
-        fun skipWhitespace() {
-            while (pos < src.length && src[pos].isWhitespace()) {
-                pos += 1
-            }
-        }
-
-        fun parseValue(depth: Int): Any? {
-            if (depth > MAX_DEPTH) throw IllegalArgumentException("JSON depth exceeded")
-            skipWhitespace()
-            if (isAtEnd()) throw IllegalArgumentException("Unexpected end of JSON")
-            return when (src[pos]) {
-                '{' -> parseObjectInternal(depth + 1)
-                '[' -> parseArrayInternal(depth + 1)
-                '"' -> parseStringInternal()
-                't' -> parseLiteral("true", true)
-                'f' -> parseLiteral("false", false)
-                'n' -> parseLiteral("null", null)
-                '-', in '0'..'9' -> parseNumberInternal()
-                else -> throw IllegalArgumentException("Unexpected token at $pos")
-            }
-        }
-
-        private fun parseObjectInternal(depth: Int): Map<String, Any?> {
-            pos += 1 // '{'
-            skipWhitespace()
-            val map = LinkedHashMap<String, Any?>()
-            if (!isAtEnd() && src[pos] == '}') {
-                pos += 1
-                return map
-            }
-            while (true) {
-                skipWhitespace()
-                if (isAtEnd() || src[pos] != '"') {
-                    throw IllegalArgumentException("Expected object key at $pos")
-                }
-                val key = parseStringInternal()
-                skipWhitespace()
-                if (isAtEnd() || src[pos] != ':') {
-                    throw IllegalArgumentException("Expected ':' at $pos")
-                }
-                pos += 1
-                val value = parseValue(depth)
-                map[key] = value
-                skipWhitespace()
-                if (isAtEnd()) throw IllegalArgumentException("Unterminated object")
-                when (src[pos]) {
-                    ',' -> pos += 1
-                    '}' -> {
-                        pos += 1
-                        return map
-                    }
-                    else -> throw IllegalArgumentException("Expected ',' or '}' at $pos")
-                }
-            }
-        }
-
-        private fun parseArrayInternal(depth: Int): List<Any?> {
-            pos += 1 // '['
-            skipWhitespace()
-            val list = ArrayList<Any?>()
-            if (!isAtEnd() && src[pos] == ']') {
-                pos += 1
-                return list
-            }
-            while (true) {
-                list.add(parseValue(depth))
-                skipWhitespace()
-                if (isAtEnd()) throw IllegalArgumentException("Unterminated array")
-                when (src[pos]) {
-                    ',' -> pos += 1
-                    ']' -> {
-                        pos += 1
-                        return list
-                    }
-                    else -> throw IllegalArgumentException("Expected ',' or ']' at $pos")
-                }
-            }
-        }
-
-        private fun parseStringInternal(): String {
-            pos += 1 // opening '"'
-            val sb = StringBuilder()
-            while (pos < src.length) {
-                val ch = src[pos]
-                pos += 1
-                when (ch) {
-                    '"' -> return sb.toString()
-                    '\\' -> {
-                        if (isAtEnd()) throw IllegalArgumentException("Unterminated escape")
-                        val esc = src[pos]
-                        pos += 1
-                        when (esc) {
-                            '"' -> sb.append('"')
-                            '\\' -> sb.append('\\')
-                            '/' -> sb.append('/')
-                            'b' -> sb.append('\b')
-                            'f' -> sb.append('\u000C')
-                            'n' -> sb.append('\n')
-                            'r' -> sb.append('\r')
-                            't' -> sb.append('\t')
-                            'u' -> {
-                                if (pos + 4 > src.length) {
-                                    throw IllegalArgumentException("Incomplete unicode escape")
-                                }
-                                val hex = src.substring(pos, pos + 4)
-                                sb.append(hex.toInt(16).toChar())
-                                pos += 4
-                            }
-                            else -> throw IllegalArgumentException("Invalid escape \\$esc")
-                        }
-                    }
-                    else -> {
-                        if (ch.code < 0x20) {
-                            throw IllegalArgumentException("Unescaped control char")
-                        }
-                        sb.append(ch)
-                    }
-                }
-            }
-            throw IllegalArgumentException("Unterminated string")
-        }
-
-        private fun parseLiteral(expected: String, result: Any?): Any? {
-            if (!src.startsWith(expected, pos)) {
-                throw IllegalArgumentException("Expected $expected at $pos")
-            }
-            pos += expected.length
-            return result
-        }
-
-        private fun parseNumberInternal(): Number {
-            val start = pos
-            if (src[pos] == '-') pos += 1
-            if (isAtEnd() || !src[pos].isDigit()) {
-                throw IllegalArgumentException("Invalid number at $start")
-            }
-            while (!isAtEnd() && src[pos].isDigit()) pos += 1
-            var isFloat = false
-            if (!isAtEnd() && src[pos] == '.') {
-                isFloat = true
-                pos += 1
-                if (isAtEnd() || !src[pos].isDigit()) {
-                    throw IllegalArgumentException("Invalid fraction at $pos")
-                }
-                while (!isAtEnd() && src[pos].isDigit()) pos += 1
-            }
-            if (!isAtEnd() && (src[pos] == 'e' || src[pos] == 'E')) {
-                isFloat = true
-                pos += 1
-                if (!isAtEnd() && (src[pos] == '+' || src[pos] == '-')) pos += 1
-                if (isAtEnd() || !src[pos].isDigit()) {
-                    throw IllegalArgumentException("Invalid exponent at $pos")
-                }
-                while (!isAtEnd() && src[pos].isDigit()) pos += 1
-            }
-            val token = src.substring(start, pos)
-            return if (isFloat) token.toDouble() else token.toLong()
         }
     }
 }

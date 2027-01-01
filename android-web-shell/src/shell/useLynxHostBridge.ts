@@ -49,6 +49,7 @@ import {
   isEditableElementFocused,
   syncKeyboardCssAndGlobal,
 } from './keyboardMetrics';
+import { isPictureInPictureActive, subscribePictureInPicture } from './pictureInPicture';
 import {
   applyCallEndSessionAction,
   applyCallJoinSessionAction,
@@ -456,6 +457,8 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
           }
           return { ok: true };
         }
+        case 'app.checkUpdate':
+          return { started: Boolean(bridge?.checkAppUpdate?.()) };
         case 'call.setIncomingAlert':
           return applyCallSetIncomingAlertAction(bridge, data);
         case 'call.joinSession':
@@ -596,7 +599,20 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
         pendingCallActionRef.current = parsed;
       }
     };
+    // The floating window has no system bars. Hold its insets back so the app underneath keeps
+    // its layout, and apply the last reported ones when the full window returns.
+    let heldSafeArea: [number, number] | null = null;
+    const detachPictureInPicture = subscribePictureInPicture(() => {
+      if (isPictureInPictureActive() || !heldSafeArea) return;
+      const [top, bottom] = heldSafeArea;
+      heldSafeArea = null;
+      window.__cncSafeAreaInsets?.(top, bottom);
+    });
     window.__cncSafeAreaInsets = (top: number, bottom: number) => {
+      if (isPictureInPictureActive()) {
+        heldSafeArea = top > 0 || bottom > 0 ? [top, bottom] : null;
+        return;
+      }
       const safeAreaTop = typeof top === 'number' && Number.isFinite(top) && top >= 0 ? top : 0;
       const safeAreaBottom =
         typeof bottom === 'number' && Number.isFinite(bottom) && bottom >= 0 ? bottom : 0;
@@ -640,6 +656,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     };
 
     window.__cncImeInsets = (imeBottomDp, imeVisible, liveHeightDp, animating, progress) => {
+      if (isPictureInPictureActive()) return;
       emitImeInsets(imeBottomDp, imeVisible, true, liveHeightDp, animating, progress);
     };
 
@@ -750,6 +767,7 @@ export function useLynxHostBridge<TProps extends LynxHostBridgeBaseProps>(
     }
 
     return () => {
+      detachPictureInPicture();
       lazySetUploadProgressListener(null);
       inputCaretController.detach();
       if (inputCaretControllerRef.current === inputCaretController) {

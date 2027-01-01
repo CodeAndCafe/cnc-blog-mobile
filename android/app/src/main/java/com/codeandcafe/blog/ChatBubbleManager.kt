@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
@@ -26,6 +27,9 @@ import org.json.JSONArray
  * `ShortcutInfoCompat`, high-importance `chat_messages` notification channel, runtime
  * notification permission status, and deep-link navigation between [BubbleChatActivity]
  * and [MainActivity]).
+ *
+ * Messages never depend on the bubble permission: [showMessageNotification] posts the same
+ * conversation as a normal heads-up notification when bubbles are unsupported or turned off.
  *
  * Uses only official Android notification and conversation bubble APIs.
  */
@@ -290,36 +294,10 @@ class ChatBubbleManager(context: Context) {
         }
 
         ensureChannel()
+        ChatBubbleStateStore.removePlainNotification(conversationId)
 
-        val effectiveTitle = payload.title.trim()
-            .ifEmpty { payload.senderName.trim() }
-            .ifEmpty { appContext.getString(R.string.chat_bubble_default_title) }
-            .take(MAX_TITLE_LENGTH)
-        val effectiveSender = payload.senderName.trim()
-            .ifEmpty { effectiveTitle }
-            .ifEmpty { appContext.getString(R.string.chat_bubble_default_sender) }
-            .take(MAX_SENDER_LENGTH)
-        val effectiveMessage = payload.messageText.trim()
-            .ifEmpty { effectiveTitle }
-            .take(MAX_MESSAGE_LENGTH)
-        val effectiveTimestamp = if (payload.timestampMs > 0L) {
-            payload.timestampMs
-        } else {
-            System.currentTimeMillis()
-        }
-        val validatedAvatarUrl = BubbleAvatarLoader.validateAvatarUrl(payload.avatarUrl)
-
-        val record = ActiveBubbleRecord(
-            conversationId = conversationId,
-            title = effectiveTitle,
-            senderName = effectiveSender,
-            messageText = effectiveMessage,
-            avatarUrl = validatedAvatarUrl,
-            isGroup = payload.isGroup,
-            unreadCount = payload.unreadCount,
-            timestampMs = effectiveTimestamp,
-            postedAtMs = System.currentTimeMillis(),
-        )
+        val record = buildRecord(conversationId, payload)
+        val validatedAvatarUrl = record.avatarUrl
 
         val evictedId = trackActiveBubble(
             record = record,
@@ -338,19 +316,10 @@ class ChatBubbleManager(context: Context) {
         }
 
         val cachedBitmap = BubbleAvatarLoader.getCached(validatedAvatarUrl)
-        val initialIcon = if (cachedBitmap != null) {
-            IconCompat.createWithAdaptiveBitmap(cachedBitmap)
-        } else {
-            ChatBubbleHelpers.createAdaptiveInitialsIcon(
-                label = if (payload.isGroup) effectiveTitle else effectiveSender,
-                seed = conversationId,
-            )
-        }
-
         val autoExpand = shouldAutoExpandBubble(payload.autoExpand, isAppForeground)
         val posted = postBubbleNotificationInternal(
             record = record,
-            avatarIcon = initialIcon,
+            avatarIcon = avatarIconFor(record, cachedBitmap),
             autoExpand = autoExpand,
             silentUpdate = false,
             appendHistory = true,
@@ -369,6 +338,99 @@ class ChatBubbleManager(context: Context) {
         return true
     }
 
+    /**
+     * Posts a message as a normal notification (sound, heads-up, lock screen) without any bubble.
+     * Works on every supported Android version and never counts toward [MAX_ACTIVE_BUBBLES], so
+     * notifications of other conversations are not evicted.
+     */
+    fun showMessageNotification(payload: BubblePayload): Boolean {
+        val conversationId = payload.conversationId.trim()
+        if (conversationId.isEmpty()) {
+            return false
+        }
+
+        ensureChannel()
+        if (removeActiveBubble(conversationId)) {
+            MainActivity.notifyActiveBubblesChanged()
+        }
+        if (!isNotificationShowing(conversationId)) {
+            // The previous notification was swiped away: do not repeat messages already seen.
+            clearMessageHistory(conversationId)
+        }
+
+        val record = buildRecord(conversationId, payload)
+        val cachedBitmap = BubbleAvatarLoader.getCached(record.avatarUrl)
+        ChatBubbleStateStore.trackPlainNotification(record)
+        val posted = postBubbleNotificationInternal(
+            record = record,
+            avatarIcon = avatarIconFor(record, cachedBitmap),
+            autoExpand = false,
+            silentUpdate = false,
+            appendHistory = true,
+            asBubble = false,
+        )
+        if (!posted) {
+            ChatBubbleStateStore.removePlainNotification(conversationId)
+            return false
+        }
+        val avatarUrl = record.avatarUrl
+        if (avatarUrl != null && cachedBitmap == null) {
+            loadAvatarAsyncAndRepublish(conversationId, avatarUrl)
+        }
+        return true
+    }
+
+    private fun isNotificationShowing(conversationId: String): Boolean {
+        val nm = notificationManager ?: return false
+        val notificationId = notificationIdForConversation(conversationId)
+        return try {
+            nm.activeNotifications.any { it.id == notificationId }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun avatarIconFor(record: ActiveBubbleRecord, cachedBitmap: Bitmap?): IconCompat {
+        return if (cachedBitmap != null) {
+            IconCompat.createWithAdaptiveBitmap(cachedBitmap)
+        } else {
+            ChatBubbleHelpers.createAdaptiveInitialsIcon(
+                label = if (record.isGroup) record.title else record.senderName,
+                seed = record.conversationId,
+            )
+        }
+    }
+
+    private fun buildRecord(conversationId: String, payload: BubblePayload): ActiveBubbleRecord {
+        val effectiveTitle = payload.title.trim()
+            .ifEmpty { payload.senderName.trim() }
+            .ifEmpty { appContext.getString(R.string.chat_bubble_default_title) }
+            .take(MAX_TITLE_LENGTH)
+        val effectiveSender = payload.senderName.trim()
+            .ifEmpty { effectiveTitle }
+            .ifEmpty { appContext.getString(R.string.chat_bubble_default_sender) }
+            .take(MAX_SENDER_LENGTH)
+        val effectiveMessage = payload.messageText.trim()
+            .ifEmpty { effectiveTitle }
+            .take(MAX_MESSAGE_LENGTH)
+        val effectiveTimestamp = if (payload.timestampMs > 0L) {
+            payload.timestampMs
+        } else {
+            System.currentTimeMillis()
+        }
+        return ActiveBubbleRecord(
+            conversationId = conversationId,
+            title = effectiveTitle,
+            senderName = effectiveSender,
+            messageText = effectiveMessage,
+            avatarUrl = BubbleAvatarLoader.validateAvatarUrl(payload.avatarUrl),
+            isGroup = payload.isGroup,
+            unreadCount = payload.unreadCount,
+            timestampMs = effectiveTimestamp,
+            postedAtMs = System.currentTimeMillis(),
+        )
+    }
+
     private fun loadAvatarAsyncAndRepublish(conversationId: String, validatedAvatarUrl: String) {
         val bgColor = avatarBackgroundColorFor(conversationId)
         val authToken = SecurePrefsVault(appContext).getToken()
@@ -378,7 +440,11 @@ class ChatBubbleManager(context: Context) {
             authToken = authToken,
         ) { downloadedBitmap ->
             if (downloadedBitmap == null || downloadedBitmap.isRecycled) return@loadAsync
-            val current = getActiveBubbleRecord(conversationId) ?: return@loadAsync
+            val bubbleRecord = getActiveBubbleRecord(conversationId)
+            val current = bubbleRecord
+                ?: ChatBubbleStateStore.getPlainNotification(conversationId)
+                    ?.takeIf { isNotificationShowing(conversationId) }
+                ?: return@loadAsync
             if (current.avatarUrl != validatedAvatarUrl) return@loadAsync
             postBubbleNotificationInternal(
                 record = current,
@@ -386,6 +452,7 @@ class ChatBubbleManager(context: Context) {
                 autoExpand = false,
                 silentUpdate = true,
                 appendHistory = false,
+                asBubble = bubbleRecord != null,
             )
         }
     }
@@ -396,6 +463,7 @@ class ChatBubbleManager(context: Context) {
         autoExpand: Boolean,
         silentUpdate: Boolean,
         appendHistory: Boolean,
+        asBubble: Boolean = true,
     ): Boolean {
         val conversationId = record.conversationId
         val shortcutId = buildShortcutId(conversationId)
@@ -436,35 +504,6 @@ class ChatBubbleManager(context: Context) {
         } catch (_: Throwable) {
             // Continue posting notification even if launcher shortcut push fails on restricted OEMs.
         }
-
-        val bubbleIntent = Intent(appContext, BubbleChatActivity::class.java).apply {
-            action = ACTION_OPEN_CONVERSATION
-            data = buildBubbleActivityUri(conversationId)
-            putExtra(EXTRA_CONVERSATION_ID, conversationId)
-            putExtra(EXTRA_FROM_BUBBLE, true)
-        }
-
-        val bubblePendingIntentFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-        } else {
-            PendingIntent.FLAG_UPDATE_CURRENT
-        }
-
-        val bubblePendingIntent = PendingIntent.getActivity(
-            appContext,
-            bubbleRequestCodeForConversation(conversationId),
-            bubbleIntent,
-            bubblePendingIntentFlags,
-        )
-
-        val bubbleMetadata = NotificationCompat.BubbleMetadata.Builder(
-            bubblePendingIntent,
-            avatarIcon,
-        )
-            .setDesiredHeight(BUBBLE_DESIRED_HEIGHT_DP)
-            .setAutoExpandBubble(autoExpand)
-            .setSuppressNotification(autoExpand || silentUpdate)
-            .build()
 
         val contentIntent = Intent(appContext, MainActivity::class.java).apply {
             action = ACTION_OPEN_CONVERSATION
@@ -551,12 +590,22 @@ class ChatBubbleManager(context: Context) {
             .setShortcutId(shortcutId)
             .setLocusId(locusId)
             .setStyle(messagingStyle)
-            .setBubbleMetadata(bubbleMetadata)
             .setContentIntent(contentPendingIntent)
             .setAutoCancel(true)
             .setWhen(effectiveTimestamp)
             .setShowWhen(true)
             .addPerson(senderPerson)
+
+        if (asBubble) {
+            builder.setBubbleMetadata(
+                buildBubbleMetadata(
+                    conversationId = conversationId,
+                    avatarIcon = avatarIcon,
+                    autoExpand = autoExpand,
+                    suppressNotification = autoExpand || silentUpdate,
+                ),
+            )
+        }
 
         if (silentUpdate) {
             builder.setOnlyAlertOnce(true)
@@ -579,10 +628,47 @@ class ChatBubbleManager(context: Context) {
         }
     }
 
+    private fun buildBubbleMetadata(
+        conversationId: String,
+        avatarIcon: IconCompat,
+        autoExpand: Boolean,
+        suppressNotification: Boolean,
+    ): NotificationCompat.BubbleMetadata {
+        val bubbleIntent = Intent(appContext, BubbleChatActivity::class.java).apply {
+            action = ACTION_OPEN_CONVERSATION
+            data = buildBubbleActivityUri(conversationId)
+            putExtra(EXTRA_CONVERSATION_ID, conversationId)
+            putExtra(EXTRA_FROM_BUBBLE, true)
+        }
+
+        val bubblePendingIntentFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+
+        val bubblePendingIntent = PendingIntent.getActivity(
+            appContext,
+            bubbleRequestCodeForConversation(conversationId),
+            bubbleIntent,
+            bubblePendingIntentFlags,
+        )
+
+        return NotificationCompat.BubbleMetadata.Builder(
+            bubblePendingIntent,
+            avatarIcon,
+        )
+            .setDesiredHeight(BUBBLE_DESIRED_HEIGHT_DP)
+            .setAutoExpandBubble(autoExpand)
+            .setSuppressNotification(suppressNotification)
+            .build()
+    }
+
     fun dismissBubble(conversationId: String): Boolean {
         val cleanId = conversationId.trim()
         if (cleanId.isEmpty()) return false
         removeActiveBubble(cleanId)
+        ChatBubbleStateStore.removePlainNotification(cleanId)
         clearMessageHistory(cleanId)
         val cancelled = try {
             NotificationManagerCompat.from(appContext)
@@ -597,8 +683,9 @@ class ChatBubbleManager(context: Context) {
 
     fun dismissAllBubbles() {
         val activeIds = clearActiveBubbles()
+        val plainIds = ChatBubbleStateStore.clearPlainNotifications()
         val historyIds = clearAllMessageHistory()
-        val conversationIds = (activeIds + historyIds).toSet()
+        val conversationIds = (activeIds + plainIds + historyIds).toSet()
         val compat = NotificationManagerCompat.from(appContext)
         for (convId in conversationIds) {
             try {

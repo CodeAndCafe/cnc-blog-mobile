@@ -1,4 +1,4 @@
-import type { ComponentType, CSSProperties, ReactNode } from 'react';
+import type { ComponentType, CSSProperties } from 'react';
 import {
   CamIcon,
   CamOffIcon,
@@ -20,7 +20,6 @@ import {
 import type { CallStrings } from './callStrings';
 
 export function CallPipBar({
-  audioSink,
   containerMode,
   safeAreaStyle,
   theme,
@@ -32,9 +31,9 @@ export function CallPipBar({
   onExpand,
   onToggleMic,
   onLeave,
+  onVideoDimensions,
   VideoComponent,
 }: {
-  audioSink: ReactNode;
   containerMode: 'viewport' | 'contained';
   safeAreaStyle: CSSProperties;
   theme: 'dark' | 'light';
@@ -46,85 +45,84 @@ export function CallPipBar({
   onExpand: () => void;
   onToggleMic: () => void;
   onLeave: () => void;
+  onVideoDimensions?: (dims: VideoDimensionsSnapshot) => void;
   VideoComponent: ComponentType<VideoElementProps>;
 }) {
   return (
-    <>
-      {audioSink}
-      <div
-        className={
-          containerMode === 'contained'
-            ? 'lk-pip-layer lk-pip-layer--contained'
-            : 'lk-pip-layer'
-        }
-        style={safeAreaStyle}
-      >
-        <div className={theme === 'light' ? 'lk-pip-pill lk-pip-pill--light' : 'lk-pip-pill'}>
-          <div
-            className="lk-pip-preview"
-            role="button"
-            tabIndex={0}
+    <div
+      className={
+        containerMode === 'contained'
+          ? 'lk-pip-layer lk-pip-layer--contained'
+          : 'lk-pip-layer'
+      }
+      style={safeAreaStyle}
+    >
+      <div className={theme === 'light' ? 'lk-pip-pill lk-pip-pill--light' : 'lk-pip-pill'}>
+        <div
+          className="lk-pip-preview"
+          role="button"
+          tabIndex={0}
+          aria-label={strings.expand}
+          onClick={onExpand}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') onExpand();
+          }}
+        >
+          {primaryRemote?.cameraTrack ? (
+            <VideoComponent
+              track={primaryRemote.cameraTrack}
+              muted
+              className="lk-pip-video"
+              onDimensionsChange={onVideoDimensions}
+            />
+          ) : (
+            <PhonePipIcon />
+          )}
+        </div>
+
+        <div
+          className="lk-pip-info"
+          role="button"
+          tabIndex={0}
+          onClick={onExpand}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') onExpand();
+          }}
+        >
+          <span className="lk-pip-title">{title}</span>
+          <span className="lk-pip-timer">{statusText}</span>
+        </div>
+
+        <div className="lk-pip-actions">
+          <button
+            type="button"
+            className="lk-pip-btn"
+            aria-label={micEnabled ? strings.muteMic : strings.unmuteMic}
+            onClick={onToggleMic}
+          >
+            {micEnabled ? <MicIcon size={16} /> : <MicOffIcon size={16} />}
+          </button>
+
+          <button
+            type="button"
+            className="lk-pip-btn"
             aria-label={strings.expand}
             onClick={onExpand}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') onExpand();
-            }}
           >
-            {primaryRemote?.cameraTrack ? (
-              <VideoComponent
-                track={primaryRemote.cameraTrack}
-                muted
-                className="lk-pip-video"
-              />
-            ) : (
-              <PhonePipIcon />
-            )}
-          </div>
+            <ExpandArrowsIcon size={16} />
+          </button>
 
-          <div
-            className="lk-pip-info"
-            role="button"
-            tabIndex={0}
-            onClick={onExpand}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') onExpand();
-            }}
+          <button
+            type="button"
+            className="lk-pip-btn lk-pip-btn--danger"
+            aria-label={strings.leaveCall}
+            onClick={onLeave}
           >
-            <span className="lk-pip-title">{title}</span>
-            <span className="lk-pip-timer">{statusText}</span>
-          </div>
-
-          <div className="lk-pip-actions">
-            <button
-              type="button"
-              className="lk-pip-btn"
-              aria-label={micEnabled ? strings.muteMic : strings.unmuteMic}
-              onClick={onToggleMic}
-            >
-              {micEnabled ? <MicIcon size={16} /> : <MicOffIcon size={16} />}
-            </button>
-
-            <button
-              type="button"
-              className="lk-pip-btn"
-              aria-label={strings.expand}
-              onClick={onExpand}
-            >
-              <ExpandArrowsIcon size={16} />
-            </button>
-
-            <button
-              type="button"
-              className="lk-pip-btn lk-pip-btn--danger"
-              aria-label={strings.leaveCall}
-              onClick={onLeave}
-            >
-              <HangupIcon size={18} />
-            </button>
-          </div>
+            <HangupIcon size={18} />
+          </button>
         </div>
       </div>
-    </>
+    </div>
   );
 }
 

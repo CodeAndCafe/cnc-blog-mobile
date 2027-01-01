@@ -15,6 +15,7 @@ import {
 } from './shell/bridgeHelpers';
 import { useWinterSeasonSync } from './shell/hostRuntimeHooks';
 import { syncAppReadySafeArea } from './shell/nativeBridgeActions';
+import { installPictureInPictureBridge, usePictureInPicture } from './shell/pictureInPicture';
 import { ShellSplashAndErrorOverlays } from './shell/ShellOverlays';
 import {
   BUNDLE_URL,
@@ -27,8 +28,17 @@ import { PRESET_CANVAS } from './shell/themeSurface';
 import { useAndroidBootLifecycle } from './shell/useAndroidBootLifecycle';
 import { useLynxHostBridge } from './shell/useLynxHostBridge';
 import { isNewYearOverlayCandidate } from './newYear/newYearCelebration';
+import {
+  clearAppUpdateNotice,
+  installAppUpdateBridge,
+  useAppUpdateNotice,
+} from './update/appUpdateNotice';
 import { isWinterSnowSeason } from './winter/winterSeason';
 
+installPictureInPictureBridge();
+installAppUpdateBridge();
+
+const AppUpdateOverlay = lazy(() => import('./update/AppUpdateOverlay'));
 const LiveKitCallOverlay = lazy(() => import('./call/LiveKitCallOverlay'));
 const MediaViewerOverlay = lazy(() => import('./media/MediaViewerOverlay'));
 const NewYearCelebrationOverlay = lazy(() => import('./newYear/NewYearCelebrationOverlay'));
@@ -375,6 +385,28 @@ export function App() {
     !initialProps.isBubble && shellState === 'ready' && !newYearDone && newYearCandidate;
   const handleNewYearDismiss = useCallback(() => setNewYearDone(true), []);
 
+  const pictureInPicture = usePictureInPicture();
+  const floating = pictureInPicture.active;
+  const updateNotice = useAppUpdateNotice();
+  // An automatic notice waits until nothing else needs attention: not over a call, a photo, the
+  // new year greeting, or while reading and typing in chat.
+  const shouldShowUpdate =
+    updateNotice !== null &&
+    shellState === 'ready' &&
+    !initialProps.isBubble &&
+    !floating &&
+    !host.callSession &&
+    !host.mediaViewerState &&
+    !shouldMountNewYear &&
+    (updateNotice.manual || !host.snowfallSuppressed);
+  const handleStartUpdate = useCallback(() => {
+    getAndroidBridge()?.startAppUpdate?.();
+  }, []);
+  const handleSnoozeUpdate = useCallback(() => {
+    getAndroidBridge()?.snoozeAppUpdate?.();
+    clearAppUpdateNotice();
+  }, []);
+
   return (
     <div
       className={
@@ -395,6 +427,16 @@ export function App() {
           minWidth: '100%',
           height: '100%',
           display: 'flex',
+          // Behind the floating call window the app keeps its full-screen size, so returning to
+          // it shows the same scroll position instead of a screen squeezed to thumbnail width.
+          ...(floating && pictureInPicture.fullWidth > 0
+            ? {
+                width: `${pictureInPicture.fullWidth}px`,
+                minWidth: `${pictureInPicture.fullWidth}px`,
+                height: `${pictureInPicture.fullHeight}px`,
+                visibility: 'hidden' as const,
+              }
+            : {}),
         }}
       />
 
@@ -444,6 +486,21 @@ export function App() {
             containerMode="viewport"
             safeAreaTop={host.safeAreaInsets.safeAreaTop}
             safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
+            floating={floating}
+          />
+        </Suspense>
+      )}
+
+      {shouldShowUpdate && (
+        <Suspense fallback={null}>
+          <AppUpdateOverlay
+            notice={updateNotice}
+            locale={host.activeLocale}
+            theme={host.activeTheme}
+            safeAreaBottom={host.safeAreaInsets.safeAreaBottom}
+            onUpdate={handleStartUpdate}
+            onLater={handleSnoozeUpdate}
+            onClose={clearAppUpdateNotice}
           />
         </Suspense>
       )}

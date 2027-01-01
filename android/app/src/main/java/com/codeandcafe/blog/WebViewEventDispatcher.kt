@@ -79,6 +79,9 @@ internal class WebViewEventDispatcher(
     @Volatile
     private var pendingForegroundState: Boolean? = null
 
+    @Volatile
+    private var pendingAppUpdateJson: String? = null
+
     private val pendingFileUploadResultsLock = Any()
     private val pendingFileUploadResultsJson = mutableListOf<String>()
     private val pendingStagedMediaResultsJson = mutableListOf<String>()
@@ -139,6 +142,10 @@ internal class WebViewEventDispatcher(
         pendingCallActionJson?.let { actionJson ->
             pendingCallActionJson = null
             evaluateCallAction(actionJson)
+        }
+        pendingAppUpdateJson?.let { updateJson ->
+            pendingAppUpdateJson = null
+            evaluateAppUpdate(updateJson)
         }
         val queuedForeground = pendingForegroundState
         pendingForegroundState = null
@@ -274,6 +281,37 @@ internal class WebViewEventDispatcher(
                 pendingCallActionJson = cleanJson
             } else {
                 evaluateCallAction(cleanJson)
+            }
+        }
+    }
+
+    /** Must run on the main thread. Returns false when no page is loaded to handle the action. */
+    fun dispatchCallControl(control: String): Boolean {
+        val current = getWebView()
+        if (!pageFinished || current == null) return false
+        val quotedControl = JSONObject.quote(control)
+        current.evaluateJavascript(
+            "window.__cncCallControl && window.__cncCallControl($quotedControl)",
+            null,
+        )
+        return true
+    }
+
+    /** Must run on the main thread. */
+    fun dispatchPictureInPicture(active: Boolean) {
+        getWebView()?.evaluateJavascript(
+            "window.__cncPictureInPicture && window.__cncPictureInPicture($active)",
+            null,
+        )
+    }
+
+    fun dispatchAppUpdate(updateJson: String) {
+        if (isBubble || updateJson.isBlank()) return
+        activity.runOnUiThread {
+            if (!pageFinished || getWebView() == null) {
+                pendingAppUpdateJson = updateJson
+            } else {
+                evaluateAppUpdate(updateJson)
             }
         }
     }
@@ -476,6 +514,14 @@ internal class WebViewEventDispatcher(
         val quotedJson = JSONObject.quote(statusJson)
         getWebView()?.evaluateJavascript(
             "window.__cncCallPermissionsResult && window.__cncCallPermissionsResult($quotedJson)",
+            null,
+        )
+    }
+
+    private fun evaluateAppUpdate(updateJson: String) {
+        val quotedJson = JSONObject.quote(updateJson)
+        getWebView()?.evaluateJavascript(
+            "window.__cncAppUpdate && window.__cncAppUpdate($quotedJson)",
             null,
         )
     }

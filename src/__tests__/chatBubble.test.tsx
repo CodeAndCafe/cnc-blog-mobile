@@ -551,7 +551,7 @@ describe('1. Android 11+ Native Bubbles Static Contracts, Zero Overlay Guardrail
     expect(serviceKt).toContain('NotificationManager.IMPORTANCE_MIN');
     expect(serviceKt).toContain('/api/chat/stream?token=');
     expect(serviceKt).toContain('optNonNullString');
-    expect(serviceKt).toContain('shouldPostBackgroundBubble');
+    expect(serviceKt).toContain('resolveMessageAlertMode');
     expect(serviceKt).toContain('activeBubbleConversationId');
     expect(serviceKt).toContain('ACTION_STOP_AND_CLEAR');
 

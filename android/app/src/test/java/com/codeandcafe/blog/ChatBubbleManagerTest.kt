@@ -415,56 +415,40 @@ class ChatBubbleManagerTest {
 
     @Test
     fun chatBubbleSseService_backgroundBubbleAndConversationReadGuards() {
-        // Must NOT post while main app is foreground
-        assertFalse(
-            ChatBubbleSseService.shouldPostBackgroundBubble(
-                kind = "message_created",
-                senderId = "user-2",
-                myUserId = "user-1",
-                isMainAppForeground = true,
-                systemBubbleEnabled = true,
-            ),
+        fun alertMode(
+            kind: String = "message_created",
+            senderId: String = "user-2",
+            isMainAppForeground: Boolean = false,
+            bubblesAllowed: Boolean = true,
+            systemBubbleEnabled: Boolean = true,
+        ) = ChatBubbleSseService.resolveMessageAlertMode(
+            kind = kind,
+            senderId = senderId,
+            myUserId = "user-1",
+            isMainAppForeground = isMainAppForeground,
+            bubblesAllowed = bubblesAllowed,
+            systemBubbleEnabled = systemBubbleEnabled,
         )
-        // Must NOT post when systemBubbleEnabled is turned off
-        assertFalse(
-            ChatBubbleSseService.shouldPostBackgroundBubble(
-                kind = "message_created",
-                senderId = "user-2",
-                myUserId = "user-1",
-                isMainAppForeground = false,
-                systemBubbleEnabled = false,
-            ),
+
+        // Nothing while the main app is on screen, for own messages, or for other event kinds
+        assertEquals(ChatBubbleSseService.MessageAlertMode.NONE, alertMode(isMainAppForeground = true))
+        assertEquals(ChatBubbleSseService.MessageAlertMode.NONE, alertMode(senderId = "user-1"))
+        assertEquals(ChatBubbleSseService.MessageAlertMode.NONE, alertMode(kind = "conversation_read"))
+
+        // A missing bubble permission or a disabled bubble switch must never hide the message
+        assertEquals(
+            ChatBubbleSseService.MessageAlertMode.NOTIFICATION,
+            alertMode(bubblesAllowed = false),
         )
-        // Must NOT post own sent messages
-        assertFalse(
-            ChatBubbleSseService.shouldPostBackgroundBubble(
-                kind = "message_created",
-                senderId = "user-1",
-                myUserId = "user-1",
-                isMainAppForeground = false,
-                systemBubbleEnabled = true,
-            ),
+        assertEquals(
+            ChatBubbleSseService.MessageAlertMode.NOTIFICATION,
+            alertMode(systemBubbleEnabled = false),
         )
-        // Must NOT post non-message_created events
-        assertFalse(
-            ChatBubbleSseService.shouldPostBackgroundBubble(
-                kind = "conversation_read",
-                senderId = "user-2",
-                myUserId = "user-1",
-                isMainAppForeground = false,
-                systemBubbleEnabled = true,
-            ),
+        assertEquals(
+            ChatBubbleSseService.MessageAlertMode.NOTIFICATION,
+            alertMode(bubblesAllowed = false, systemBubbleEnabled = false),
         )
-        // MUST post peer message_created while backgrounded and enabled
-        assertTrue(
-            ChatBubbleSseService.shouldPostBackgroundBubble(
-                kind = "message_created",
-                senderId = "user-2",
-                myUserId = "user-1",
-                isMainAppForeground = false,
-                systemBubbleEnabled = true,
-            ),
-        )
+        assertEquals(ChatBubbleSseService.MessageAlertMode.BUBBLE, alertMode())
 
         // conversation_read dismisses own-read conversations unless currently open in BubbleChatActivity
         assertTrue(
@@ -667,31 +651,20 @@ class ChatBubbleManagerTest {
         assertEquals("Minh Lead", parsed?.senderName)
         assertEquals(true, parsed?.isGroup)
 
-        // Selected mode honors selectedConversationIds when non-empty
-        assertTrue(
-            ChatBubbleSseService.shouldPostBackgroundBubble(
-                kind = "message_created",
-                senderId = "u-2",
-                myUserId = "u-1",
-                isMainAppForeground = false,
-                systemBubbleEnabled = true,
-                bubblePreference = ChatBubbleManager.BUBBLE_PREF_SELECTED,
-                conversationId = "grp-9",
-                selectedConversationIds = setOf("grp-9"),
-            ),
+        // Selected mode bubbles only the chosen conversations; the others stay normal notifications
+        fun selectedModeFor(conversationId: String) = ChatBubbleSseService.resolveMessageAlertMode(
+            kind = "message_created",
+            senderId = "u-2",
+            myUserId = "u-1",
+            isMainAppForeground = false,
+            bubblesAllowed = true,
+            systemBubbleEnabled = true,
+            bubblePreference = ChatBubbleManager.BUBBLE_PREF_SELECTED,
+            conversationId = conversationId,
+            selectedConversationIds = setOf("grp-9"),
         )
-        assertFalse(
-            ChatBubbleSseService.shouldPostBackgroundBubble(
-                kind = "message_created",
-                senderId = "u-2",
-                myUserId = "u-1",
-                isMainAppForeground = false,
-                systemBubbleEnabled = true,
-                bubblePreference = ChatBubbleManager.BUBBLE_PREF_SELECTED,
-                conversationId = "grp-other",
-                selectedConversationIds = setOf("grp-9"),
-            ),
-        )
+        assertEquals(ChatBubbleSseService.MessageAlertMode.BUBBLE, selectedModeFor("grp-9"))
+        assertEquals(ChatBubbleSseService.MessageAlertMode.NOTIFICATION, selectedModeFor("grp-other"))
 
         // SecurePrefsVault preserves selectedConversationIds across systemBubbleEnabled toggles
         val prefsJson = """{"systemBubbleEnabled":true,"selectedConversationIds":["c1","grp-9"]}"""

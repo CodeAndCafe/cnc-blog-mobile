@@ -528,6 +528,10 @@
       "bubbleSystemSetup": "Quyền & Cài đặt Android",
       "userIdCopied": "Đã sao chép",
       "appVersion": "Phiên bản ứng dụng",
+      "checkUpdate": "Kiểm tra",
+      "notificationsTitle": "Thông báo",
+      "notificationsOff": "Đang tắt: bạn sẽ bỏ lỡ tin nhắn và cuộc gọi",
+      "notificationsEnable": "Bật",
       "winterSnowfallTitle": "Tuyết rơi mùa đông",
       "winterSnowfallSubtitle": "Tuyết rơi nhẹ hằng năm (10/12 - 06/01)"
     },

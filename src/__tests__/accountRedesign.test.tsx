@@ -292,7 +292,7 @@ describe('10x Mobile Account Screen Redesign: Clutter Budgets, Drill-Down Sheets
     vi.restoreAllMocks();
   });
 
-  it('keeps Logged-In ProfileScreen within strict 1-screen clutter budgets (<= 9 controls, <= 2 pills, <= 5 subtitles, uniform 32px icons, zero inline drawers) and supports all 3 drill-down sheets + hardware back', async () => {
+  it('keeps Logged-In ProfileScreen within strict 1-screen clutter budgets (<= 10 controls, <= 2 pills, <= 5 subtitles, uniform 32px icons, zero inline drawers) and supports all 3 drill-down sheets + hardware back', async () => {
     const mockUser: IUserProfile = {
       id: MOCK_USER_UUID,
       username: 'hieulm',
@@ -346,11 +346,12 @@ describe('10x Mobile Account Screen Redesign: Clutter Budgets, Drill-Down Sheets
     expect(view.container.querySelectorAll('.account-post-row').length).toBe(0);
     expect(view.container.querySelectorAll('.profile-bubble-perm-row').length).toBe(0);
 
-    // Strict root budgets: <= 9 interactive controls, <= 2 pills/badges, <= 5 subtitle lines
+    // Strict root budgets: <= 10 interactive controls (the version row checks for updates),
+    // <= 2 pills/badges, <= 5 subtitle lines
     const rootInteractiveButtons = view.container.querySelectorAll(
       '.account-hub [accessibility-traits="button"]',
     );
-    expect(rootInteractiveButtons.length).toBeLessThanOrEqual(9);
+    expect(rootInteractiveButtons.length).toBeLessThanOrEqual(10);
 
     const rootPills = view.container.querySelectorAll(
       '.account-hub .profile-posts-count-pill, .account-hub .profile-bubble-status-pill',

@@ -398,14 +398,15 @@ export function useChatThreadLifecycle({
     };
   }, [authIsLoggedIn, selectedConversationId, setActiveChatConversationId]);
 
-  // Opening a chat thread X in the main app dismisses ONLY bubble X.
+  // Opening a chat thread X in the main app dismisses ONLY what X has outside the app: its bubble,
+  // or its plain notification on phones where bubbles are off or unavailable.
   useEffect(() => {
     'background only';
     if (isBubbleMode || !authIsLoggedIn || !selectedConversationId) {
       lastDismissedBubbleConvRef.current = null;
       return;
     }
-    if (!chatBubble || !chatBubble.nativeBubbleStatus.bubblesSupported) {
+    if (!chatBubble) {
       return;
     }
     if (lastDismissedBubbleConvRef.current === selectedConversationId) {

@@ -3,6 +3,7 @@ package com.codeandcafe.blog.bridge
 import android.net.Uri
 import android.webkit.JavascriptInterface
 import com.codeandcafe.blog.CallPermissionsStatus
+import com.codeandcafe.blog.CallSurfaceState
 import com.codeandcafe.blog.ChatBubbleManager
 import com.codeandcafe.blog.SecurePrefsVault
 import org.json.JSONArray
@@ -56,6 +57,12 @@ class AndroidBridge(
     private val onSetKeepScreenOn: (Boolean) -> Boolean = { false },
     private val onSetIncomingCallAlert: (Boolean) -> Boolean = { false },
     private val onOpenCallInMainApp: (String) -> Boolean = { false },
+    private val readCallPictureInPictureSupported: () -> Boolean = { false },
+    private val onEnterCallPictureInPicture: () -> Boolean = { false },
+    private val onSetCallSurfaceState: (CallSurfaceState) -> Boolean = { false },
+    private val onCheckAppUpdate: () -> Boolean = { false },
+    private val onStartAppUpdate: () -> Boolean = { false },
+    private val onSnoozeAppUpdate: () -> Boolean = { false },
     private val onPickAndUploadFile: (String) -> Boolean = { false },
     private val onStageMediaPick: (String) -> Boolean = { false },
     private val onUploadStagedMedia: (String) -> Boolean = { false },
@@ -338,6 +345,50 @@ class AndroidBridge(
         return onSetIncomingCallAlert(active)
     }
 
+    /** True when calls can keep playing in a small floating window outside the app. */
+    @JavascriptInterface
+    fun isCallPictureInPictureSupported(): Boolean {
+        return readCallPictureInPictureSupported()
+    }
+
+    @JavascriptInterface
+    fun enterCallPictureInPicture(): Boolean {
+        return onEnterCallPictureInPicture()
+    }
+
+    /** Keeps the floating window shape and its mute button in step with the call screen. */
+    @JavascriptInterface
+    fun setCallSurfaceState(
+        isVideo: Boolean,
+        micEnabled: Boolean,
+        videoWidth: Int,
+        videoHeight: Int,
+    ): Boolean {
+        return onSetCallSurfaceState(
+            CallSurfaceState(
+                isVideo = isVideo,
+                micEnabled = micEnabled,
+                videoWidth = videoWidth.coerceIn(0, MAX_VIDEO_DIMENSION),
+                videoHeight = videoHeight.coerceIn(0, MAX_VIDEO_DIMENSION),
+            ),
+        )
+    }
+
+    @JavascriptInterface
+    fun checkAppUpdate(): Boolean {
+        return onCheckAppUpdate()
+    }
+
+    @JavascriptInterface
+    fun startAppUpdate(): Boolean {
+        return onStartAppUpdate()
+    }
+
+    @JavascriptInterface
+    fun snoozeAppUpdate(): Boolean {
+        return onSnoozeAppUpdate()
+    }
+
     @JavascriptInterface
     fun openCallInMainApp(payloadJson: String?): Boolean {
         val trimmed = payloadJson?.trim().orEmpty()
@@ -455,6 +506,7 @@ class AndroidBridge(
 
     companion object {
         private const val MAX_BUBBLE_PAYLOAD_LENGTH = 16_384
+        private const val MAX_VIDEO_DIMENSION = 8_192
         private const val MAX_CALL_PAYLOAD_LENGTH = 16_384
         private const val MAX_FILE_PAYLOAD_LENGTH = 32_768
         private const val MAX_CONVERSATION_ID_LENGTH = 256

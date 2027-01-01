@@ -16,6 +16,41 @@ internal object ChatBubbleStateStore {
     private val activeBubblesLock = Any()
     private val activeBubbles = LinkedHashMap<String, ChatBubbleManager.ActiveBubbleRecord>()
 
+    private val plainNotificationsLock = Any()
+    private val plainNotifications =
+        LinkedHashMap<String, ChatBubbleManager.ActiveBubbleRecord>()
+
+    /** Remembers the latest message shown as a normal (non-bubble) notification. */
+    fun trackPlainNotification(record: ChatBubbleManager.ActiveBubbleRecord) {
+        val cleanId = record.conversationId.trim()
+        if (cleanId.isEmpty()) return
+        synchronized(plainNotificationsLock) {
+            plainNotifications.remove(cleanId)
+            plainNotifications[cleanId] = record.copy(conversationId = cleanId)
+            while (plainNotifications.size > MAX_TRACKED_CONVERSATIONS) {
+                plainNotifications.remove(plainNotifications.keys.first())
+            }
+        }
+    }
+
+    fun getPlainNotification(conversationId: String): ChatBubbleManager.ActiveBubbleRecord? {
+        return synchronized(plainNotificationsLock) { plainNotifications[conversationId.trim()] }
+    }
+
+    fun removePlainNotification(conversationId: String): Boolean {
+        return synchronized(plainNotificationsLock) {
+            plainNotifications.remove(conversationId.trim()) != null
+        }
+    }
+
+    fun clearPlainNotifications(): List<String> {
+        return synchronized(plainNotificationsLock) {
+            val keys = ArrayList(plainNotifications.keys)
+            plainNotifications.clear()
+            keys
+        }
+    }
+
     fun trackActiveBubble(
         record: ChatBubbleManager.ActiveBubbleRecord,
         expandedConversationIds: Set<String> = emptySet(),
